@@ -50,7 +50,7 @@ function recoveryFromHash(hash){
 }
 async function changePassword({fetch,base,key,recovery,password}){
  if(!recovery?.access_token||!recovery?.refresh_token)throw Error('Abre primero el enlace de recuperación.');
- if(typeof password!=='string'||password.length<12)throw Error('La nueva contraseña debe tener al menos 12 caracteres.');
+ if(typeof password!=='string'||password.length<8)throw Error('La nueva contraseña debe tener al menos 8 caracteres.');
  const response=await fetch(base+'/auth/v1/user',{method:'PUT',headers:{apikey:key,Authorization:'Bearer '+recovery.access_token,'Content-Type':'application/json'},body:JSON.stringify({password})});
  if(!response.ok)throw Error('El enlace ha caducado o la contraseña no es válida. Solicita otro enlace.');
  const user=await verifiedUser(fetch,base,key,recovery.access_token);
