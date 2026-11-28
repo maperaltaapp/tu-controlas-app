@@ -58,7 +58,7 @@ function edit(id){
  const info=linked?'<p class="small">Actividad vinculada al Gantt. Las fechas con dependencias se editan desde el cronograma.</p>':'';
  let originalExtras=task.extra_remind_at||[];
  const reminderExtras='<details class="task-form-section"><summary>Avisos adicionales</summary>'+[0,1].map(i=>'<label>Aviso '+(i+2)+'<input name="extra'+i+'" type="datetime-local" value="'+esc(localDateTime(originalExtras[i]))+'"></label>').join('')+'</details>';
- const html='<form id="tcQuickTaskForm" class="tc-quick-form" aria-label="Datos de tarea"><div class="top tc-quick-top"><h2>Editar tarea</h2><button type="button" class="light" id="closeTask" aria-label="Cerrar">✕</button></div>'
+ const html='<form id="tcQuickTaskForm" class="tc-quick-form" aria-label="Datos de tarea"><div class="top tc-quick-top"><button type="button" class="light" id="closeTask" aria-label="Cerrar">✕</button></div>'
  +'<label>Nombre<input name="title" maxlength="240" required value="'+title+'"></label>'
  +'<label>Vencimiento<input name="due" type="'+type+'" value="'+esc(dateValue)+'"></label>'
  +'<label>Recordatorio<select name="reminder">'
