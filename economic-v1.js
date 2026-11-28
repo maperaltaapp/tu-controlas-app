@@ -40,11 +40,11 @@ const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{sty
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
 function graph(data,amountScale=null){
- const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)))return '<div class="ec-no-graph">Para ver las curvas, fija una línea base y registra mediciones en el Gantt.</div>';
+ const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.earned)))return '<div class="ec-no-graph">Para ver las curvas, fija una línea base y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
  const x=date=>Number(((day(date)-lo)/Math.max(1,hi-lo)*100).toFixed(3)),y=value=>Number((100-value).toFixed(3));
  const path=kind=>{let result='',connected=false;for(const p of points){if(!Number.isFinite(p[kind]))continue;result+=(connected?' L':' M')+x(p.date)+' '+y(p[kind]);connected=true}return result.trim()};
- const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curva S de coste planificado y coste real acumulado';
+ const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curvas S de valor planificado, coste real y valor ganado';
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of [0,25,50,75,100]){
   const caption=amountScale===null?tick+'%':new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(amountScale*tick/100)+' €';
@@ -110,14 +110,15 @@ function partsDetail(data,f){
  const weights=data.forecastError?{weights:null,costs:[],reason:'Pendiente de cargar la línea base de costes.'}:weightLib.derive(data.plan,data.entries,data.forecasts,data.date);
  if(!f.rows.length)return '<p>Esta obra todavía no tiene partidas en el Gantt.</p>';
  const percentage=v=>Number.isFinite(v)?new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(v)+' %':'Sin datos';
- const actualDate=data.entries.filter(e=>e.kind==='actual'&&e.entry_date<=data.date).map(e=>e.entry_date).sort().at(-1);
- const approved=!!marginLib.latest(data.forecasts,'baseline',data.date)&&weights.costs.length===f.rows.length;
+ const actualDate=data.entries.filter(e=>e.kind==='actual'&&e.entry_date<=data.date).map(e=>e.created_at?madridDay(e.created_at):e.entry_date).sort().at(-1);
+ const baseline=marginLib.latest(data.forecasts,'baseline',data.date),initialCosts=new Map((baseline?.activity_costs||[]).map(r=>[r.activity_id,Number(r.amount)]));
+ const initialTotal=f.rows.every(r=>initialCosts.has(r.id))?f.rows.reduce((sum,r)=>sum+initialCosts.get(r.id),0):null;
  const rows=f.rows.map((r,i)=>`<tr><th scope="row">${escape(r.name)}</th><td>${percent(r.progress)}</td><td>${percentage(r.weight)}</td>
-  ${approved?`<td>${euro(weights.costs[i])}</td>`:''}<td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
+  <td>${euro(initialCosts.get(r.id))}</td><td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
  const totalWeight=f.rows.reduce((n,r)=>n+r.weight,0);
  return `<p>${escape(weights.reason)}</p><div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
-  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Ponderación (%)</th>${approved?'<th>Coste Planificado Inicial</th>':''}<th>Costes de Oferta</th><th>Coste Real Actualizado${actualDate?`<small class="tc-cost-date">${escape(workDateLabel(actualDate))}</small>`:''}</th></tr></thead><tbody>${rows}</tbody>
-  <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td>${approved?`<td>${euro(weights.costs.reduce((a,b)=>a+b,0))}</td>`:''}<td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
+  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Ponderación (%)</th><th>Coste Planificado Inicial</th><th>Costes de Oferta</th><th>Coste Real Actualizado${actualDate?`<small class="tc-cost-date">Actualizado: ${escape(workDateLabel(actualDate))}</small>`:''}</th></tr></thead><tbody>${rows}</tbody>
+  <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td><td>${euro(initialTotal)}</td><td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
 }
 function indicators(data,f,margin){
  const {plan,entries,date}=data,pmi=marginLib.evm(plan,entries,date,margin.baseline);
