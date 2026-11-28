@@ -85,14 +85,18 @@ function chart(records,offerMargin,date,k){
 function render(inputs, s=summary(inputs)){
  const review=s.forecast||s.initial;
  const reviewed=review?new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(review.as_of+'T12:00Z')):'';
- const gap=s.gapOffer===null?'Sin comparación':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(s.gapOffer)+' pp frente a oferta';
+ const series=[['Margen Oferta',s.offerMargin],['Margen Inicial Planificado',s.initialMargin],['Margen Actualizado',s.currentMargin]];
+ const limit=Math.max(1,...series.map(([,v])=>Number.isFinite(v)?Math.abs(v):0));
+ const tone=v=>Number.isFinite(v)?v<0?'tc-negative':v>0?'tc-positive':'':'';
+ const bars=series.map(([label,v])=>'<div class="tc-margin-bar"><span>'+label+'</span><div class="tc-margin-track"><i style="left:'+(Number.isFinite(v)&&v<0?50-50*Math.abs(v)/limit:50)+'%;width:'+(Number.isFinite(v)?50*Math.abs(v)/limit:0)+'%;background:'+(v<0?'#b42318':'#16835d')+'"></i></div><b class="'+tone(v)+'">'+pct(v)+'</b></div>').join('');
+ const indirect=r=>!r?'Sin datos':isIncluded(r)?'Incluidos en el importe registrado':s.hasK?'Incluidos mediante K = '+pct(s.kPercent):'No se consideran indirectos (sin K)';
  return `<section class="ec-card ec-margin-section" aria-labelledby="ecReturnTitle">
   <h2 id="ecReturnTitle">Previsión de cierre</h2>
-  <dl class="ec-lead-values"><div><dt>Margen previsto</dt><dd>${pct(s.currentMargin)}</dd></div><div><dt>Margen de oferta</dt><dd>${pct(s.offerMargin)}</dd></div></dl>
-  <p class="ec-difference">${gap}</p>
-  <dl class="ec-amounts"><div><dt>Coste final estimado (EAC)</dt><dd>${money(s.finalCost)}</dd></div></dl>
-  ${review?`<p class="ec-source">${s.forecast?'Previsión revisada':'Estimación inicial'} el ${esc(reviewed)}</p>`:''}
-  <p class="${s.hasK?'ec-source':'ec-k-warning'}">${s.hasK?'Factor K de indirectos: '+pct(s.kPercent)+'. Solo se aplica a costes directos.':'No se consideran costes indirectos mediante factor K.'}</p>
+  <div class="tc-margin-bars" role="group" aria-label="Comparación de márgenes">${bars}</div>
+  ${s.gapOffer===null?'':`<p class="ec-source ${tone(s.gapOffer)}">Variación frente a oferta: ${new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(s.gapOffer)} puntos porcentuales</p>`}
+  <dl class="ec-amounts"><div><dt>Coste final estimado</dt><dd>${money(s.finalCost)}</dd></div><div><dt>Beneficio final previsto</dt><dd class="${tone(s.benefit)}">${money(s.benefit)}</dd></div></dl>
+  ${review?`<p class="ec-source">${s.forecast?'Previsión actualizada':'Estimación inicial'} el ${esc(reviewed)}</p>`:''}
+  <p class="ec-source">Planificado: ${esc(indirect(s.initial))}. Actualizado: ${esc(indirect(review))}.</p>
  </section>`;
 }
 function marginHistory(records,date,s){
