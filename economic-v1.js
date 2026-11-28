@@ -8,23 +8,8 @@ const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolea
 const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
 function physical(plan,date){const rows=leaves(plan.phases||[]),weight=rows.reduce((a,b)=>a+b.weight,0);if(!rows.length||Math.abs(weight-100)>.01)return null;const measured=rows.map(r=>observed(r,date));if(measured.some(v=>v===null))return null;return measured.reduce((n,v,i)=>n+rows[i].weight*v/100,0)}
 function planned(plan,date){if(!plan.baseline_at)return null;const rows=leaves(plan.baseline||[]),weight=rows.reduce((a,b)=>a+b.weight,0);if(!rows.length||Math.abs(weight-100)>.01)return null;return rows.reduce((n,r)=>n+r.weight*Math.max(0,Math.min(1,(day(date)-day(r.start)+1)/(day(r.end)-day(r.start)+1))),0)}
-function curve(plan,asOf){
- const rows=[...leaves(plan.phases||[]),...leaves(plan.baseline||[])];
- if(!rows.length)return {points:[],trend:[]};
- const measurements=new Set(leaves(plan.phases||[]).flatMap(r=>(r.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100).map(o=>o.date)));
- const from=Math.min(...rows.map(r=>day(r.start)),...Array.from(measurements,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
- if(!Number.isFinite(from)||!Number.isFinite(to)||to-from>3660)return {points:[],trend:[]};
- const dates=new Set([iso(from),iso(to),asOf,...measurements]);const step=Math.max(1,Math.ceil((to-from)/80));for(let n=from;n<=to;n+=step)dates.add(iso(n));
- const points=[...dates].sort().map(date=>({date,planned:planned(plan,date),real:measurements.has(date)?physical(plan,date):null}));
- const measured=points.filter(p=>Number.isFinite(p.real));let trend=[];
- if(measured.length>=2){
-  const first=day(measured[0].date),last=measured.at(-1),xx=measured.map(p=>day(p.date)-first),yy=measured.map(p=>p.real),mx=xx.reduce((a,b)=>a+b,0)/xx.length,my=yy.reduce((a,b)=>a+b,0)/yy.length,den=xx.reduce((a,b)=>a+(b-mx)**2,0);
-  if(den>0){const slope=xx.reduce((a,b,i)=>a+(b-mx)*(yy[i]-my),0)/den,intercept=my-slope*mx,end=Math.min(to,day(last.date)+21),clamp=v=>Math.max(0,Math.min(100,v));
-   trend=[{date:measured[0].date,real:clamp(intercept)},{date:iso(end),real:clamp(intercept+slope*(end-first))}];
-  }
- }
- return {points,trend};
-}
+function curve(plan,asOf){const rows=[...leaves(plan.phases||[]),...leaves(plan.baseline||[])];if(!rows.length)return {points:[],trend:[]};const from=Math.min(...rows.map(r=>day(r.start))),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));if(!Number.isFinite(from)||!Number.isFinite(to)||to-from>3660)return {points:[],trend:[]};const dates=new Set([iso(from),iso(to),asOf]);const step=Math.max(1,Math.ceil((to-from)/80));for(let n=from;n<=to;n+=step)dates.add(iso(n));for(const r of plan.phases||[])for(const o of r.observations||[])if(o.date<=asOf)dates.add(o.date);
+ const points=[...dates].sort().filter(d=>d>=iso(from)&&d<=iso(to)).map(date=>({date,planned:planned(plan,date),real:date<=asOf?physical(plan,date):null}));const measured=points.filter(p=>p.real!==null),last=measured.at(-1),previous=last?measured.findLast(p=>day(last.date)-day(p.date)>=7):null;let trend=[];if(previous&&last.real>=previous.real){const slope=(last.real-previous.real)/(day(last.date)-day(previous.date));const end=Math.min(to,day(last.date)+21);if(end>day(last.date)&&slope>0)trend=[{date:last.date,real:last.real},{date:iso(end),real:Math.min(100,last.real+slope*(end-day(last.date)))}]}return {points,trend};}
 function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entries.filter(e=>e.entry_date<=date&&VALID(Number(e.amount))),sums=(kind,id)=>past.filter(e=>e.kind===kind&&e.activity_id===id),total=a=>a.reduce((s,e)=>s+Number(e.amount),0);const b=rows.map(p=>sums('budget',p.id)),a=rows.map(p=>sums('actual',p.id)),completeB=rows.length>0&&b.every(x=>x.length>0),completeA=rows.length>0&&a.every(x=>x.length>0),baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));const bac=completeB?b.reduce((n,x)=>n+total(x),0):null,ac=completeA?a.reduce((n,x)=>n+total(x),0):null,ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+total(b[i])*measured[i]/100,0):null;let pv=null;if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{const original=baseline.get(p.id);return n+total(b[i])*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)))},0);
  const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;const extra=k=>past.some(e=>e.kind===k)?total(past.filter(e=>e.kind===k)):null;return {bac,ac,ev,pv,cpi,spi,eac,contract:extra('contract'),certified:extra('certified'),rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i].length?total(b[i]):null,actual:a[i].length?total(a[i]):null}))};}
 function example(){
@@ -40,11 +25,11 @@ const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{sty
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
 function graph(data,amountScale=null){
- const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.earned)))return '<div class="ec-no-graph">Para ver las curvas, fija una línea base y registra mediciones en el Gantt.</div>';
+ const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)))return '<div class="ec-no-graph">Para ver las curvas, fija una línea base y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
  const x=date=>Number(((day(date)-lo)/Math.max(1,hi-lo)*100).toFixed(3)),y=value=>Number((100-value).toFixed(3));
- const path=kind=>{let result='',connected=false;for(const p of points){if(!Number.isFinite(p[kind]))continue;result+=(connected?' L':' M')+x(p.date)+' '+y(p[kind]);connected=true}return result.trim()};
- const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curvas S de valor planificado, coste real y valor ganado';
+ const path=kind=>{let result='',connected=false;for(const p of points){if(p[kind]===null){connected=false;continue}result+=(connected?' L':' M')+x(p.date)+' '+y(p[kind]);connected=true}return result.trim()};
+ const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curva S de coste planificado y coste real acumulado';
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of [0,25,50,75,100]){
   const caption=amountScale===null?tick+'%':new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(amountScale*tick/100)+' €';
@@ -57,14 +42,14 @@ function graph(data,amountScale=null){
  }
  // Only the line geometry scales. Axis labels keep the same readable size at every width.
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
- for(const [kind,color] of [['planned','#246c9e'],['real','#16835d'],['earned','#b9781e']]){
+ for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
   svg+=`<path d="${path(kind)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
  if(data.trend.length===2){const [a,b]=data.trend;svg+=`<path d="M${x(a.date)} ${y(a.real)} L${x(b.date)} ${y(b.real)}" stroke="#b9781e" fill="none" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`}
  svg+='</svg>';
- for(const [kind,color] of [['planned','#246c9e'],['real','#16835d'],['earned','#b9781e']]){
-  const actual=points.filter(p=>Number.isFinite(p[kind]));
-  for(const p of (kind==='real'?actual:actual.slice(-1)))svg+=`<circle cx="${x(p.date)}%" cy="${y(p[kind])}%" r="2.6" fill="${color}"/>`;
+ for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
+  const last=points.filter(p=>p[kind]!==null).at(-1);
+  if(last)svg+=`<circle cx="${x(last.date)}%" cy="${y(last[kind])}%" r="2.6" fill="${color}"/>`;
  }
  return svg+'</svg></div>';
 }
@@ -83,9 +68,9 @@ function inputCell(data,kind,activity,value,name='obra'){
 }
 function moneyCurve(plan,entries,date,baseline){
  if(!baseline)return '<div class="ec-no-graph">Para ver la curva económica PMI, registra una línea base de costes aprobada.</div>';
- const c=curve(plan,date),actualDates=new Set(entries.filter(e=>e.kind==='actual'&&e.entry_date<=date).map(e=>e.entry_date)),measurementDates=new Set(leaves(plan.phases||[]).flatMap(p=>(p.observations||[]).filter(o=>o.date<=date).map(o=>o.date)));const dates=[...new Set([...c.points.map(p=>p.date),...actualDates,...measurementDates])].sort(),points=dates.map(d=>{const f=marginLib.evm(plan,entries,d,baseline);return {date:d,planned:f.pv,real:actualDates.has(d)?f.ac:null,earned:measurementDates.has(d)?f.ev:null}});
- const available=points.flatMap(p=>[p.planned,p.real,p.earned]).filter(Number.isFinite),max=Math.max(1,...available);
- return graph({points:points.map(p=>({...p,planned:p.planned===null?null:p.planned/max*100,real:p.real===null?null:p.real/max*100,earned:p.earned===null?null:p.earned/max*100})),trend:[]},max);
+ const c=curve(plan,date),points=c.points.map(p=>{const f=marginLib.evm(plan,entries,p.date,baseline);return {date:p.date,planned:f.pv,real:p.date<=date?f.ac:null}});
+ const available=points.flatMap(p=>[p.planned,p.real]).filter(v=>v!==null),max=Math.max(1,...available);
+ return graph({points:points.map(p=>({...p,planned:p.planned===null?null:p.planned/max*100,real:p.real===null?null:p.real/max*100})),trend:[]},max);
 }
 
 function progressCard(data){
@@ -99,7 +84,7 @@ function progressCard(data){
  return `<section class="ec-card ec-progress" aria-labelledby="ecProgressTitle">
   <h2 id="ecProgressTitle">Avance físico</h2>
   <dl class="ec-lead-values"><div><dt>Real medido</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
-  ${gap?`<p class="ec-difference ${delta<0?'tc-negative':delta>0?'tc-positive':''}">${gap}</p>`:''}
+  ${gap?`<p class="ec-difference">${gap}</p>`:''}
   ${graph(chart)}
   ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Previsto</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia estimada</span>':''}</div>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
@@ -110,31 +95,29 @@ function partsDetail(data,f){
  const weights=data.forecastError?{weights:null,costs:[],reason:'Pendiente de cargar la línea base de costes.'}:weightLib.derive(data.plan,data.entries,data.forecasts,data.date);
  if(!f.rows.length)return '<p>Esta obra todavía no tiene partidas en el Gantt.</p>';
  const percentage=v=>Number.isFinite(v)?new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(v)+' %':'Sin datos';
- const actualDate=data.entries.filter(e=>e.kind==='actual'&&e.entry_date<=data.date).map(e=>e.created_at?madridDay(e.created_at):e.entry_date).sort().at(-1);
- const baseline=marginLib.latest(data.forecasts,'baseline',data.date),initialCosts=new Map((baseline?.activity_costs||[]).map(r=>[r.activity_id,Number(r.amount)]));
- const initialTotal=f.rows.every(r=>initialCosts.has(r.id))?f.rows.reduce((sum,r)=>sum+initialCosts.get(r.id),0):null;
+ const proposed=['approved','budget'].includes(weights.source)&&weights.weights?.some((w,i)=>Math.abs(w-f.rows[i].weight)>.005);
+ const approved=!!marginLib.latest(data.forecasts,'baseline',data.date)&&weights.costs.length===f.rows.length;
  const rows=f.rows.map((r,i)=>`<tr><th scope="row">${escape(r.name)}</th><td>${percent(r.progress)}</td><td>${percentage(r.weight)}</td>
-  <td>${euro(initialCosts.get(r.id))}</td><td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
+  ${proposed?`<td>${percentage(weights.weights[i])}</td>`:''}${approved?`<td>${euro(weights.costs[i])}</td>`:''}<td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
  const totalWeight=f.rows.reduce((n,r)=>n+r.weight,0);
  return `<p>${escape(weights.reason)}</p><div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
-  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Ponderación (%)</th><th>Coste Planificado Inicial</th><th>Costes de Oferta</th><th>Coste Real Actualizado${actualDate?`<small class="tc-cost-date">Actualizado: ${escape(workDateLabel(actualDate))}</small>`:''}</th></tr></thead><tbody>${rows}</tbody>
-  <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td><td>${euro(initialTotal)}</td><td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
+  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Peso en Gantt</th>${proposed?'<th>Peso por coste</th>':''}${approved?'<th>Coste aprobado</th>':''}<th>Costes de Oferta</th><th>Coste real</th></tr></thead><tbody>${rows}</tbody>
+  <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td>${proposed?'<td>100 %</td>':''}${approved?`<td>${euro(weights.costs.reduce((a,b)=>a+b,0))}</td>`:''}<td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
 }
 function indicators(data,f,margin){
  const {plan,entries,date}=data,pmi=marginLib.evm(plan,entries,date,margin.baseline);
- return '<h3>Curvas S. Planificado vs Real</h3>'+moneyCurve(plan,entries,date,margin.baseline)+
-   (pmi.validBaseline?'<div class="ec-legend"><span><i class="ec-color-blue"></i>Planificado (PV)</span><span><i class="ec-color-green"></i>Coste real (AC)</span><span><i class="ec-color-orange"></i>Valor ganado (EV)</span></div>':'')+
+ return '<h3>Curvas S de costes acumulados</h3>'+moneyCurve(plan,entries,date,margin.baseline)+
+   (pmi.validBaseline?'<div class="ec-legend"><span><i class="ec-color-blue"></i>Planificado (PV)</span><span><i class="ec-color-green"></i>Real (AC)</span></div>':'')+
    '<div class="ec-stats">'+metric('SPI · Plazo',decimal(pmi.spi),'Valor ganado / planificado')+metric('CPI · Coste',decimal(pmi.cpi),'Valor ganado / coste real')+
-   metric('Valor planificado (PV)',euro(pmi.pv))+metric('Valor ganado (EV)',euro(pmi.ev),'Coste presupuestado del trabajo realmente ejecutado')+metric('Coste real acumulado',euro(f.ac))+
-   metric('Coste Planificado Inicial (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+'</div>';
+   metric('Valor planificado (PV)',euro(pmi.pv))+metric('Valor ganado (EV)',euro(pmi.ev))+metric('Coste real acumulado',euro(f.ac))+
+   metric('Línea base aprobada (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+metric('Coste final por tendencia',euro(pmi.eacTrend),'BAC / CPI')+
+   metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified))+'</div>';
 }
 function renderSummary(body,data){
  const f=finance(data.plan,data.entries,data.date);
  const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract},margin=marginLib.summary(inputs);
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
- const certifiedPct=Number.isFinite(f.contract)&&f.contract>0&&Number.isFinite(f.certified)?100*f.certified/f.contract:null;
- const contract='<section class="ec-card"><h2>Certificación y contrato</h2><div class="ec-stats">'+metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),percent(certifiedPct)+' del contrato')+metric('Avance físico',percent(physical(data.plan,data.date)))+'</div></section>';
  const sections=[
   ['ecParts','Avance, pesos y costes por partida',()=>partsDetail(data,f)],
   ['ecIndicators','Costes e indicadores de plazo y coste',()=>indicators(data,f,margin)],
@@ -144,7 +127,7 @@ function renderSummary(body,data){
   data.progressPlan=data.plan;
   data.progressHtml=progressCard(data);
  }
- body.innerHTML='<div class="ec-overview">'+data.progressHtml+closing+'</div>'+contract+
+ body.innerHTML='<div class="ec-overview">'+data.progressHtml+closing+'</div>'+
   sections.map(([id,title])=>`<details id="${id}" class="ec-card ec-fold"><summary>${title}</summary><div></div></details>`).join('');
  for(const [id,,renderDetail] of sections){
   const fold=$(id);
