@@ -5,6 +5,6 @@
 
 .g-clean[data-planning-kind=contractual] .tc-row-progress,.g-clean[data-planning-kind=planned] .tc-row-progress{visibility:hidden}.g-clean[data-planning-kind=contractual] .g-fill,.g-clean[data-planning-kind=planned] .g-fill{display:none}
 
-.gv-controls,.gv-compare{min-width:0;box-sizing:border-box}.gv-controls select{box-sizing:border-box}.gv-compare select{min-width:0;flex:1;width:0}.gv-compare input{flex:none}
+.gv-controls,.gv-compare{min-width:0;box-sizing:border-box}.gv-controls select{box-sizing:border-box}.gv-compare select{min-width:0;flex:1}@media(max-width:700px){.gv-compare select{width:0}}.gv-compare input{flex:none}
 
 @media(max-width:380px){body:has(.g-clean) .elite-header-inner{flex-wrap:wrap;row-gap:2px}body:has(.g-clean) .tc-head-actions{flex:1 0 100%;min-width:0;justify-content:flex-end}}
