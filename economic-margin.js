@@ -32,8 +32,8 @@ function latestK(records,date){
 const isIncluded=r=>r?.cost_includes_indirect===true;
 function calcMargin(r,k){if(!r)return null;return margin(Number(r.forecast_revenue),effectiveCost(Number(r.total_cost),k,isIncluded(r)));}
 
-function summary({records=[],date,offerCost=null,contract=null}){
- const offer=first(records,'offer',date),initial=first(records,'pm_initial',date),baseline=latest(records,'baseline',date),forecast=latest(records,'forecast',date);
+function summary({records=[],date,offerCost=null,contract=null,referenceEconomicId=undefined,offerEconomicId=undefined}){
+ const offer=offerEconomicId===undefined?first(records,'offer',date):records.find(r=>r.id===offerEconomicId&&r.snapshot_type==='offer'&&r.as_of<=date)||null,initial=referenceEconomicId===undefined?first(records,'pm_initial',date):records.find(r=>r.id===referenceEconomicId&&['pm_initial','baseline'].includes(r.snapshot_type)&&r.as_of<=date)||null,baseline=referenceEconomicId===undefined?latest(records,'baseline',date):records.find(r=>r.id===referenceEconomicId&&r.snapshot_type==='baseline'&&r.as_of<=date)||null,forecast=latest(records,'forecast',date);
  const kSnapshot=latest(records,'k_setting',date),k=latestK(records,date);
  const offerRevenue=offer?Number(offer.forecast_revenue):null,offerBudget=offer?Number(offer.total_cost):null;
  const sale=forecast?Number(forecast.forecast_revenue):initial?Number(initial.forecast_revenue):valid(contract)?contract:null;
@@ -50,7 +50,9 @@ function summary({records=[],date,offerCost=null,contract=null}){
 }
 function measured(row,date){const a=(row.observations||[]).filter(o=>o.date<=date&&valid(Number(o.percent))&&Number(o.percent)<=100).sort((a,b)=>a.date.localeCompare(b.date));return a.length?Number(a.at(-1).percent):null}
 function evm(plan,entries,date,approved){
+ plan=globalThis.TCGanttVersions?.activePlan(plan,date)||plan;
  const empty={bac:null,pv:null,ev:null,ac:null,cpi:null,spi:null,eacTrend:null,validBaseline:false};
+ if(Object.hasOwn(plan||{},'reference_economic_id')&&approved?.id!==plan.reference_economic_id)return empty;
  if(!approved||approved.snapshot_type!=='baseline'||!Array.isArray(approved.activity_costs))return empty;
  const now=leaves(plan?.phases),original=leaves(plan?.baseline),lines=approved.activity_costs;
  if(!now.length||lines.length!==now.length||original.length!==now.length)return empty;
