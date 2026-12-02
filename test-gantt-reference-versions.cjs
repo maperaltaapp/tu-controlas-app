@@ -49,5 +49,13 @@ const approvedPlan={phases:rows,baseline:[],baseline_at:null,reference_versions:
  p=(await db.query('select * from tc_restore_gantt_revision($1,$2,$3)',[work,p.revision,beforeDelete])).rows[0];
  assert.equal(p.phases[0].task_id,original[0].task_id);assert.equal((await db.query('select deleted_at from elite_tasks')).rows[0].deleted_at,null);
  await assert.rejects(db.query('select * from tc_restore_gantt_revision($1,$2,$3)',[work,p.revision-1,beforeDelete]),/cambió/);
+ // Legacy V4 archives populate the additive column with SQL NULL.
+ await db.exec('reset role');const legacyWork=(await db.query("insert into elite_works(user_id,name) values($1,'Legacy QA') returning id",[A])).rows[0].id;
+ await db.exec(`set role authenticated;set request.jwt.claim.sub='${A}'`);
+ let legacy=(await db.query("select * from elite_save_gantt($1,$2,0,false,false,'')",[legacyWork,JSON.stringify(rows)])).rows[0];
+ await db.exec('reset role');await db.query('update elite_work_plans set reference_versions=null where work_id=$1',[legacyWork]);await db.exec(`set role authenticated;set request.jwt.claim.sub='${A}'`);
+ const legacyRevision=legacy.revision;const legacyRows=structuredClone(legacy.phases);legacyRows[0].name='Editado tras restaurar';
+ legacy=(await db.query("select * from elite_save_gantt($1,$2,$3,false,false,'')",[legacyWork,JSON.stringify(legacyRows),legacyRevision])).rows[0];
+ legacy=(await db.query('select * from tc_restore_gantt_revision($1,$2,$3)',[legacyWork,legacy.revision,legacyRevision])).rows[0];assert.equal(legacy.phases[0].name,rows[0].name);
  console.log('PASS: Gantt reference revisions, protected approvals, stable IDs, chain insertion, stale/foreign-account rejection and untouched operational tasks.');
 }finally{await db.close()}})().catch(e=>{console.error(e);process.exit(1)});
