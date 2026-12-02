@@ -225,7 +225,7 @@ function initAccountRecovery(){
   }catch(e){$('loginStatus').textContent=e.message}finally{button.disabled=false}
  };
  // Account confirmation links may contain authentication tokens; remove them without storing them.
- const signupHash=new URLSearchParams(location.hash.slice(1));
+ const signupHash=new URLSearchParams(String(location.hash||'').slice(1));
  if(signupHash.get('type')==='signup'){
   history.replaceState(null,'',location.pathname+location.search);
   $('loginStatus').textContent=signupHash.has('error')?'El enlace de confirmación no es válido o ha caducado.':'Correo confirmado. Ya puedes iniciar sesión.';

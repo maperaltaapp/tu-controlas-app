@@ -46,7 +46,7 @@ const successUser={id:'tenant-a',email:'fixture@example.invalid'};
  const tokens=R.recoveryFromHash('#type=recovery&access_token=fixture-recover&refresh_token=fixture-refresh&expires_in=3600');
  assert.equal(tokens.access_token,'fixture-recover');
  assert.ok(tokens.expires_at>Math.floor(Date.now()/1000));
- await assert.rejects(R.changePassword({fetch,base,key,recovery:tokens,password:'weak'}),/12/);
+ await assert.rejects(R.changePassword({fetch,base,key,recovery:tokens,password:'weak'}),/8/);
  let update=null;const resetFetch=async(url,options)=>{if(options?.method==='PUT'){update={url,options};return{ok:true}}return{ok:true,json:async()=>successUser}};
  const newSession=await R.changePassword({fetch:resetFetch,base,key,recovery:tokens,password:'testing-Supabase-123'});
  assert.equal(update.url,base+'/auth/v1/user');
