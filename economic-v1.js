@@ -115,7 +115,7 @@ function indicators(data,f,margin){
 }
 function renderSummary(body,data){
  const f=finance(data.plan,data.entries,data.date);
- const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract},margin=marginLib.summary(inputs);
+ const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id}:{})},margin=marginLib.summary(inputs);
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
  const sections=[
@@ -201,7 +201,7 @@ async function show(id=DEMO,page='summary'){
  $('ecWork').onchange=e=>show(e.target.value);
  $('tcAdvanceTab').onclick=()=>{if(view.data&&!view.saving)showPage(view,'summary')};
  $('ecRetry').onclick=()=>show(id,view.page);
- const data={work,date,demo,plan:sample?.plan||planOf(id),entries:[],forecasts:[],entriesError:false,forecastError:false};
+ const data={work,date,demo,plan:sample?.plan||(root.TCGanttVersions?.activePlan(planOf(id),date)||planOf(id)),entries:[],forecasts:[],entriesError:false,forecastError:false};
  data.progressPlan=data.plan;data.progressHtml=progressCard(data);
  if(!demo){
   $('ecBody').innerHTML='<div class="ec-overview">'+data.progressHtml+'<section class="ec-card"><p role="status">Cargando costes y previsiones…</p></section></div>';
@@ -251,16 +251,16 @@ function openWeightsForm(view,plan,entries,forecasts){
   inputs.forEach((field,i)=>field.value=formatter(weights[i]).replace(',','.'));
   $('ecWeightsTotal').textContent=formatter(weights.reduce((a,b)=>a+b,0))+' %';
   $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':'Cálculo automático';
-  const unavailable=weights.some(w=>!Number.isFinite(w)||w<=0);
+  const unavailable=weights.some(w=>!Number.isFinite(w)||w<0);
   $('ecWeightsSave').disabled=unavailable;
-  messageEl.textContent=unavailable?'El Gantt actual requiere pesos mayores que cero para sus partidas. Revisa las partidas de coste nulo o un ajuste al 100 %.':'';
+  messageEl.textContent=unavailable?'Los pesos deben estar entre 0 y 100 %.':'';
  };
  inputs.forEach((field,i)=>field.onchange=()=>{
   if(!alive())return;
   try{
    const raw=field.value.trim(),requested=Number(raw);
    if(!raw)throw Error('Indica el porcentaje de la partida.');
-   weights=weightLib.equalAdjust(weights,i,requested);method='manual';render();
+   weights=weightLib.proportionalAdjust(weights,i,requested);method='manual';render();
   }catch(err){messageEl.textContent=err.message;field.value=formatter(weights[i]).replace(',','.')}
  });
  $('ecWeightsReset').disabled=!['approved','budget'].includes(costSnapshot.source);
@@ -318,7 +318,7 @@ function openMarginForm(view,plan,records,forecasts,presetKind=null){
    const verified=await readForecasts(view.id);
    if(!validView(view))return;
    if(!verified.some(x=>x.id===created[0].id))throw Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
-   view.data.forecasts=verified;closeTaskDialog();showPage(view,view.page);
+   view.data.forecasts=verified;const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se conservan los pesos manuales.');
   }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message;$('ecMarginSave').disabled=false}}
   finally{view.saving=false}
  };

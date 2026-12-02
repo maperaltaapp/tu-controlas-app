@@ -45,6 +45,15 @@ function equalAdjust(current,index,desired){
  if(now.reduce((a,b)=>a+b,0)!==10000)throw Error('La suma de pesos no es 100,00 %.');
  return now.map(v=>v/100);
 }
+function proportionalAdjust(current,index,desired){
+ if(!Array.isArray(current)||!current.length||current.length>100||!Number.isInteger(index)||index<0||index>=current.length||current.some(n=>!validAmount(n)||n>100)||!Number.isFinite(desired)||desired<0||desired>100||Math.abs(current.reduce((n,x)=>n+x,0)-100)>.01)throw Error('Revisa pesos e importe: la suma debe ser 100 %.');
+ if(current.length===1){if(desired!==100)throw Error('La única partida debe pesar 100 %.');return [100]}
+ const target=Math.round(desired*100),others=current.map((n,i)=>({n,i})).filter(x=>x.i!==index),sum=others.reduce((n,x)=>n+x.n,0),raw=others.map(x=>({...x,cents:(10000-target)*(sum?x.n/sum:1/others.length)})),out=current.map(()=>0);out[index]=target;
+ for(const row of raw)out[row.i]=Math.floor(row.cents+1e-8);
+ let remainder=10000-out.reduce((n,x)=>n+x,0);
+ for(const row of [...raw].sort((a,b)=>(b.cents-Math.floor(b.cents))-(a.cents-Math.floor(a.cents))||a.i-b.i).slice(0,remainder))out[row.i]++;
+ return out.map(n=>n/100);
+}
 function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=true){
  const rows=leaves(plan?.phases);if(!rows.length)return {rows:[],weights:[],source:'none',reason:'No hay partidas ejecutables en el Gantt.',costs:[]};
  const stored=rows.map(r=>Number(r.weight));
@@ -81,5 +90,5 @@ function apply(plan,rows,weights,mode){
  for(const p of copy)if(map.has(p.id)){p.weight=map.get(p.id);p.weight_source=mode;}
  return copy;
 }
-return {validAmount,leaves,allocate,equalAdjust,derive,apply};
+return {validAmount,leaves,allocate,equalAdjust,proportionalAdjust,derive,apply};
 });

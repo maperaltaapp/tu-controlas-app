@@ -41,6 +41,9 @@ jobs:
       - name: Verificar diseño adaptable en Chromium (360–3440 px)
         run: node test-responsive-layout.cjs
 
+      - name: Verificar versiones y edición del Gantt en navegador aislado
+        run: npm run test:gantt-versions-browser
+
       - name: Comprobar que las pruebas no han modificado archivos versionados
         run: |
           if ! git diff --quiet -- .; then
