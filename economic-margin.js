@@ -32,8 +32,8 @@ function latestK(records,date){
 const isIncluded=r=>r?.cost_includes_indirect===true;
 function calcMargin(r,k){if(!r)return null;return margin(Number(r.forecast_revenue),effectiveCost(Number(r.total_cost),k,isIncluded(r)));}
 
-function summary({records=[],date,offerCost=null,contract=null,referenceEconomicId=undefined}){
- const offer=first(records,'offer',date),initial=first(records,'pm_initial',date),baseline=referenceEconomicId===undefined?latest(records,'baseline',date):records.find(r=>r.id===referenceEconomicId&&r.snapshot_type==='baseline'&&r.as_of<=date)||null,forecast=latest(records,'forecast',date);
+function summary({records=[],date,offerCost=null,contract=null,referenceEconomicId=undefined,offerEconomicId=undefined}){
+ const offer=offerEconomicId===undefined?first(records,'offer',date):records.find(r=>r.id===offerEconomicId&&r.snapshot_type==='offer'&&r.as_of<=date)||null,initial=referenceEconomicId===undefined?first(records,'pm_initial',date):records.find(r=>r.id===referenceEconomicId&&['pm_initial','baseline'].includes(r.snapshot_type)&&r.as_of<=date)||null,baseline=referenceEconomicId===undefined?latest(records,'baseline',date):records.find(r=>r.id===referenceEconomicId&&r.snapshot_type==='baseline'&&r.as_of<=date)||null,forecast=latest(records,'forecast',date);
  const kSnapshot=latest(records,'k_setting',date),k=latestK(records,date);
  const offerRevenue=offer?Number(offer.forecast_revenue):null,offerBudget=offer?Number(offer.total_cost):null;
  const sale=forecast?Number(forecast.forecast_revenue):initial?Number(initial.forecast_revenue):valid(contract)?contract:null;

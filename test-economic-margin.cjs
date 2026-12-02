@@ -39,3 +39,6 @@ assert.equal(M.evm(p,costs.slice(0,1),'2026-11-05',approved).ac,null,'Partial re
 assert.equal(M.evm(p,costs,'2026-11-05',{...approved,activity_costs:approved.activity_costs.slice(0,1)}).validBaseline,false);
 assert.equal(M.evm({...p,baseline:[]},costs,'2026-11-05',approved).validBaseline,false);
 console.log('PASS: PM offer/initial/EAC margins, immutable history, approved-baseline EVM, missing-data guards and chart.');
+const revisions=[{id:'offer-v0',snapshot_type:'offer',as_of:'2026-01-01',total_cost:20,forecast_revenue:100},{id:'offer-v1',snapshot_type:'offer',as_of:'2026-02-01',total_cost:40,forecast_revenue:100},{id:'plan-v0',snapshot_type:'pm_initial',as_of:'2026-01-01',total_cost:30,forecast_revenue:100},{id:'plan-v1',snapshot_type:'pm_initial',as_of:'2026-02-01',total_cost:50,forecast_revenue:100}];
+const linked=M.summary({records:revisions,date:'2026-12-02',offerEconomicId:'offer-v1',referenceEconomicId:'plan-v1'});assert.equal(linked.offerMargin,60);assert.equal(linked.initialMargin,50);
+const unlinked=M.summary({records:revisions,date:'2026-12-02',offerEconomicId:null,referenceEconomicId:null});assert.equal(unlinked.offer,null);assert.equal(unlinked.initial,null,'Never replace an unlinked revision with a differently scoped original');

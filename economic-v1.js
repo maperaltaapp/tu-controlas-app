@@ -115,7 +115,7 @@ function indicators(data,f,margin){
 }
 function renderSummary(body,data){
  const f=finance(data.plan,data.entries,data.date);
- const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id}:{})},margin=marginLib.summary(inputs);
+ const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id}:{})},margin=marginLib.summary(inputs);
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
  const sections=[
