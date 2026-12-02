@@ -4,3 +4,17 @@ const rows=Array.from({length:65},(_,i)=>({id:'r'+i,name:'Actividad '+(i+1)+' - 
 const privateText=new TextDecoder().decode(pdf({name:'Contrato QA'},[{id:'x',name:'Fase aprobada',start:'2026-11-01',end:'2026-11-02',contractor_name:'EMPRESA PRIVADA',progress:70}],{contractual:true,contractors:true,progress:true}));assert(!privateText.includes('EMPRESA PRIVADA'));assert(privateText.includes('Fase aprobada'));
 
 assert.deepEqual([...activityNumbers([{id:'phase'},{id:'task',parent_id:'phase'},{id:'subtask',parent_id:'task'},{id:'other',parent_id:'phase'},{id:'phase2'}]).values()],['1','1.1','1.1.1','1.2','2']);
+
+// Fit must use full page width, reflow text, and keep every row above the footer.
+for(const paper of ['A3','A4']){
+ const fitted=layout(rows,{paper,scale:'fit',contractors:true});
+ const page=fitted.pages[0];
+ assert(page.rows.reduce((sum,row)=>sum+row.height,0)<=fitted.height-166);
+ assert(page.rows.every(row=>row.fontScale>0&&row.fontScale<=1));
+ assert(page.rows[0].nameLines.length<layout(rows,{paper,scale:'week',contractors:true}).pages[0].rows[0].nameLines.length);
+ const content=new TextDecoder().decode(pdf({name:'QA'},rows,{paper,scale:'fit',contractors:true}));
+ assert(!/q [0-9.]+ 0 0 [0-9.]+ .* cm/.test(content),'No shrinking the whole table into a narrow strip');
+ assert(content.includes((fitted.width-fitted.margin).toFixed(2)),'Timeline reaches the right page margin');
+}
+const short=layout(rows.slice(0,3),{scale:'fit'});
+assert(short.pages[0].rows.every(row=>row.fontScale===1),'Small schedules retain normal text size');
