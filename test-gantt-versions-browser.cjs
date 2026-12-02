@@ -8,7 +8,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  let browser;
  try{
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
-  browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote','--single-process'],headless:true});
+  browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
   const page=await browser.newPage({viewport:{width:1366,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
@@ -20,7 +20,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const leaf=await page.evaluate(()=>gRows().find(p=>!TCGantt.isGroup(gRows(),p)).id);
   await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');await page.click('#gActivityForm button.dark');await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).phases)),operational,'Reference edit never writes operational phases');
-  await approve();assert((await page.locator('#gvVersion').innerText()).includes('Aprobada'));await page.evaluate(id=>gEdit(id),leaf);assert.equal(await page.locator('#gActivityForm').count(),0,'Approved version is protected');
+  await approve();assert((await page.locator('#gvVersion').innerText()).includes('Aprobada'));await page.screenshot({path:path.join(dir,'gantt-contractual.png')});await page.evaluate(id=>gSelectRow(id),leaf);assert(await page.locator('.g-grid-row[data-row="'+leaf+'"] input[type=date]').evaluateAll(els=>els.every(el=>el.disabled)),'Approved reference dates remain disabled after selection');await page.evaluate(id=>gEdit(id),leaf);assert.equal(await page.locator('#gActivityForm').count(),0,'Approved version is protected');
   await page.selectOption('#gvKind','planned');await page.click('#gvNew');await page.fill('#gvTitle','Planificación QA V1');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Revisión planificada QA');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));await approve();assert((await page.locator('#gvVersion').innerText()).includes('V1'));
   await page.selectOption('#gvKind','updated');assert(await page.locator('.gv-contractual').count()>0);assert(await page.locator('.gv-planned').count()>0);
   const pre=await page.evaluate(()=>gRows().filter(p=>!TCGantt.isGroup(gRows(),p))[1].id),before=await page.evaluate(()=>({rev:planOf(G2.work).revision,count:gRows().length,ids:OWN_TASKS.map(t=>t.id)}));

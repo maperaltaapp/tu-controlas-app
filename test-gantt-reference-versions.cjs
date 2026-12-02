@@ -14,7 +14,7 @@ assert.equal(M.weightSource(costRows,[{id:'bad',snapshot_type:'baseline',as_of:'
 const approvedPlan={phases:rows,baseline:[],baseline_at:null,reference_versions:[{id:'ref',kind:'planned',version:0,status:'approved',approved_date:'2026-10-01',phases:rows,economic_id:'cost'}]};assert.equal(M.activePlan(approvedPlan).reference_economic_id,'cost');assert.equal(approvedPlan.baseline.length,0,'Active analytical reference does not overwrite the original');
 (async()=>{const db=new PGlite();try{
  await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,email text);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;`);
- for(const f of ['tasks-schema.sql','native-schema.sql','subcontractor-controls.sql','planning-schema.sql','gantt-v2-schema.sql','gantt-task-progress.sql','gantt-hierarchy-schema.sql','gantt-remove-activity.sql','gantt-contract-schema.sql','gantt-working-calendar.sql','gantt-shared-holidays.sql','gantt-dependencies.sql','gantt-reopen-progress.sql','tc-cost-forecast-schema.sql','gantt-reference-versions.sql','gantt-revision-undo.sql','gantt-zero-weights.sql'])await db.exec(fs.readFileSync(__dirname+'/'+f,'utf8'));
+ for(const f of ['tasks-schema.sql','native-schema.sql','subcontractor-controls.sql','planning-schema.sql','gantt-v2-schema.sql','gantt-task-progress.sql','gantt-hierarchy-schema.sql','gantt-remove-activity.sql','gantt-contract-schema.sql','gantt-working-calendar.sql','gantt-shared-holidays.sql','gantt-dependencies.sql','gantt-reopen-progress.sql','tc-cost-forecast-schema.sql','gantt-reference-versions.sql','gantt-revision-undo.sql','gantt-zero-weights.sql','gantt-snapshot-size.sql'])await db.exec(fs.readFileSync(__dirname+'/'+f,'utf8'));
  await db.query('insert into auth.users values($1,$2),($3,$4)',[A,'a@test.example',B,'b@test.example']);
  const work=(await db.query("insert into elite_works(user_id,name) values($1,'QA') returning id",[A])).rows[0].id;
  await db.exec(`set role authenticated;set request.jwt.claim.sub='${A}'`);
@@ -30,6 +30,7 @@ const approvedPlan={phases:rows,baseline:[],baseline_at:null,reference_versions:
  p=await save('contractual',null,v.phases,true);assert.equal(p.reference_versions[2].version,0);
  assert.deepEqual(p.phases,original);assert.deepEqual((await db.query('select * from elite_tasks')).rows,tasks,'Reference edits never write tasks');
  await assert.rejects(save('planned',null,[{...rows[0],weight:50}]),/sumar/);
+ await assert.rejects(save('planned',null,[{...rows[0],start:'2026-1-1'}]),/Actividad no válida/);
  await assert.rejects(save('planned',null,v.phases,true,{...meta,reason:''}),/motivo/);
  await assert.rejects(save('planned',null,v.phases,false,{...meta,economic_id:B}),/económica/);
  const count=p.reference_versions.length;await db.exec(`set request.jwt.claim.sub='${B}'`);
@@ -42,7 +43,7 @@ const approvedPlan={phases:rows,baseline:[],baseline_at:null,reference_versions:
  const renamed=structuredClone(p.phases);renamed[0].name='Nombre editado';
  p=(await db.query("select * from elite_save_gantt($1,$2,$3,false,false,'')",[work,JSON.stringify(renamed),p.revision])).rows[0];
  p=(await db.query('select * from tc_restore_gantt_revision($1,$2,$3)',[work,p.revision,originalRevision])).rows[0];
- assert.equal(p.phases[0].name,'Excavación');assert.equal(p.phases[0].task_id,original[0].task_id);
+ assert.equal(p.phases[0].name,'Excavación');assert.equal(p.phases[0].task_id,original[0].task_id);const archived=(await db.query('select snapshot from elite_plan_versions where work_id=$1',[work])).rows;assert(archived.every(r=>!('reference_versions' in r.snapshot)&&r.snapshot.reference_fingerprint?.length===64),'No duplicate reference registry in operational history');
  const beforeDelete=p.revision;
  p=(await db.query("select * from elite_remove_gantt_activity($1,'[]',$2,$3,false,false,'')",[work,p.revision,id])).rows[0];
  assert((await db.query('select deleted_at from elite_tasks')).rows[0].deleted_at);
@@ -56,6 +57,6 @@ const approvedPlan={phases:rows,baseline:[],baseline_at:null,reference_versions:
  await db.exec('reset role');await db.query('update elite_work_plans set reference_versions=null where work_id=$1',[legacyWork]);await db.exec(`set role authenticated;set request.jwt.claim.sub='${A}'`);
  const legacyRevision=legacy.revision;const legacyRows=structuredClone(legacy.phases);legacyRows[0].name='Editado tras restaurar';
  legacy=(await db.query("select * from elite_save_gantt($1,$2,$3,false,false,'')",[legacyWork,JSON.stringify(legacyRows),legacyRevision])).rows[0];
- legacy=(await db.query('select * from tc_restore_gantt_revision($1,$2,$3)',[legacyWork,legacy.revision,legacyRevision])).rows[0];assert.equal(legacy.phases[0].name,rows[0].name);
+ legacy=(await db.query('select * from tc_restore_gantt_revision($1,$2,$3)',[legacyWork,legacy.revision,legacyRevision])).rows[0];assert.equal(legacy.phases[0].name,rows[0].name);const zeroRows=structuredClone(legacy.phases).concat({...rows[0],id:second,name:'Sin ponderación',weight:0});legacy=(await db.query("select * from elite_save_gantt($1,$2,$3,false,false,'')",[legacyWork,JSON.stringify(zeroRows),legacy.revision])).rows[0];assert.equal(legacy.phases.find(p=>p.id===second).weight,0);
  console.log('PASS: Gantt reference revisions, protected approvals, stable IDs, chain insertion, stale/foreign-account rejection and untouched operational tasks.');
 }finally{await db.close()}})().catch(e=>{console.error(e);process.exit(1)});

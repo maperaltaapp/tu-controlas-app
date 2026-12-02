@@ -23,6 +23,8 @@ Las referencias están dentro de una tabla que ya forma parte de las copias V4; 
 
 Para revertir el frontend, conservar columna y RPC y volver al commit anterior; no borrar referencias ni snapshots. La migración de pesos solo amplía un valor permitido y no reescribe obras existentes.
 
+`gantt-snapshot-size.sql` evita copiar todas las versiones de referencia en cada operación: las conserva una vez en el plan y registra su huella SHA-256 en los snapshots operativos. Las copias anteriores sin ese campo siguen siendo válidas. No se eliminan históricos existentes.
+
 ## Comprobaciones
 
 - `npm test`: regresiones existentes más pruebas PostgreSQL de versiones, aprobaciones, tareas intactas, aislamiento A/B, concurrencia y reversión con conservación de IDs.

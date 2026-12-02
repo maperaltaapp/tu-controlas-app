@@ -20,7 +20,7 @@ begin
  perform elite_private.gantt_links_validate(new_phases);
  for item in select value from jsonb_array_elements(new_phases) loop
   perform (item->>'id')::uuid;
-  if nullif(item->>'id','') is null or length(btrim(coalesce(item->>'name',''))) not between 1 and 160 or item->>'start' is null or item->>'end' is null or (item->>'end')::date<(item->>'start')::date or (item->>'end')::date-(item->>'start')::date>3660 or coalesce((item->>'level')::integer,1) not between 1 and 3 then raise exception 'Actividad no válida';end if;
+  if nullif(item->>'id','') is null or length(btrim(coalesce(item->>'name',''))) not between 1 and 160 or item->>'start' is null or item->>'end' is null or item->>'start' !~ '^\d{4}-\d{2}-\d{2}$' or item->>'end' !~ '^\d{4}-\d{2}-\d{2}$' or (item->>'end')::date<(item->>'start')::date or (item->>'end')::date-(item->>'start')::date>3660 or coalesce((item->>'level')::integer,1) not between 1 and 3 then raise exception 'Actividad no válida';end if;
   if nullif(item->>'parent_id','') is not null then
    select value into parent from jsonb_array_elements(new_phases) where value->>'id'=item->>'parent_id';
    if parent is null or coalesce((parent->>'level')::integer,1)+1<>coalesce((item->>'level')::integer,1) then raise exception 'Jerarquía no válida';end if;

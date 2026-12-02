@@ -2,3 +2,5 @@
 .g-clean[data-planning-kind=updated] .g-bar{background:#6799ca;border-color:#4275ad}.g-clean[data-planning-kind=updated] .g-summary-bar{background:#344f6c;border-color:#344f6c}
 .g-clean .g-grid-row[hidden]{display:none!important}.gv-fold{display:inline-grid;place-items:center;min-width:22px;height:24px;cursor:pointer;color:#344f6c;touch-action:manipulation}.gv-toast{padding:1px 6px;margin-left:8px;font-size:11px}
 @media(max-width:700px){.g-clean .g-name b{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:13px;overflow-wrap:anywhere}}
+
+.g-clean[data-planning-kind=contractual] .tc-row-progress,.g-clean[data-planning-kind=planned] .tc-row-progress{visibility:hidden}.g-clean[data-planning-kind=contractual] .g-fill,.g-clean[data-planning-kind=planned] .g-fill{display:none}

@@ -24,7 +24,9 @@ begin
  if snapshot is null and source_revision=0 and plan.revision=1 and jsonb_array_length(plan.phases)=1 then snapshot:=to_jsonb(plan)||jsonb_build_object('phases','[]'::jsonb);end if;
  if snapshot is null then raise exception 'Revisión de recuperación no disponible';end if;
  -- A reference or calendar approval is not undone by an operational edit.
- if coalesce(nullif(snapshot->'reference_versions','null'::jsonb),'[]') is distinct from coalesce(plan.reference_versions,'[]') then raise exception 'La referencia cambió; revisa el historial antes de revertir.';end if;
+ if snapshot ? 'reference_fingerprint' then
+  if snapshot->>'reference_fingerprint' is distinct from encode(sha256(convert_to(coalesce(plan.reference_versions,'[]'::jsonb)::text,'UTF8')),'hex') then raise exception 'La referencia cambió; revisa el historial antes de revertir.';end if;
+ elsif coalesce(nullif(snapshot->'reference_versions','null'::jsonb),'[]') is distinct from coalesce(plan.reference_versions,'[]') then raise exception 'La referencia cambió; revisa el historial antes de revertir.';end if;
  if snapshot->'working_calendar' is distinct from to_jsonb(plan)->'working_calendar' then
   if not coalesce(((coalesce(snapshot->'working_calendar','null')='null' and plan.working_calendar->'weekdays'='[0,1,2,3,4,5,6]'::jsonb and plan.working_calendar->'local_exceptions'='[]'::jsonb and plan.working_calendar->>'inherit_holidays'='true') or (plan.working_calendar is null and snapshot->'working_calendar'->'weekdays'='[0,1,2,3,4,5,6]'::jsonb and snapshot->'working_calendar'->'local_exceptions'='[]'::jsonb and snapshot->'working_calendar'->>'inherit_holidays'='true')),false) then raise exception 'El calendario cambió; revisa el historial antes de revertir.';end if;
   insert into public.elite_plan_versions(work_id,user_id,revision,snapshot) values(target_work,uid,plan.revision,to_jsonb(plan)||jsonb_build_object('linked_tasks',(select coalesce(jsonb_agg(to_jsonb(task_backup)),'[]') from public.elite_tasks task_backup where task_backup.user_id=uid and task_backup.work_id=target_work and task_backup.deleted_at is null))) on conflict do nothing;
