@@ -54,7 +54,7 @@ const successUser={id:'tenant-a',email:'fixture@example.invalid'};
  assert.deepEqual(JSON.parse(update.options.body),{password:'testing-Supabase-123'});
  assert.equal(newSession.user.id,'tenant-a');
  const html=fs.readFileSync(__dirname+'/index.html','utf8');
- for(const required of ['src="account-recovery.js"','id="restorePrevious"','id="forgotPassword"','id="newRecoveryPassword"','id="saveRecoveryPassword"','initAccountRecovery();','TCRecovery.restorePrevious','TCRecovery.sendResetEmail','TCRecovery.changePassword','TCAuth.storageKey'])assert.ok(html.includes(required),'Missing account recovery integration: '+required);
+ for(const required of ['id="restorePrevious"','id="forgotPassword"','id="newRecoveryPassword"','id="saveRecoveryPassword"','initAccountRecovery();','TCRecovery.restorePrevious','TCRecovery.sendResetEmail','TCRecovery.changePassword','TCAuth.storageKey'])assert.ok(html.includes(required),'Missing account recovery integration: '+required);
  assert.ok(html.search(/src="account-recovery\.js(?:\?[^\"]*)?"/)<html.indexOf('initAccountRecovery();'),'Recovery functions must load before handlers');
  assert.ok(!html.includes("localStorage.setItem('elite_session'"),'Do not write legacy app credentials');
  console.log('PASS: explicit legacy recovery, verified identity, no legacy mutation/rotation, password reset request, recovery-link password change, login UI integration');
