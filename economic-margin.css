@@ -20,9 +20,17 @@
  #ecMarginForm .ec-margin-line input {width:110px}
 }
 
-.ec-margin-section .ec-lead-values dd .ec-source {
-  display:block;
-  margin-top:3px;
-  font-size:.75rem;
-  font-weight:400;
-}
+/* One scale with a shared zero line for negative and positive margins. */
+.ec-margin-comparison { list-style:none; padding:0; margin:10px 0; display:grid; gap:10px; }
+.ec-margin-comparison-row { display:grid; gap:4px; min-width:0; }
+.ec-margin-comparison-label { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.ec-margin-comparison-label strong { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.ec-margin-rail { position:relative; height:8px; background:#edf2f6; border-radius:999px; overflow:hidden; }
+.ec-margin-rail::before { content:''; position:absolute; inset:0 auto 0 50%; width:1px; background:#677889; z-index:1; }
+.ec-margin-fill { position:absolute; inset-block:0; border-radius:999px; background:currentColor; }
+.ec-margin-fill.ec-margin-negative { right:50%; }
+.ec-margin-fill.ec-margin-positive { left:50%; }
+.ec-margin-positive { color:#17664b; }
+.ec-margin-negative { color:#ab2e37; }
+.ec-margin-neutral,.ec-margin-missing { color:#526575; }
+.ec-margin-comparison-row .ec-source { margin:0; overflow-wrap:anywhere; }

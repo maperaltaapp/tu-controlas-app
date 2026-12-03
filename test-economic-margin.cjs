@@ -43,14 +43,28 @@ const revisions=[{id:'offer-v0',snapshot_type:'offer',as_of:'2026-01-01',total_c
 const linked=M.summary({records:revisions,date:'2026-12-02',offerEconomicId:'offer-v1',referenceEconomicId:'plan-v1'});assert.equal(linked.offerMargin,60);assert.equal(linked.initialMargin,50);
 const unlinked=M.summary({records:revisions,date:'2026-12-02',offerEconomicId:null,referenceEconomicId:null});assert.equal(unlinked.offer,null);assert.equal(unlinked.initial,null,'Never replace an unlinked revision with a differently scoped original');
 
-const visible = M.render({...{records,date},offerReferenceLabel:'Contractual V2 · Aprobada',plannedReferenceLabel:'Planificación V1 · Aprobada'});
-assert.match(visible,/Margen de oferta.*Contractual V2 · Aprobada · 1\/11\/2026/);
-assert.match(visible,/Margen planificado.*Planificación V1 · Aprobada · 2\/11\/2026/);
-assert.match(visible,/Margen previsto al cierre.*26\/11\/2026/);
+const visible=M.render({records,date,offerReferenceLabel:'Contractual V2 · Aprobada',plannedReferenceLabel:'Planificación V1 · Aprobada',offerScope:'Alcance ampliado',plannedScope:'Alcance inicial'});
+assert.match(visible,/Margen de oferta.*\+20 %/);
+assert.match(visible,/Contractual V2 · Aprobada · 1\/11\/2026/);
+assert.match(visible,/Planificación V1 · Aprobada · 2\/11\/2026/);
+assert.match(visible,/Margen actualizado.*\+15,3 %/);
+assert.match(visible,/Versión de alcance sin indicar · 26\/11\/2026/);
+assert.match(visible,/Cambios de alcance entre referencias/);
+assert.match(visible,/puntos porcentuales frente a oferta/);
 assert.match(visible,/Coste previsto actualizado/);
 assert.match(visible,/Coste real acumulado/);
 assert.match(visible,/Coste pendiente estimado/);
 assert.doesNotMatch(visible,/\b(?:PM|EAC)\b|línea base/i);
-const initialOnly = M.render({records:records.slice(0,2),date});
-assert.match(initialOnly,/Margen previsto al cierre<\/dt><dd>Sin datos/);
+
+const lossRecords=records.map(record=>record.snapshot_type==='forecast'
+ ?{...record,forecast_revenue:100000,cost_includes_indirect:true}
+ :record.snapshot_type==='pm_initial'?{...record,forecast_revenue:record.total_cost}:record);
+const loss=M.render({records:lossRecords,date});
+assert.match(loss,/ec-margin-negative">-27 %/);
+assert.match(loss,/ec-margin-neutral">0 %/);
+assert.match(loss,/Incluye indirectos de origen/);
+assert.match(loss,/Alcance sin confirmar/);
+
+const initialOnly=M.render({records:records.slice(0,2),date});
+assert.match(initialOnly,/Margen actualizado<\/span><strong class="ec-margin-missing">Sin datos/);
 assert.match(initialOnly,/Coste planificado inicial/);
