@@ -73,3 +73,18 @@ body>.elite-header{background:var(--navy);border-bottom:1px solid #324861}
 
 /* Calendar already stacks its caption and weekday row under its measured toolbar. */
 #app .calendar-panel .calendar-caption{background:var(--paper)}
+
+/* The global header uses the same dimensions in every tool. */
+@media (max-width: 460px) {
+  .elite-header .elite-header-inner { flex-wrap: nowrap; }
+  .elite-header .tc-head-actions { flex: 0 0 auto; }
+  .elite-header .tc-head-actions button {
+    justify-content: center;
+    width: 38px;
+    min-height: 36px;
+    padding: 4px;
+    border-radius: 999px;
+  }
+  .elite-header .tc-head-actions button > span { display: none; }
+  .elite-header .tc-head-actions button > svg { display: block; width: 18px; height: 18px; }
+}
