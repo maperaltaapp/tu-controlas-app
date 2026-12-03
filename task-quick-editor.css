@@ -4,10 +4,19 @@
 .tc-task-actions button{min-height:40px;min-width:78px;padding:8px 12px;font-size:13px;font-weight:600;border-radius:8px;border:1px solid #cad9e7;background:#fff;color:#23405c;cursor:pointer}
 .tc-task-actions button.tc-action-delete{color:#aa2531;border-color:#eac9ce}
 .tc-task-actions button:focus-visible,.tc-quick-form button:focus-visible{outline:3px solid #337ab7;outline-offset:2px}
-.tc-quick-form{display:grid;gap:14px;min-width:0}
+#tcQuickTaskForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+#tcQuickTaskForm> :not(label){grid-column:1/-1}
+#tcQuickCustomRow{grid-column:1/-1}
+.tc-quick-name{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 8px}
+.tc-quick-name label{margin:0;font-size:13px;font-weight:650;color:#344b61}
+.tc-quick-name input{grid-column:1/-1;margin:0}
+.tc-quick-name #closeTask{justify-self:end;min-height:36px;width:36px;padding:0;border-radius:50%}
+.tc-quick-options>summary{cursor:pointer;font-size:13px;color:#344b61;padding:6px 0}
+#tcQuickError:empty{display:none}
+@media(max-width:430px){#tcQuickTaskForm{grid-template-columns:minmax(0,1fr)}}
 .tc-quick-form>.top{margin-bottom:0}
 .tc-quick-form>label{display:grid;gap:6px;font-size:13px;font-weight:600;color:#344b61}
-.tc-quick-form>label input,.tc-quick-form>label select{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:44px;padding:9px 12px;font-size:16px;color:#18334a;border:1px solid #cdd9e3;border-radius:9px;background:white}
+.tc-quick-form>label input,.tc-quick-form>label select,.tc-quick-name input{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:44px;padding:9px 12px;font-size:16px;color:#18334a;border:1px solid #cdd9e3;border-radius:9px;background:white}
 .tc-quick-form>label[hidden]{display:none}
 .tc-quick-form .small{font-size:12px;line-height:1.5;color:#63778a;margin:0}
 .tc-quick-form .status{min-height:0;margin:0}
@@ -18,6 +27,3 @@
 
 /* Long press must select the task, never the browser's text context menu. */
 .compact-task .task-open,.home-row .home-open,.home-row .home-name,.home-row .home-work,.home-row .home-date{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-
-.tc-quick-form>.tc-quick-top{justify-content:flex-end}
-.tc-quick-form>.tc-quick-top button{margin-left:auto}

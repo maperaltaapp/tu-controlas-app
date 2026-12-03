@@ -77,9 +77,13 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert(!document.querySelector('.tc-sheet input[type=range]'));
  assert(document.querySelector('.tc-sheet-table.control-table th[scope=row]'));
  assert(document.querySelector('.tc-sheet-table .tc-completion.control-pending'));
- ctx.tcSheetColumn(col);document.getElementById('tcColumnWidth').value='215';
+ document.querySelector('[data-column-menu="'+col+'"]').onclick();
+ document.getElementById('tcColumnLabel').value='Resistencia característica del hormigón';
+ document.getElementById('tcColumnWidth').value='215';
  await document.getElementById('tcColumnForm').onsubmit({preventDefault(){}});
  assert.equal(run('NATIVE_WORKS[0].workspace_layout.sheets.prep.widths')[col],215);
+ assert.equal(document.querySelector('[data-column-menu="'+col+'"]').textContent,'Resistencia característica del hormigón');
+ assert.equal(run('CHECKLIST_ITEMS[0].cell_values')[col],'40 MPa');
  ctx.tcSheetColumn(col);await document.getElementById('tcColumnHide').onclick();
  assert(!document.querySelector('[data-column-menu="'+col+'"]'));assert.equal(run('CHECKLIST_ITEMS[0].cell_values')[col],'40 MPa');
  ctx.tcSheetRestoreColumns();await new Promise(r=>setTimeout(r,0));assert(document.querySelector('[data-column-menu="'+col+'"]'));

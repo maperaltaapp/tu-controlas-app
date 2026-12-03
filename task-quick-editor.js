@@ -58,15 +58,15 @@ function edit(id){
  const info=linked?'<p class="small">Actividad vinculada al Gantt. Las fechas con dependencias se editan desde el cronograma.</p>':'';
  let originalExtras=task.extra_remind_at||[];
  const reminderExtras='<details class="task-form-section"><summary>Avisos adicionales</summary>'+[0,1].map(i=>'<label>Aviso '+(i+2)+'<input name="extra'+i+'" type="datetime-local" value="'+esc(localDateTime(originalExtras[i]))+'"></label>').join('')+'</details>';
- const html='<form id="tcQuickTaskForm" class="tc-quick-form" aria-label="Datos de tarea"><div class="top tc-quick-top"><button type="button" class="light" id="closeTask" aria-label="Cerrar">✕</button></div>'
- +'<label>Nombre<input name="title" maxlength="240" required value="'+title+'"></label>'
+ const html='<form id="tcQuickTaskForm" class="tc-quick-form" aria-label="Datos de tarea"><div class="tc-quick-name"><label for="tcQuickName">Nombre</label><button type="button" class="light" id="closeTask" aria-label="Cerrar">✕</button>'
+ +'<input id="tcQuickName" name="title" maxlength="240" required value="'+title+'"></div>'
  +'<label>Vencimiento<input name="due" type="'+type+'" value="'+esc(dateValue)+'"></label>'
  +'<label>Recordatorio<select name="reminder">'
  +[['none','Sin aviso'],['0','Al vencimiento'],['5','5 minutos antes'],['15','15 minutos antes'],['30','30 minutos antes'],['60','1 hora antes'],['1440','1 día antes'],['custom','Elegir día y hora']].map(row=>'<option value="'+row[0]+'"'+(row[0]===reminder?' selected':'')+'>'+row[1]+'</option>').join('')
  +'</select></label>'
  +'<label id="tcQuickCustomRow"'+(reminder==='custom'?'':' hidden')+'>Fecha y hora del recordatorio<input name="custom" type="datetime-local" value="'+esc(localDateTime(task.remind_at))+'"></label>'
- +info+reminderExtras+'<details class="task-form-section"'+(checklistDraft.length?' open':'')+'><summary>Checklist <span id="tcQuickCheckSummary"></span></summary><div id="tcQuickCheckEditor"></div><button type="button" class="light" id="tcQuickAddChecklist">+ Checklist</button></details><div id="tcQuickError" class="status err" role="alert"></div>'
- +'<div class="form-actions tc-quick-actions"><button class="dark" type="submit" data-save>Guardar</button>'+(!task.deleted_at&&!task.completed?'<button class="light" type="button" data-complete>Marcar como completada</button>':'')+'<button class="light" type="button" data-cancel>Cancelar</button><button class="tc-quick-delete" type="button" data-delete>'+((task.deleted_at&&task.stage==='Gantt')?'Historial':task.deleted_at?'Restaurar':'Eliminar')+'</button></div></form>';
+ +info+'<details class="tc-quick-options"><summary>Más opciones</summary>'+reminderExtras+'<details class="task-form-section"'+(checklistDraft.length?' open':'')+'><summary>Checklist <span id="tcQuickCheckSummary"></span></summary><div id="tcQuickCheckEditor"></div><button type="button" class="light" id="tcQuickAddChecklist">+ Checklist</button></details></details><div id="tcQuickError" class="status err" role="alert"></div>'
+ +'<div class="form-actions tc-quick-actions"><button class="dark" type="submit" data-save>Guardar</button>'+(!task.deleted_at&&!task.completed?'<button class="light" type="button" data-complete aria-label="Marcar como completada">Completar</button>':'')+'<button class="light" type="button" data-cancel>Cancelar</button><button class="tc-quick-delete" type="button" data-delete>'+((task.deleted_at&&task.stage==='Gantt')?'Historial':task.deleted_at?'Restaurar':'Eliminar')+'</button></div></form>';
  const dialog=dialogForm(html),form=dialog.querySelector('#tcQuickTaskForm');
  dialog.setAttribute?.('aria-label','Datos de tarea');
  if(typeof mountTaskChecklists==='function')mountTaskChecklists(form.querySelector('#tcQuickCheckEditor'),form.querySelector('#tcQuickCheckSummary'),checklistDraft,form.querySelector('#tcQuickAddChecklist'));
@@ -208,7 +208,7 @@ function edit(id){
    }
   }finally{busy=false}
  };
- form.elements.title.focus();
+ form.elements.title.focus({preventScroll:true});
 }
 const originalRow=homeRow;
 homeRow=function(card){

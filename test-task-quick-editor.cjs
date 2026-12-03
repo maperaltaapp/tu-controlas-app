@@ -74,6 +74,9 @@ async function main(){
  sandbox.completeNativeTask=async(row,view)=>{completion={row,view}};
  sandbox.openQuickTaskEditor(tid);
  assert.match(lastDialog.content,/Marcar como completada/);
+ assert.match(lastDialog.content,/<label for="tcQuickName">Nombre<\/label><button[^>]+aria-label="Cerrar"/);
+ assert.doesNotMatch(lastDialog.content,/<h[1-6]\b|tc-quick-top/);
+ assert.match(lastDialog.content,/<summary>Más opciones<\/summary>/);
  await lastDialog.complete.onclick();
  assert.equal(completion.row.id,tid);
  assert.equal(completion.view.status,lastDialog.error);
@@ -123,7 +126,7 @@ async function main(){
  sandbox.openQuickTaskEditor(tid);
  assert.doesNotMatch(lastDialog.content,/<h[1-6][^>]*>\s*Editar/i);
  assert.match(lastDialog.content,/aria-label="Datos de tarea"/);
- assert.match(lastDialog.content,/>Nombre<input/);
+ assert.match(lastDialog.content,/<label for="tcQuickName">Nombre<\/label>/);
  assert.match(lastDialog.content,/>Vencimiento<input/);
  assert.match(lastDialog.content,/>Recordatorio<select/);
  assert.doesNotMatch(lastDialog.content,/name="status"|name="priority"|name="work_id"/);
