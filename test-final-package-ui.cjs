@@ -18,8 +18,11 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  ctx.testCompanies=[{...company,id:'z',name:'Zanjas',trade:'Excavación',kind:'subcontractor'},company,{...company,id:'retired',archived_at:'ayer'}];
  run("CONTRACTORS=testCompanies;eliteNavigate('suppliers')");
  const get=k=>document.getElementById(k);
- assert.equal(document.querySelector('#tcNav [aria-current="page"]').textContent,'Subcontratas y Proveedores');
+ assert.equal(document.querySelector('#tcNav [aria-current="page"]').textContent,'Empresas');
  assert.deepEqual([...get('supplierBody').querySelectorAll('[data-company]')].map(x=>x.dataset.company),[companyId,'z']);
+ assert.deepEqual([...document.querySelectorAll('.tc-company-scroll thead th')].map(x=>x.textContent),['Empresa','Especialidad','Teléfono']);
+ assert.equal(get('supplierBody').firstElementChild.lastElementChild.textContent,'123');
+ assert(!get('supplierKind'));
  get('supplierSearch').oninput({target:{value:'aridos pavimentos'}});assert.equal(get('supplierBody').children.length,1);
  get('supplierBody').firstElementChild.onclick();assert.equal(get('contractorPhone').value,'123');run('closeTaskDialog()');
  assert(!document.querySelector('#tcCreateActions [data-create="company"]'));
@@ -33,16 +36,16 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  let resolveContact;ctx.navigator.contacts.select=()=>new Promise(resolve=>resolveContact=resolve);
  const pendingContact=contactButton.onclick();run('closeTaskDialog();editContractor()');resolveContact([{name:['No debe aparecer']}]);await pendingContact;
  assert.equal(get('contractorName').value,'');run('closeTaskDialog()');
- get('supplierState').onchange({target:{value:'archived'}});assert.equal(get('supplierBody').firstElementChild.dataset.company,'retired');
+ get('supplierState').onclick();assert.equal(get('supplierBody').firstElementChild.dataset.company,'retired');
  const canonical=run('CHECKLIST_ITEMS');
  ctx.readAll=async table=>table==='elite_work_contractors'?[provider]:table==='elite_work_checklist_items'?canonical:[];
- assert(!document.querySelector('.tc-supplier-tabs').textContent.includes('Checklist'));
+ assert(!document.querySelector('.tc-supplier-tabs'));
  await run("openChecklist('providers')");assert.equal(run('selectedSection'),'checklist');
  ctx.eliteRequest=async(path,options)=>{assert(path.includes('elite_work_contractors'));Object.assign(provider,JSON.parse(options.body),{updated_at:'r2'});return [provider]};
  await ctx.tcSheetCell(item,'entry_date','2026-12-02');await run("openChecklist('providers')");
  assert.equal(document.querySelector('.tc-sheet-table input[type=date]').value,'2026-12-02');
  assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);
- await ctx.tcSupplierTab('capacity');assert(get('supplierAlerts').textContent.includes('Sin conflictos de disponibilidad'));
+
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
@@ -55,6 +58,10 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  await run("openChecklist(null)");assert.equal(run('checkSection'),'execution');
  await run("openChecklist('providers')");assert.equal(reads.length,3);assert.equal(run('checkSection'),'providers');
  await run("openChecklist('prep')");assert.equal(reads.length,3);
+ await ctx.tcSupplierTab('registry');
+ await run("openChecklist('prep')");
+ assert.equal(reads.length,3,'A prompt return from Empresas should not reread shared data');
+
  assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
  run("selectSection('works')");await run("openChecklist('prep')");assert.equal(reads.length,6);
  // A failed first read cannot promote a stale snapshot into an active cache.
