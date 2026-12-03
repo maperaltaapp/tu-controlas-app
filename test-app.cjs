@@ -12,7 +12,11 @@ assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='gantt'),due_at:'2026-11
 assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='gantt'),due_at:'2026-11-21T12:00:00Z'},'2026-11-20')"),'gantt');
 assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='future'),due_at:'2026-11-21T12:00:00Z'},'2026-11-20')"),'future');
 assert(!el('homeCounts').innerHTML.includes('Urgente de hoy'));assert(el('homeCounts').innerHTML.includes('Hoy'));
-run("tasks('done')");assert(contains('done'));assert(!contains('t1'));run("tasks('archived')");assert(contains('arch'));
+assert.equal(el('homeCounts').hidden,false);
+assert.equal((el('homeCounts').innerHTML.match(/aria-controls="home-/g)||[]).length,4);
+assert.match(el('homeCounts').innerHTML,/jumpToTaskGroup\('gantt'\)/);
+assert(el('taskResults').innerHTML.includes('id="home-heading-gantt" tabindex="-1"'));
+run("tasks('done')");assert(el('homeCounts').hidden);assert(contains('done'));assert(!contains('t1'));run("tasks('archived')");assert(contains('arch'));
 run("tasks('all');taskPriority='urgent';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskPriority='all';taskQuery='material';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskQuery='CIMENTACION planos';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));

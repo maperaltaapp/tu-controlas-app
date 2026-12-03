@@ -88,3 +88,34 @@ body>.elite-header{background:var(--navy);border-bottom:1px solid #324861}
   .elite-header .tc-head-actions button > span { display: none; }
   .elite-header .tc-head-actions button > svg { display: block; width: 18px; height: 18px; }
 }
+
+
+#taskToolbar .home-counts:not([hidden]) {
+ display:grid;
+ grid-template-columns:repeat(4,minmax(0,1fr));
+ gap:4px;
+ margin:4px 0;
+}
+#taskToolbar .home-count {
+ display:flex;
+ flex-wrap:wrap;
+ align-items:center;
+ justify-content:center;
+ gap:2px 6px;
+ min-width:0;
+ min-height:36px;
+ padding:4px 2px;
+ border:1px solid #d5e0e9;
+ border-radius:9px;
+ background:#fff;
+ color:#243c53;
+}
+#taskToolbar .home-count span {font-size:clamp(10px,2.7vw,12px);line-height:1.15;}
+#taskToolbar .home-count strong {
+ font-size:12px;
+ padding:1px 5px;
+ border-radius:999px;
+ background:#edf2f6;
+ font-variant-numeric:tabular-nums;
+}
+#taskToolbar .home-count:focus-visible,#taskResults .home-group h2:focus-visible {outline:2px solid #2568ad;outline-offset:-2px;}
