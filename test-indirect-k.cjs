@@ -6,7 +6,7 @@ const R='2026-11-26',base=[
 ];
 const f=records=>M.summary({records,date:R});
 assert.equal(f(base).offerMargin,20);assert.equal(f(base).hasK,false);
-assert.match(M.render({records:base,date:R}),/No se consideran costes indirectos mediante factor K/);
+assert.match(M.render({records:base,date:R}),/Sin factor K. No se han añadido costes indirectos/);
 assert.equal(M.effectiveCost(120000,null,false),120000);
 assert.equal(M.effectiveCost(120000,0,false),120000);
 assert.equal(M.effectiveCost(120000,5,true),120000);

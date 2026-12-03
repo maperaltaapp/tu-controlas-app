@@ -25,7 +25,7 @@ const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{sty
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
 function graph(data,amountScale=null){
- const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)))return '<div class="ec-no-graph">Para ver las curvas, fija una línea base y registra mediciones en el Gantt.</div>';
+ const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
  const x=date=>Number(((day(date)-lo)/Math.max(1,hi-lo)*100).toFixed(3)),y=value=>Number((100-value).toFixed(3));
  const path=kind=>{let result='',connected=false;for(const p of points){if(p[kind]===null){connected=false;continue}result+=(connected?' L':' M')+x(p.date)+' '+y(p[kind]);connected=true}return result.trim()};
@@ -64,10 +64,10 @@ const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encod
 const metric=(name,value,description)=>'<article class="ec-metric"><span>'+escape(name)+'</span><strong>'+escape(value)+'</strong>'+(description?'<small>'+escape(description)+'</small>':'')+'</article>';
 function inputCell(data,kind,activity,value,name='obra'){
  const sources=data.entries.filter(e=>e.kind===kind&&(e.activity_id||null)===(activity||null)),locked=data.demo||sources.some(e=>e.source_name!=='Entrada manual'||e.entry_date>data.date);
- return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Costes de Oferta':kind==='actual'?'Coste real':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
+ return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
 }
 function moneyCurve(plan,entries,date,baseline){
- if(!baseline)return '<div class="ec-no-graph">Para ver la curva económica PMI, registra una línea base de costes aprobada.</div>';
+ if(!baseline)return '<div class="ec-no-graph">Para ver la curva de costes, registra los costes planificados de referencia.</div>';
  const c=curve(plan,date),points=c.points.map(p=>{const f=marginLib.evm(plan,entries,p.date,baseline);return {date:p.date,planned:f.pv,real:p.date<=date?f.ac:null}});
  const available=points.flatMap(p=>[p.planned,p.real]).filter(v=>v!==null),max=Math.max(1,...available);
  return graph({points:points.map(p=>({...p,planned:p.planned===null?null:p.planned/max*100,real:p.real===null?null:p.real/max*100})),trend:[]},max);
@@ -92,7 +92,7 @@ function progressCard(data){
  </section>`;
 }
 function partsDetail(data,f){
- const weights=data.forecastError?{weights:null,costs:[],reason:'Pendiente de cargar la línea base de costes.'}:weightLib.derive(data.plan,data.entries,data.forecasts,data.date);
+ const weights=data.forecastError?{weights:null,costs:[],reason:'Pendiente de cargar los costes planificados de referencia.'}:weightLib.derive(data.plan,data.entries,data.forecasts,data.date);
  if(!f.rows.length)return '<p>Esta obra todavía no tiene partidas en el Gantt.</p>';
  const percentage=v=>Number.isFinite(v)?new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(v)+' %':'Sin datos';
  const proposed=['approved','budget'].includes(weights.source)&&weights.weights?.some((w,i)=>Math.abs(w-f.rows[i].weight)>.005);
@@ -101,7 +101,7 @@ function partsDetail(data,f){
   ${proposed?`<td>${percentage(weights.weights[i])}</td>`:''}${approved?`<td>${euro(weights.costs[i])}</td>`:''}<td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
  const totalWeight=f.rows.reduce((n,r)=>n+r.weight,0);
  return `<p>${escape(weights.reason)}</p><div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
-  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Peso en Gantt</th>${proposed?'<th>Peso por coste</th>':''}${approved?'<th>Coste aprobado</th>':''}<th>Costes de Oferta</th><th>Coste real</th></tr></thead><tbody>${rows}</tbody>
+  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Peso en Gantt</th>${proposed?'<th>Peso por coste</th>':''}${approved?'<th>Coste planificado</th>':''}<th>Coste de oferta</th><th>Coste real acumulado</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td>${proposed?'<td>100 %</td>':''}${approved?`<td>${euro(weights.costs.reduce((a,b)=>a+b,0))}</td>`:''}<td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
 }
 function indicators(data,f,margin){
@@ -110,12 +110,12 @@ function indicators(data,f,margin){
    (pmi.validBaseline?'<div class="ec-legend"><span><i class="ec-color-blue"></i>Planificado (PV)</span><span><i class="ec-color-green"></i>Real (AC)</span></div>':'')+
    '<div class="ec-stats">'+metric('SPI · Plazo',decimal(pmi.spi),'Valor ganado / planificado')+metric('CPI · Coste',decimal(pmi.cpi),'Valor ganado / coste real')+
    metric('Valor planificado (PV)',euro(pmi.pv))+metric('Valor ganado (EV)',euro(pmi.ev))+metric('Coste real acumulado',euro(f.ac))+
-   metric('Línea base aprobada (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+metric('Coste final por tendencia',euro(pmi.eacTrend),'BAC / CPI')+
+   metric('Coste planificado de referencia (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+metric('Coste final por tendencia',euro(pmi.eacTrend),'BAC / CPI')+
    metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified))+'</div>';
 }
 function renderSummary(body,data){
  const f=finance(data.plan,data.entries,data.date);
- const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id}:{})},margin=marginLib.summary(inputs);
+ const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`}:{})},margin=marginLib.summary(inputs);
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
  const sections=[
@@ -140,12 +140,12 @@ function entryPage(data){
  const report=data.work.execution_state==='execution'&&!data.work.archived_at?'<button type="button" id="ecReport" class="light">Registrar parte de avance</button>':'';
  return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle"><h2 id="ecEntryTitle">Ingreso de datos</h2>
   <fieldset id="ecEntryFields"${data.demo||data.entriesError||data.forecastError?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
-  <div class="ec-entry-actions">${report}<button type="button" id="ecMarginEdit" class="light">Oferta, línea base y previsión</button>
+  <div class="ec-entry-actions">${report}<button type="button" id="ecMarginEdit" class="light">Costes directos</button>
   <button type="button" id="ecKEdit" class="light">Configurar K</button><button type="button" id="ecWeightsEdit" class="light"${f.rows.length?'':' disabled'}>Ajustar pesos</button>
   <button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}>Importar PDF o planilla</button></div>
   <h3>Costes por partida</h3>
   ${rows?`<p>Introduce el importe acumulado. Cada cambio se guarda al salir de la celda. Los importes importados son de solo lectura.</p>
-   <div class="ec-table-scroll" tabindex="0" aria-label="Editar costes por partida"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Costes de Oferta (€)</th><th>Coste real (€)</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Las partidas aparecen al crearlas en el Gantt.</p>'}
+   <div class="ec-table-scroll" tabindex="0" aria-label="Editar costes por partida"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste de oferta (€)</th><th>Coste real acumulado (€)</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Las partidas aparecen al crearlas en el Gantt.</p>'}
   <h3>Contrato y certificación</h3><div class="ec-contract-fields"><label>Importe contratado (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div>
   </fieldset><p id="ecCellStatus" role="status" aria-live="polite"></p></section>`;
 }
@@ -279,7 +279,7 @@ function openWeightsForm(view,plan,entries,forecasts){
    next=ElitePlanning.derive(next);ElitePlanning.validate(next);
    if((current.phases||[]).some(p=>!p.task_id&&!p.is_group&&!current.phases.some(c=>c.parent_id===p.id))
      &&!confirm('Este Gantt contiene actividades sin tarea vinculada. Guardarlo puede crear tareas vinculadas. ¿Continuar?'))return;
-   if(!confirm('¿Guardar estos pesos en el Gantt? Se actualizará el avance ponderado, conservando la línea base original.'))return;
+   if(!confirm('¿Guardar estos pesos en el Gantt? Se actualizará el avance ponderado, conservando la planificación inicial.'))return;
   }catch(err){messageEl.textContent=err.message;return}
   view.saving=true;$('ecWeightsSave').disabled=true;
   try{
@@ -319,7 +319,7 @@ function openMarginForm(view,plan,records,forecasts,presetKind=null){
    if(!validView(view))return;
    if(!verified.some(x=>x.id===created[0].id))throw Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
    view.data.forecasts=verified;const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se conservan los pesos manuales.');
-  }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message;$('ecMarginSave').disabled=false}}
+  }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
   finally{view.saving=false}
  };
 }
@@ -339,7 +339,7 @@ async function save(info,records){
 function manual(info,plan){
  if(!validView(info))return;const rows=leaves(plan.phases||[]);if(!rows.length){statusMessage('Primero introduce las partidas y sus pesos en el Gantt.',true);return}
  let body='<form id="ecManualForm"><div class="top"><h2>Ingresar datos económicos</h2><button type="button" id="closeTask" class="light">✕</button></div><p class="small">Cada importe se SUMA a lo registrado. Usa 0 para registrar un coste nulo. No mezclar bases imponibles con importes IVA incluido.</p>';
- rows.forEach((p,i)=>{body+='<section class="ec-entry-row"><b>'+escape(p.name)+'</b> · '+percent(p.weight)+'<div class="form-pair"><label>Nuevo presupuesto €<input id="ecB'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label><label>Nuevo coste real €<input id="ecA'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label></div></section>'});
+ rows.forEach((p,i)=>{body+='<section class="ec-entry-row"><b>'+escape(p.name)+'</b> · '+percent(p.weight)+'<div class="form-pair"><label>Nuevo coste de oferta (€)<input id="ecB'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label><label>Nuevo coste real €<input id="ecA'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label></div></section>'});
  body+='<p id="ecError" class="status err"></p><button id="ecSave" class="dark">Confirmar importes</button></form>';dialogForm(body);
  $('ecManualForm').onsubmit=async e=>{e.preventDefault();if(!validView(info)||info.saving)return;const payload=[];for(let i=0;i<rows.length;i++)for(const kind of ['budget','actual']){const raw=$(kind==='budget'?'ecB'+i:'ecA'+i).value.trim();if(!raw)continue;const n=Number(raw);if(!VALID(n)||n>1e10){$('ecError').textContent='Revisa el importe.';return}payload.push(row(info,rows[i].id,kind,n,'Entrada manual',crypto.randomUUID()))}
  if(!payload.length){$('ecError').textContent='Introduce al menos un importe.';return}if(!confirm('¿Incorporar '+payload.length+' nuevos importes? Se sumarán a los anteriores. Revisa posibles duplicados.'))return;
@@ -347,7 +347,7 @@ function manual(info,plan){
 }
 function importDialog(info,plan){
  if(!validView(info))return;const phases=leaves(plan.phases||[]);if(!phases.length){statusMessage('Primero introduce las partidas del Gantt.',true);return}
- dialogForm('<form id="ecImportForm"><div class="top"><h2>Adjuntar PDF o planilla</h2><button id="closeTask" class="light" type="button">✕</button></div><p class="small">CSV, XLSX o PDF con texto. El archivo no se almacena en Supabase. La interpretación necesita revisión: IVA, subtotales, cantidades y precios unitarios pueden confundirse.</p><label>Tipo<select id="ecType"><option value="budget">Coste previsto / presupuesto</option><option value="actual">Coste real / factura</option></select></label><label>Archivo<input id="ecDocument" type="file" accept=".csv,.xlsx,.pdf,.tsv,.txt"></label><button type="button" id="ecParse" class="light">Interpretar</button><div id="ecPreview"></div><p id="ecImportError" class="status err"></p><button id="ecAccept" class="dark" disabled>Confirmar importes</button></form>');
+ dialogForm('<form id="ecImportForm"><div class="top"><h2>Importar Excel o PDF</h2><button id="closeTask" class="light" type="button">✕</button></div><p class="small">CSV, XLSX o PDF con texto. El archivo no se almacena en Supabase. La interpretación necesita revisión: IVA, subtotales, cantidades y precios unitarios pueden confundirse.</p><label>Tipo<select id="ecType"><option value="budget">Coste previsto / presupuesto</option><option value="actual">Coste real / factura</option></select></label><label>Archivo<input id="ecDocument" type="file" accept=".csv,.xlsx,.pdf,.tsv,.txt"></label><button type="button" id="ecParse" class="light">Interpretar</button><div id="ecPreview"></div><p id="ecImportError" class="status err"></p><button id="ecAccept" class="dark" disabled>Confirmar importes</button></form>');
  const form=$('ecImportForm');let proposal=null;
  $('ecParse').onclick=async()=>{
   const file=$('ecDocument').files?.[0];if(!file){$('ecImportError').textContent='Selecciona un archivo.';return}

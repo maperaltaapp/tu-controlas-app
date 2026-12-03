@@ -64,10 +64,10 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  const approved=baselines.at(-1),byId=new Map(),costs=[];
  if(approved){
   const approvedLines=approved.activity_costs||[];
-  if(!Array.isArray(approvedLines)||approvedLines.length!==rows.length)return unavailable('La línea base de costes aprobada no coincide con las partidas del Gantt. Revisar antes de calcular.');
-  for(const l of approvedLines)if(!l||!l.activity_id||byId.has(l.activity_id)||!validAmount(Number(l.amount)))return unavailable('Costes de línea base incompletos o duplicados.');else byId.set(l.activity_id,Number(l.amount));
+  if(!Array.isArray(approvedLines)||approvedLines.length!==rows.length)return unavailable('El coste planificado de referencia no coincide con las partidas del Gantt. Revisar antes de calcular.');
+  for(const l of approvedLines)if(!l||!l.activity_id||byId.has(l.activity_id)||!validAmount(Number(l.amount)))return unavailable('Costes planificados de referencia incompletos o duplicados.');else byId.set(l.activity_id,Number(l.amount));
   for(const p of rows)costs.push(byId.get(p.id));
-  if(costs.some(n=>n===undefined))return unavailable('Falta una partida en la línea base de costes.');
+  if(costs.some(n=>n===undefined))return unavailable('Falta una partida en los costes planificados de referencia.');
  }else{
   const budget=(entries||[]).filter(e=>e.kind==='budget'&&e.entry_date<=date&&e.activity_id&&validAmount(Number(e.amount)));
   for(const entry of budget)byId.set(entry.activity_id,(byId.get(entry.activity_id)||0)+Number(entry.amount));
@@ -77,7 +77,7 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  try {
   const weights=allocate(costs);
   if(manualSaved)return {rows,weights:stored,source:'manual',reason:'Pesos ajustados manualmente y guardados en el Gantt.',costs};
-  return {rows,weights,source:approved?'approved':'budget',reason:approved?'Pesos calculados sobre costes de la línea base de ejecución aprobada.':'Pesos provisionales calculados sobre costes de oferta por partida, hasta aprobar el presupuesto de ejecución del PM.',costs};
+  return {rows,weights,source:approved?'approved':'budget',reason:approved?'Pesos calculados sobre los costes planificados de referencia.':'Pesos provisionales calculados sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
  }catch(e){return unavailable(e.message,costs);}
 }
 function apply(plan,rows,weights,mode){

@@ -73,36 +73,48 @@ function chart(records,offerMargin,date,k){
  const rows=(records||[]).filter(x=>(x.snapshot_type==='forecast'||x.snapshot_type==='pm_initial')&&day(x.as_of)<=day(date))
   .sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
  const obs=rows.map(r=>({date:r.as_of,margin:calcMargin(r,k)})).filter(x=>x.margin!==null);
- if(!obs.length)return '<p class="ec-margin-empty">Sin previsiones registradas. Carga la estimación inicial del PM para comenzar el historial.</p>';
+ if(!obs.length)return '<p class="ec-margin-empty">Sin previsiones registradas. Registra el coste planificado inicial para comenzar el historial.</p>';
  const all=obs.map(x=>x.margin).concat(Number.isFinite(offerMargin)?[offerMargin]:[]),lo=Math.min(0,...all)-4,hi=Math.max(0,...all)+4,span=Math.max(1,hi-lo);
  const xpos=i=>50+(Math.max(1,obs.length)-1?i/Math.max(1,obs.length-1)*590:295);
  const ypos=v=>180-(v-lo)/span*145;
- let out='<svg class="ec-margin-chart" viewBox="0 0 680 218" role="img" aria-label="Evolución del margen previsto por el PM frente al margen de oferta"><title>Comparación de márgenes</title>';
+ let out='<svg class="ec-margin-chart" viewBox="0 0 680 218" role="img" aria-label="Evolución del margen previsto al cierre frente al margen de oferta"><title>Comparación de márgenes</title>';
  for(let k=0;k<=4;k++){const v=lo+span*k/4,y=ypos(v);out+='<line x1="44" x2="653" y1="'+y.toFixed(1)+'" y2="'+y.toFixed(1)+'" stroke="#e0e6ea"/><text x="40" y="'+(y+4).toFixed(1)+'" text-anchor="end">'+pct(v)+'</text>';}
  if(Number.isFinite(offerMargin))out+='<path d="M50 '+ypos(offerMargin).toFixed(1)+' L640 '+ypos(offerMargin).toFixed(1)+'" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 4"/>';
  out+='<path d="'+obs.map((p,i)=>(i?'L':'M')+xpos(i).toFixed(1)+' '+ypos(p.margin).toFixed(1)).join(' ')+'" fill="none" stroke="#16835d" stroke-width="3"/>';
  obs.forEach((p,i)=>{out+='<circle cx="'+xpos(i).toFixed(1)+'" cy="'+ypos(p.margin).toFixed(1)+'" r="4" fill="#16835d"/>';if(i===0||i===obs.length-1||obs.length<5)out+='<text x="'+xpos(i).toFixed(1)+'" y="207" text-anchor="middle">'+p.date.slice(8)+'/'+p.date.slice(5,7)+'</text>';});
- return out+'</svg><div class="ec-margin-legend"><span>━━ Margen previsto PM</span><span>┄ Margen de oferta</span></div>';
+ return out+'</svg><div class="ec-margin-legend"><span>━━ Margen previsto al cierre</span><span>┄ Margen de oferta</span></div>';
 }
 function render(inputs, s=summary(inputs)){
  const review=s.forecast||s.initial;
- const reviewed=review?new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(review.as_of+'T12:00Z')):'';
- const gap=s.gapOffer===null?'Sin comparación':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(s.gapOffer)+' pp frente a oferta';
+ const dateLabel=record=>record?new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z')):'';
+ const source=(record,reference)=>record?`<small class="ec-source">${reference?esc(reference)+' · ':''}${esc(dateLabel(record))}</small>`:'';
+ const amounts=s.forecast?[
+  ['Coste previsto actualizado',s.finalCost],
+  ['Coste real acumulado',Number(s.forecast.actual_cost)],
+  ['Coste pendiente estimado',Number(s.forecast.remaining_cost)],
+  ['Beneficio final previsto',s.benefit]
+ ]:s.initial?[[inputs.plannedReferenceLabel?'Coste planificado':'Coste planificado inicial',s.finalCost]]:[['Coste previsto actualizado',null]];
+ const indirects=review&&isIncluded(review)?'El importe registrado ya incluye costes indirectos.':
+  s.hasK?'Factor K de costes indirectos: '+pct(s.kPercent)+'. Se aplica a los costes que no incluyen indirectos.':
+   'Sin factor K. No se han añadido costes indirectos.';
  return `<section class="ec-card ec-margin-section" aria-labelledby="ecReturnTitle">
   <h2 id="ecReturnTitle">Previsión de cierre</h2>
-  <dl class="ec-lead-values"><div><dt>Margen previsto</dt><dd>${pct(s.currentMargin)}</dd></div><div><dt>Margen de oferta</dt><dd>${pct(s.offerMargin)}</dd></div></dl>
-  <p class="ec-difference">${gap}</p>
-  <dl class="ec-amounts"><div><dt>Coste final estimado (EAC)</dt><dd>${money(s.finalCost)}</dd></div></dl>
-  ${review?`<p class="ec-source">${s.forecast?'Previsión revisada':'Estimación inicial'} el ${esc(reviewed)}</p>`:''}
-  <p class="${s.hasK?'ec-source':'ec-k-warning'}">${s.hasK?'Factor K de indirectos: '+pct(s.kPercent)+'. Solo se aplica a costes directos.':'No se consideran costes indirectos mediante factor K.'}</p>
+  <dl class="ec-lead-values">
+   <div><dt>Margen de oferta</dt><dd>${pct(s.offerMargin)}${source(s.offer,inputs.offerReferenceLabel)}</dd></div>
+   <div><dt>Margen planificado</dt><dd>${pct(s.initialMargin)}${source(s.initial,inputs.plannedReferenceLabel)}</dd></div>
+   <div><dt>Margen previsto al cierre</dt><dd>${pct(s.forecast?s.currentMargin:null)}${source(s.forecast)}</dd></div>
+  </dl>
+  ${s.forecast&&s.gapOffer!==null?`<p class="ec-difference">${new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(s.gapOffer)} puntos porcentuales frente a oferta</p>`:''}
+  <dl class="ec-amounts">${amounts.map(([label,value])=>`<div><dt>${label}</dt><dd>${money(value)}</dd></div>`).join('')}</dl>
+  <p class="${s.hasK||isIncluded(review)?'ec-source':'ec-k-warning'}">${indirects}</p>
  </section>`;
 }
 function marginHistory(records,date,s){
  const values=[
-  ['Coste original de oferta',s.offerCost],['Coste de oferta con indirectos',s.offerCostWithK],
-  ['Coste inicial del PM',s.initial?Number(s.initial.total_cost):null],['Venta final prevista',s.currentSale],
-  ['Beneficio final previsto',s.benefit],['Coste real en el último cierre',s.forecast?Number(s.forecast.actual_cost):null],
-  ['Coste pendiente en el último cierre (ETC)',s.forecast?Number(s.forecast.remaining_cost):null],
+  ['Coste de oferta',s.offerCost],['Coste de oferta con indirectos',s.offerCostWithK],
+  ['Coste planificado inicial',s.initial?Number(s.initial.total_cost):null],['Venta final prevista',s.currentSale],
+  ['Beneficio final previsto',s.benefit],['Coste real acumulado',s.forecast?Number(s.forecast.actual_cost):null],
+  ['Coste pendiente estimado',s.forecast?Number(s.forecast.remaining_cost):null],
   ['Indirectos previstos por K',s.hasK?s.indirectCharge:null]
  ];
  return chart(records,s.offerMargin,date,s.kPercent)+
@@ -116,14 +128,14 @@ function formHTML({plan,finance,records,date}){
  const fromBaseline=new Map(existing.map(v=>[v.activity_id,Number(v.amount)]));
  const offerMap=new Map((finance.rows||[]).map(v=>[v.id,v.budget]));
  const rows=phases.map(p=>'<label class="ec-margin-line">'+esc(p.name)+'<input type="number" step=".01" min="0" max="10000000000" data-ec-baseline="'+esc(p.id)+'" value="'+(valid(fromBaseline.get(p.id))?fromBaseline.get(p.id):valid(offerMap.get(p.id))?offerMap.get(p.id):'')+'" placeholder="Coste aprobado €" required></label>').join('');
- const types='<option value="forecast">Actualizar coste final previsto</option><option value="pm_initial">Registrar estimación inicial del PM</option><option value="offer">Fijar coste y venta de oferta</option><option value="baseline">Registrar línea base aprobada</option><option value="k_setting">Configurar K de indirectos</option>';
- return '<form id="ecMarginForm"><div class="top"><h2>Control de costes · PM</h2><button type="button" id="closeTask" class="light">✕</button></div>'+
- '<p class="small">Cada guardado añade una versión fechada, sin sobrescribir ofertas, líneas base ni cierres anteriores.</p>'+
+ const types='<option value="forecast">Actualizar coste previsto</option><option value="pm_initial">Registrar coste planificado inicial</option><option value="offer">Registrar coste y venta de oferta</option><option value="baseline">Registrar costes planificados de referencia</option><option value="k_setting">Configurar K de indirectos</option>';
+ return '<form id="ecMarginForm"><div class="top"><h2>Costes directos</h2><button type="button" id="closeTask" class="light">✕</button></div>'+
+ '<p class="small">Cada guardado añade una versión fechada y conserva las referencias anteriores.</p>'+
  '<label>Tipo de registro<select id="ecMarginKind">'+types+'</select></label>'+
  '<div class="ec-margin-field ec-m-offer ec-m-initial"><label>Coste estimado (€)<input id="ecMarginTotal" type="number" step=".01" min="0" max="10000000000" data-offer-default="'+(valid(s.offer?.total_cost)?s.offer.total_cost:valid(finance.bac)?finance.bac:'')+'" data-pm-default="'+(valid(s.initial?.total_cost)?s.initial.total_cost:valid(finance.bac)?finance.bac:'')+'"></label></div>'+
  '<div class="ec-margin-field ec-m-forecast"><label>Coste real acumulado al corte (AC)<input id="ecMarginActual" type="number" readonly value="'+(valid(finance.ac)?finance.ac:'')+'" placeholder="Faltan costes por registrar"></label>'+
- '<label>Coste que falta para terminar (ETC)<input id="ecMarginRemaining" type="number" step=".01" min="0" max="10000000000" placeholder="Pendiente de ejecutar"></label></div>'+
- '<div class="ec-margin-field ec-m-baseline"><p class="small">Distribuí el presupuesto aprobado por actividades. La suma constituirá BAC; no es el coste de oferta.</p>'+rows+
+ '<label>Coste pendiente estimado<input id="ecMarginRemaining" type="number" step=".01" min="0" max="10000000000" placeholder="Pendiente de ejecutar"></label></div>'+
+ '<div class="ec-margin-field ec-m-baseline"><p class="small">Distribuye el coste planificado de referencia entre las actividades.</p>'+rows+
  '<label>Referencia de aprobación de la dirección<input id="ecMarginApproval" maxlength="160" placeholder="Acta, correo o autorización"></label></div>'+
  '<div class="ec-margin-field ec-m-k"><p class="small">K es un porcentaje sobre costes directos. Dejalo vacío para desactivar K y mostrar margen sin indirectos añadidos.</p><label>Factor K de costes indirectos (%)<input id="ecMarginK" type="number" step=".001" min="0" max="100" placeholder="Ej. 5" value="'+(s.kPercent===null?'':s.kPercent)+'"></label></div>'+
  '<div class="ec-margin-field ec-m-scope"><label class="ec-k-check"><input id="ecCostIncludesIndirect" type="checkbox"> Los costes introducidos ya incluyen indirectos (no aplicar K de nuevo)</label></div>'+
@@ -166,11 +178,11 @@ function parseForm(form,info){
   const raw=form.querySelector('#ecMarginK').value.trim();
   if(raw!==''){const n=Number(raw);if(!validK(n))throw Error('K debe estar entre 0 % y 100 %.');k_indirect_pct=Math.round(n*1000)/1000;}
  } else if(kind==='baseline'){
-  if(!info.plan?.baseline_at)throw Error('Primero fija la línea base de fechas del Gantt.');
+  if(!info.plan?.baseline_at)throw Error('Primero guarda la planificación inicial en el Gantt.');
   const phases=leaves(info.plan.phases);if(!phases.length)throw Error('La obra no tiene actividades con costes.');
   activity_costs=phases.map(p=>{const el=[...form.querySelectorAll('[data-ec-baseline]')].find(x=>x.dataset.ecBaseline===p.id),s=el?.value?.trim(),n=Number(s);if(!s||!valid(n))throw Error('Completa el coste aprobado de todas las actividades, incluso 0.');return {activity_id:p.id,amount:Math.round(n*100)/100}});
   total=Math.round(activity_costs.reduce((n,x)=>n+x.amount,0)*100)/100;
-  if(!positive(total))throw Error('El presupuesto de ejecución aprobado debe ser positivo.');
+  if(!positive(total))throw Error('El coste planificado de referencia debe ser mayor que cero.');
   approval_reference=form.querySelector('#ecMarginApproval').value.trim();
   if(!approval_reference)throw Error('Indica la referencia de aprobación por la dirección.');
  } else throw Error('Tipo de registro desconocido.');
