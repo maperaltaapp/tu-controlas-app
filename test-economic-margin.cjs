@@ -42,3 +42,15 @@ console.log('PASS: PM offer/initial/EAC margins, immutable history, approved-bas
 const revisions=[{id:'offer-v0',snapshot_type:'offer',as_of:'2026-01-01',total_cost:20,forecast_revenue:100},{id:'offer-v1',snapshot_type:'offer',as_of:'2026-02-01',total_cost:40,forecast_revenue:100},{id:'plan-v0',snapshot_type:'pm_initial',as_of:'2026-01-01',total_cost:30,forecast_revenue:100},{id:'plan-v1',snapshot_type:'pm_initial',as_of:'2026-02-01',total_cost:50,forecast_revenue:100}];
 const linked=M.summary({records:revisions,date:'2026-12-02',offerEconomicId:'offer-v1',referenceEconomicId:'plan-v1'});assert.equal(linked.offerMargin,60);assert.equal(linked.initialMargin,50);
 const unlinked=M.summary({records:revisions,date:'2026-12-02',offerEconomicId:null,referenceEconomicId:null});assert.equal(unlinked.offer,null);assert.equal(unlinked.initial,null,'Never replace an unlinked revision with a differently scoped original');
+
+const visible = M.render({...{records,date},offerReferenceLabel:'Contractual V2 · Aprobada',plannedReferenceLabel:'Planificación V1 · Aprobada'});
+assert.match(visible,/Margen de oferta.*Contractual V2 · Aprobada · 1\/11\/2026/);
+assert.match(visible,/Margen planificado.*Planificación V1 · Aprobada · 2\/11\/2026/);
+assert.match(visible,/Margen previsto al cierre.*26\/11\/2026/);
+assert.match(visible,/Coste previsto actualizado/);
+assert.match(visible,/Coste real acumulado/);
+assert.match(visible,/Coste pendiente estimado/);
+assert.doesNotMatch(visible,/\b(?:PM|EAC)\b|línea base/i);
+const initialOnly = M.render({records:records.slice(0,2),date});
+assert.match(initialOnly,/Margen previsto al cierre<\/dt><dd>Sin datos/);
+assert.match(initialOnly,/Coste planificado inicial/);

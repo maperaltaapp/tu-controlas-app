@@ -19,3 +19,10 @@
  .ec-margin-line input {max-width:115px}
  #ecMarginForm .ec-margin-line input {width:110px}
 }
+
+.ec-margin-section .ec-lead-values dd .ec-source {
+  display:block;
+  margin-top:3px;
+  font-size:.75rem;
+  font-weight:400;
+}

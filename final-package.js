@@ -139,7 +139,7 @@ async function applyTemplate(){
  finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false);const apply=$('tcTemplateApply');if(apply)apply.disabled=!$('tcTemplateSelect')?.value}}
 }
 
-const supplierSections={registry:'Registro de empresas',checklist:'Checklist de Subcontratas y Proveedores',capacity:'Avisos de capacidad'};
+const supplierSections={registry:'Registro de empresas',checklist:'Checklist de Subcontratas y Proveedores',capacity:'Conflictos de disponibilidad'};
 let registryQuery='',registryKind='',registryArchived=false;
 function supplierTabs(active){
  return '<nav class="tc-supplier-tabs" aria-label="Subcontratas y Proveedores">'+Object.entries(supplierSections).map(([id,label])=>`<button type="button" class="${id===active?'dark':'light'}" aria-pressed="${id===active}" onclick="tcSupplierTab('${id}')">${label}</button>`).join('')+'</nav>';

@@ -43,7 +43,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  await ctx.tcSheetCell(item,'entry_date','2026-12-02');await ctx.tcSupplierTab('checklist');
  assert.equal(document.querySelector('.tc-sheet-table input[type=date]').value,'2026-12-02');
  assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);
- await ctx.tcSupplierTab('capacity');assert(get('supplierAlerts').textContent.includes('Sin avisos'));
+ await ctx.tcSupplierTab('capacity');assert(get('supplierAlerts').textContent.includes('Sin conflictos de disponibilidad'));
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('[data-sheet-type]').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
@@ -185,7 +185,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert(!el('ecBody').querySelector('details[open]'));
  assert.equal(el('ecWork').value,id);
  el('ecIndicators').open=true;el('ecIndicators').ontoggle();
- assert.match(el('ecIndicators').textContent,/línea base de costes aprobada/);
+ assert.match(el('ecIndicators').textContent,/costes planificados de referencia/);
  el('ecParts').open=true;el('ecParts').ontoggle();assert.match(el('ecParts').textContent,/Partida/);
  toggle();assert.equal(costWrites,0);assert(!el('ecRecord'));assert(!el('ecGantt'));
  assert(el('ecImport')&&el('ecKEdit')&&el('ecMarginEdit')&&el('ecWeightsEdit')&&el('ecReport'));
