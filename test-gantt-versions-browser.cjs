@@ -120,12 +120,30 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#incNew').click();
   await page.selectOption('#incCompany',companyId);
   await page.selectOption('#incFormWork',{label:'Obra de prueba A'});
+  await page.selectOption('#incActivity',{label:'Actividad de prueba 1'});
   await page.fill('#incDescription','Incidencia de obra QA');
   await page.locator('#incSave').click();
-  await page.locator('[data-incident]').filter({hasText:'Incidencia de obra QA'}).waitFor();
+  const workIncident=page.locator('[data-incident]').filter({hasText:'Incidencia de obra QA'});
+  await workIncident.waitFor();
+  assert((await workIncident.innerText()).includes('Actividad de prueba 1'));
+  await workIncident.click();
+  assert((await page.locator('#incActivity option:checked').innerText()).includes('Actividad de prueba 1'));
+  await page.locator('#closeTask').click();
+
   await page.evaluate(id=>tcOpenCompanyIncidents(id),companyId);
   await generalIncident.waitFor();
   assert.equal(await page.locator('[data-incident]').count(),2);
+  const selectedActivity=await page.evaluate(()=>{
+   const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
+   openPlanning(work.id);
+   const activity=gRows().find(row=>row.name==='Actividad de prueba 1');
+   gSelectRow(activity.id);
+   return activity.id;
+  });
+  await page.evaluate(()=>tcQuickCreate('incident'));
+  assert.equal(await page.locator('#incActivity').inputValue(),selectedActivity);
+  await page.locator('#closeTask').click();
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

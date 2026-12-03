@@ -10,7 +10,7 @@ const beforeRender=render;render=function(...args){if(mode==='incidents')return 
 const actions=document.createElement('nav');actions.id='tcCreateActions';actions.className='tc-create-actions';actions.setAttribute('aria-label','Crear');actions.hidden=!session?.access_token;actions.innerHTML='<button type="button" data-create="task">+ Tarea</button><button type="button" data-create="part">+ Parte</button><button type="button" data-create="incident">+ Incidencia</button>';document.querySelector('.elite-header').append(actions);
 const menuButton=document.createElement('button');menuButton.textContent='Incidencias';menuButton.type='button';menuButton.onclick=()=>{const id=context();$('eliteMenu').hidden=true;openIncidents(id)};$('eliteMenu').append(menuButton);
 const beforeShow=show;show=function(...args){beforeShow(...args);actions.hidden=false};const beforeEnd=sessionViewEnded;sessionViewEnded=function(...args){requestGeneration++;incidents=[];incidentWork='';incidentCompany='';incidentState='all';DAILY_REPORTS=[];followDraft=null;followWork='';actions.hidden=true;beforeEnd(...args)};
-root.tcQuickCreate=async function(kind){if(!session?.access_token||!nativeReady)return;const id=context(),epoch=sessionEpoch,owner=session?.user?.id||null,generation=++requestGeneration,nav=navigationGeneration;const current=()=>!!owner&&owner===session?.user?.id&&!!session?.access_token&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;try{if(kind==='task')return openTaskForm(null,id);if(kind==='company')return tcCreateCompany(id);if(kind==='incident')return tcEditIncident(null,id,selectedSection==='incidents'?incidentCompany:null);if(kind!=='part')return;const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;DAILY_REPORTS=reports;if(id)followWork=id;const existing=reports.find(r=>r.work_id===id&&r.report_date===planningToday());editDailyReport(existing?.id||null,id)}catch(e){if(current())statusMessage(e.message,true)}};
+root.tcQuickCreate=async function(kind){if(!session?.access_token||!nativeReady)return;const id=context(),epoch=sessionEpoch,owner=session?.user?.id||null,generation=++requestGeneration,nav=navigationGeneration;const current=()=>!!owner&&owner===session?.user?.id&&!!session?.access_token&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;try{if(kind==='task')return openTaskForm(null,id);if(kind==='company')return tcCreateCompany(id);if(kind==='incident')return tcEditIncident(null,id,selectedSection==='incidents'?incidentCompany:null,selectedSection==='gantts'?G2.selected:null);if(kind!=='part')return;const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;DAILY_REPORTS=reports;if(id)followWork=id;const existing=reports.find(r=>r.work_id===id&&r.report_date===planningToday());editDailyReport(existing?.id||null,id)}catch(e){if(current())statusMessage(e.message,true)}};
 actions.querySelectorAll('button').forEach(b=>b.onclick=()=>tcQuickCreate(b.dataset.create));
 root.openIncidents=async function(workId=null,companyId=null){
  if(!session?.access_token||!session?.user?.id)return;
@@ -53,7 +53,7 @@ function renderIncidents(){
   <div class="tc-incident-list">${rows.map(i=>{
    const linkedCompany=CONTRACTORS.find(c=>c.id===i.contractor_id);
    const workName=works.find(w=>w.id===i.work_id)?.name||(i.work_id?'Obra':'Sin obra');
-   const details=[!company&&linkedCompany?.name,workName,workDateLabel(i.incident_date)].filter(Boolean).join(' · ');
+   const details=[!company&&linkedCompany?.name,workName,i.activity_name,workDateLabel(i.incident_date)].filter(Boolean).join(' · ');
    return `<button class="tc-incident-row" data-incident="${i.id}"><b>${esc(i.description)}</b><small>${esc(details)}</small><span>${esc(SEVERITY[i.severity])} · ${esc(STATES[i.status])}</span>${i.followup?`<small>${esc(i.followup)}</small>`:''}</button>`;
   }).join('')||'<p>Sin incidencias para estos filtros.</p>'}</div></section>`;
  $('incNew').onclick=()=>tcEditIncident(null,incidentWork,incidentCompany);
@@ -62,7 +62,7 @@ function renderIncidents(){
  $('incState').onchange=e=>{incidentState=e.target.value;renderIncidents()};
  $('content').querySelectorAll('[data-incident]').forEach(button=>button.onclick=()=>tcEditIncident(button.dataset.incident));
 }
-root.tcEditIncident=async function(id=null,workId=null,companyId=null){
+root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId=null){
  if(!session?.access_token||!session?.user?.id)return;
  const old=id?incidents.find(i=>i.id===id):null;
  if(id&&!old)return;
@@ -78,11 +78,23 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null){
  const d=old||{work_id:workId||null,contractor_id:companyId||null,report_id:null,incident_date:planningToday(),severity:'warning',status:'open',description:'',followup:''};
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===d.work_id);
  const companies=CONTRACTORS.filter(c=>!c.archived_at||c.id===d.contractor_id);
+ const workPlan=work=>typeof planOf==='function'?planOf(work):null;
+ const activities=work=>root.TCDailyActivities?.leaves(workPlan(work))||[];
+ function suggestedActivity(work,date,selected=null){
+  const explicit=selected&&activities(work).find(activity=>activity.id===selected);
+  if(explicit)return explicit;
+  const scheduled=root.TCDailyActivities?.scheduled(workPlan(work),date)||[];
+  return scheduled.length===1?scheduled[0]:null;
+ }
+ const suggestion=old?null:suggestedActivity(d.work_id,d.incident_date,activityId);
+ const initialCompany=d.contractor_id||companies.find(c=>c.id===suggestion?.contractor_id)?.id;
+
  const returnCompany=selectedSection==='incidents'?incidentCompany:'';
  dialogForm(`<form id="incForm"><div class="top"><h2>${old?'Editar incidencia':'Nueva incidencia'}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div>
-  <div class="form-pair"><label>Empresa<select id="incCompany"><option value="">Sin empresa</option>${companies.map(c=>`<option value="${c.id}" ${c.id===d.contractor_id?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`).join('')}</select></label>
+  <div class="form-pair"><label>Empresa<select id="incCompany"><option value="">Sin empresa</option>${companies.map(c=>`<option value="${c.id}" ${c.id===initialCompany?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`).join('')}</select></label>
   <label>Obra<select id="incFormWork"><option value="">Sin obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===d.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label></div>
-  <label>Fecha<input id="incDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${d.incident_date}"></label>
+  <div class="form-pair"><label>Fecha<input id="incDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${d.incident_date}"></label>
+  <label id="incActivityField">Actividad del Gantt<select id="incActivity"></select></label></div>
   <div class="form-pair"><label>Gravedad<select id="incSeverity">${fieldOptions(SEVERITY,d.severity)}</select></label><label>Estado<select id="incStatus">${fieldOptions(STATES,d.status)}</select></label></div>
   <label>Descripción<textarea id="incDescription" required maxlength="10000">${esc(d.description)}</textarea></label>
   <label>Seguimiento<textarea id="incFollowup" maxlength="10000">${esc(d.followup)}</textarea></label>
@@ -95,12 +107,41 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null){
   $('incReportField').hidden=!work;
   $('incReport').innerHTML='<option value="">Sin parte vinculado</option>'+reports.filter(r=>r.work_id===work).map(r=>`<option value="${r.id}" ${r.id===value?'selected':''}>${workDateLabel(r.report_date)}</option>`).join('');
  }
+ function activityOptions(selected){
+  const work=$('incFormWork').value;
+  const options=activities(work);
+  const historical=old?.work_id===work&&old.activity_id&&!options.some(activity=>activity.id===old.activity_id);
+  const historicalOption=historical?`<option value="${esc(old.activity_id)}">${esc(old.activity_name)} (histórica)</option>`:'';
+  $('incActivityField').hidden=!options.length&&!historical;
+  $('incActivity').innerHTML='<option value="">Sin actividad</option>'+options.map(activity=>`<option value="${esc(activity.id)}">${esc(activity.name)}</option>`).join('')+historicalOption;
+  $('incActivity').value=selected||'';
+ }
  reportOptions(d.report_id);
- $('incFormWork').onchange=()=>reportOptions(null);
+ activityOptions(old?.activity_id||suggestion?.id);
+ const suggestCompany=activity=>{
+  if(!$('incCompany').value&&activity&&companies.some(c=>c.id===activity.contractor_id&&!c.archived_at))$('incCompany').value=activity.contractor_id;
+ };
+ let activityChosen=false;
+ $('incFormWork').onchange=()=>{
+  activityChosen=false;
+  reportOptions(null);
+  const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
+  activityOptions(candidate?.id);
+  suggestCompany(candidate);
+ };
+ $('incActivity').onchange=()=>{
+  activityChosen=true;
+  suggestCompany(activities($('incFormWork').value).find(activity=>activity.id===$('incActivity').value));
+ };
+ $('incDate').onchange=()=>{
+  if(old||activityChosen||$('incActivity').value)return;
+  const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
+  if(candidate){$('incActivity').value=candidate.id;suggestCompany(candidate)}
+ };
  form.onsubmit=async e=>{
   e.preventDefault();
   if($('incSave').disabled||!active())return;
-  const data={work_id:$('incFormWork').value||null,contractor_id:$('incCompany').value||null,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value};
+  const data={work_id:$('incFormWork').value||null,contractor_id:$('incCompany').value||null,activity_id:$('incActivity').value||null,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value};
   const error=$('incError');
   if(!data.description){error.textContent='Escribe una descripción.';return}
   const date=new Date(data.incident_date+'T00:00:00Z');
