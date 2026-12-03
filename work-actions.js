@@ -170,6 +170,37 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   }catch(failure){if(active()){error.textContent=failure.message;$('incSave').disabled=false}}
  };
 };
+async function loadCompanyIncidents(companies){
+ if(!companies.length)return [];
+ const ids=companies.map(encodeURIComponent).join(',');
+ return readAll('elite_incidents','contractor_id=in.('+ids+')&order=incident_date.desc,id.asc','id,contractor_id,incident_date,updated_at,description,work_id,status');
+}
+async function assignmentReview(company,target,rows){
+ if(!rows.length)return null;
+ const bytes=new TextEncoder().encode(JSON.stringify([company,target,rows.map(row=>[row.id,row.updated_at])]));
+ const hash=await crypto.subtle.digest('SHA-256',bytes);
+ const fingerprint=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+ return {count:rows.length,fingerprint,company_id:company,reviewed_at:new Date().toISOString()};
+}
+function assignmentIncidentList(rows){
+ const list=records=>records.map(row=>{
+  const work=NATIVE_WORKS.find(w=>w.id===row.work_id)?.name;
+  const details=[workDateLabel(row.incident_date),work,STATES[row.status]].filter(Boolean).join(' · ');
+  return `<li><small>${esc(details)}</small><span>${esc(row.description)}</span></li>`;
+ }).join('');
+ return `<ul>${list(rows.slice(0,3))}</ul>${rows.length>3?`<details><summary>Ver las ${rows.length-3} incidencias restantes</summary><ul>${list(rows.slice(3))}</ul></details>`:''}`;
+}
+root.tcPlanAssignmentReview=async function(payload,previous){
+ const original=new Map(previous.map(row=>[row.id,row.contractor_id]));
+ const changed=payload.new_phases.filter(row=>(original.get(row.id)||null)!==(row.contractor_id||null));
+ const companyIds=[...new Set(changed.map(row=>row.contractor_id).filter(Boolean))];
+ const rows=await loadCompanyIncidents(companyIds);
+ const incidentGroups=companyIds.map(company=>({company,name:CONTRACTORS.find(c=>c.id===company)?.name||'Empresa',rows:rows.filter(row=>row.contractor_id===company)})).filter(group=>group.rows.length);
+ const incidentsByCompany=new Map(incidentGroups.map(group=>[group.company,group.rows]));
+ const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,payload.target_work+':'+row.id,incidentsByCompany.get(row.contractor_id)||[])})));
+ return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
+};
+root.tcAssignmentIncidentList=assignmentIncidentList;
 root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[]}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
@@ -186,23 +217,16 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
   if(!isNew()){displayed=null;panel.hidden=true;return {count:0}}
   const current=()=>live()&&request===generation&&company===select.value&&assignment===target();
   try{
-   const rows=await readAll('elite_incidents','contractor_id=eq.'+encodeURIComponent(company)+'&order=incident_date.desc,id.asc','id,incident_date,updated_at,description,work_id,status');
+   const rows=await loadCompanyIncidents([company]);
    if(!current())return;
    if(!rows.length){panel.hidden=true;displayed=null;return {count:0}}
-   const bytes=new TextEncoder().encode(JSON.stringify([company,assignment,rows.map(row=>[row.id,row.updated_at])]));
-   const hash=await crypto.subtle.digest('SHA-256',bytes);
+   const review=await assignmentReview(company,assignment,rows);
    if(!current())return;
-   const fingerprint=new Uint8Array(hash).reduce((hex,byte)=>hex+byte.toString(16).padStart(2,'0'),'');
-   if(displayed!==fingerprint){
-    const list=records=>records.map(row=>{
-     const work=NATIVE_WORKS.find(w=>w.id===row.work_id)?.name;
-     const details=[workDateLabel(row.incident_date),work,STATES[row.status]].filter(Boolean).join(' · ');
-     return `<li><small>${esc(details)}</small><span>${esc(row.description)}</span></li>`;
-    }).join('');
-    panel.innerHTML=`<strong>Incidencias detectadas (${rows.length})</strong><ul>${list(rows.slice(0,3))}</ul>${rows.length>3?`<details><summary>Ver las ${rows.length-3} incidencias restantes</summary><ul>${list(rows.slice(3))}</ul></details>`:''}<small>Guardar confirma esta asignación con las incidencias indicadas.</small>`;
+   if(displayed!==review.fingerprint){
+    panel.innerHTML=`<strong>Incidencias detectadas (${rows.length})</strong>${assignmentIncidentList(rows)}<small>Guardar confirma esta asignación con las incidencias indicadas.</small>`;
    }
-   displayed=fingerprint;panel.hidden=false;
-   return {count:rows.length,fingerprint,company_id:company};
+   displayed=review.fingerprint;panel.hidden=false;
+   return review;
   }catch(error){
    if(!current())return;
    displayed=null;panel.hidden=false;
@@ -216,7 +240,7 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
   const seen=displayed;
   const result=await refresh();
   if(!result||result.count&&seen!==result.fingerprint)return {ok:false};
-  return {ok:true,review:result.count?{...result,reviewed_at:new Date().toISOString()}:null};
+  return {ok:true,review:result.count?result:null};
  };
 };
 root.tcCreateCompany=function(workId){openContractorDirectory(workId);editContractor()};
