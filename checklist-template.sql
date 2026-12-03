@@ -1,5 +1,9 @@
 -- Atomic owner-scoped copy of a checklist structure, not its operational data.
 begin;
+-- Older production databases accepted compact UUIDs only. Keep both existing formats.
+alter table public.elite_work_checklist_items drop constraint elite_work_checklist_items_section_check;
+alter table public.elite_work_checklist_items add constraint elite_work_checklist_items_section_check
+ check(section in ('prep','providers','execution','close') or section ~ '^custom_([a-f0-9]{32}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$');
 create or replace function public.tc_copy_checklist_template(source_work uuid,source_section text,target_work uuid,target_section text,expected_updated_at timestamptz)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare uid uuid:=auth.uid(); src public.elite_works%rowtype; dst public.elite_works%rowtype;
@@ -12,11 +16,11 @@ begin
  select * into dst from public.elite_works where id=target_work and user_id=uid and archived_at is null for update;
  if not found or dst.updated_at is distinct from expected_updated_at then raise exception 'La obra de destino cambió. Actualiza antes de copiar.';end if;
  if source_section not in ('prep','providers','execution','close') and
-  (source_section !~ '^custom_[a-f0-9-]{36}$' or not coalesce((src.workspace_layout->'checklist_types') ? source_section,false)) then raise exception 'Plantilla no disponible.';end if;
+  (source_section !~ '^custom_([a-f0-9]{32}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$' or not coalesce((src.workspace_layout->'checklist_types') ? source_section,false)) then raise exception 'Plantilla no disponible.';end if;
  next_layout:=coalesce(dst.workspace_layout,'{}'::jsonb);
  if provider_mode then
   if dest_section is distinct from 'providers' then raise exception 'El formato de proveedores solo se puede copiar al cuadro de proveedores.';end if;
-  if exists(select 1 from public.elite_work_contractors where work_id=target_work and user_id=uid) then raise exception 'El cuadro de proveedores ya contiene registros.';end if;
+  if exists(select 1 from public.elite_work_contractors where work_id=target_work and user_id=uid) or coalesce((next_layout->'sheets') ? 'providers',false) then raise exception 'La plantilla de proveedores de destino ya contiene datos o formato.';end if;
  elsif dest_section is null then
   type_map:=case when jsonb_typeof(next_layout->'checklist_types')='object' then next_layout->'checklist_types' else '{}'::jsonb end;
   if (select count(*) from jsonb_object_keys(type_map))+
@@ -25,7 +29,7 @@ begin
   dest_section:='custom_'||gen_random_uuid()::text;
   next_layout:=jsonb_set(next_layout,'{checklist_types}',type_map||jsonb_build_object(dest_section,left(source_name,100)),true);
  elsif dest_section not in ('prep','execution','close') and
-  (dest_section !~ '^custom_[a-f0-9-]{36}$' or not coalesce((dst.workspace_layout->'checklist_types') ? dest_section,false)) then raise exception 'Checklist de destino no disponible.';
+  (dest_section !~ '^custom_([a-f0-9]{32}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$' or not coalesce((dst.workspace_layout->'checklist_types') ? dest_section,false)) then raise exception 'Checklist de destino no disponible.';
  end if;
  if not provider_mode and exists(select 1 from public.elite_work_checklist_items where work_id=target_work and user_id=uid and section=dest_section) then raise exception 'El checklist de destino ya contiene filas. Actualiza antes de copiar.';end if;
  source_sheet:=src.workspace_layout->'sheets'->source_section;

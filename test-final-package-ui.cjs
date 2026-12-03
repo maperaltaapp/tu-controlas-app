@@ -36,23 +36,23 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  get('supplierState').onchange({target:{value:'archived'}});assert.equal(get('supplierBody').firstElementChild.dataset.company,'retired');
  const canonical=run('CHECKLIST_ITEMS');
  ctx.readAll=async table=>table==='elite_work_contractors'?[provider]:table==='elite_work_checklist_items'?canonical:[];
- await ctx.tcSupplierTab('checklist');assert.equal(run('selectedSection'),'suppliers');
- const matrix=document.querySelector('.tc-sheet-table').outerHTML;
- await run("openChecklist('providers')");assert.equal(run('selectedSection'),'checklist');assert.equal(document.querySelector('.tc-sheet-table').outerHTML,matrix);
+ assert(!document.querySelector('.tc-supplier-tabs').textContent.includes('Checklist'));
+ await run("openChecklist('providers')");assert.equal(run('selectedSection'),'checklist');
  ctx.eliteRequest=async(path,options)=>{assert(path.includes('elite_work_contractors'));Object.assign(provider,JSON.parse(options.body),{updated_at:'r2'});return [provider]};
- await ctx.tcSheetCell(item,'entry_date','2026-12-02');await ctx.tcSupplierTab('checklist');
+ await ctx.tcSheetCell(item,'entry_date','2026-12-02');await run("openChecklist('providers')");
  assert.equal(document.querySelector('.tc-sheet-table input[type=date]').value,'2026-12-02');
  assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);
  await ctx.tcSupplierTab('capacity');assert(get('supplierAlerts').textContent.includes('Sin conflictos de disponibilidad'));
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
- run('renderChecklist()');assert.equal(document.querySelectorAll('[data-sheet-type]').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
+ run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
  const search=document.getElementById('sheetSearch');search.oninput({target:{value:'original ensa',selectionStart:13}});assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr input[aria-label="Notas · Ensayo"]').length,1);document.getElementById('sheetSearch').oninput({target:{value:'palabra inexistente',selectionStart:18}});assert(!document.querySelector('input[aria-label="Notas · Ensayo"]'));document.getElementById('sheetSearch').oninput({target:{value:'',selectionStart:0}});
  // Navigation regression: first entry fetches three canonical collections; switching
  // between types and works must not perform any network read. Reentry refreshes.
  const reads=[];const checklistTables=['elite_tasks','elite_work_checklist_items','elite_work_contractors'].sort();const readSnapshot=async(table)=>{if(checklistTables.includes(table))reads.push(table);return table==='elite_work_checklist_items'?run('CHECKLIST_ITEMS'):[]};ctx.readAll=readSnapshot;
  run("selectSection('tasks')");await run("openChecklist('prep')");
  assert.deepEqual([...reads].sort(),checklistTables,'initial entry must read each checklist table once');
+ await run("openChecklist(null)");assert.equal(run('checkSection'),'execution');
  await run("openChecklist('providers')");assert.equal(reads.length,3);assert.equal(run('checkSection'),'providers');
  await run("openChecklist('prep')");assert.equal(reads.length,3);
  assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
@@ -105,15 +105,15 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.equal(document.getElementById('sheetSaveStatus').textContent,'');
  ctx.eliteRequest=oldCapture;
  // Built-in labels are scoped to a work; canonical section IDs and rows are unchanged.
- assert.equal(document.querySelector('[data-sheet-type="prep"]').textContent,'Planificación');
+ assert.equal(document.querySelector('#tcTemplateSelect option[value="prep"]').textContent,'Planificación');
  const beforeRename=JSON.stringify(run('CHECKLIST_ITEMS'));
  for(const key of ['prep','providers','execution','close']){
   await run("openChecklist('"+key+"')");
-  document.querySelector('[data-sheet-type="'+key+'"]').onclick();
+  ctx.tcSheetEditType();
   assert(!document.getElementById('tcTypeArchive'));
   document.getElementById('tcTypeName').value='Nombre '+key;
   await document.getElementById('tcTypeForm').onsubmit({preventDefault(){}});
-  assert.equal(document.querySelector('[data-sheet-type="'+key+'"]').textContent,'Nombre '+key);
+  assert.equal(document.querySelector('#tcTemplateSelect option[value="'+key+'"]').textContent,'Nombre '+key);
   assert.equal(run('NATIVE_WORKS[0].workspace_layout.checklist_type_labels')[key],'Nombre '+key);
  }
  assert.equal(JSON.stringify(run('CHECKLIST_ITEMS')),beforeRename);
@@ -122,29 +122,28 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  prompts.push('Control QA');await ctx.tcSheetAddType();
  const type=run('checkSection');assert.match(type,/^custom_/);
  assert.equal(run('NATIVE_WORKS[0].workspace_layout.checklist_types')[type],'Control QA');
- document.querySelector('[data-sheet-type="'+type+'"]').onclick();
+ ctx.tcSheetEditType();
  document.getElementById('tcTypeName').value='Control QA editado';
  await document.getElementById('tcTypeForm').onsubmit({preventDefault(){}});
  assert.equal(run('NATIVE_WORKS[0].workspace_layout.checklist_types')[type],'Control QA editado');
  const before=JSON.stringify(run('CHECKLIST_ITEMS'));
  ctx.tcSheetEditType();await document.getElementById('tcTypeArchive').onclick();
- assert.equal(run('checkSection'),'prep');assert(!document.querySelector('[data-sheet-type="'+type+'"]'));
+ assert.equal(run('checkSection'),'prep');assert(!document.querySelector('#tcTemplateSelect option[value="'+type+'"]'));
  assert.equal(run('NATIVE_WORKS[0].workspace_layout.archived_checklist_types')[type],'Control QA editado');
  ctx.tcSheetRestoreTypes();await document.querySelector('[data-restore-type="'+type+'"]').onclick();
- assert.equal(run('checkSection'),type);assert(document.querySelector('[data-sheet-type="'+type+'"]'));
+ assert.equal(run('checkSection'),type);assert(document.querySelector('#tcTemplateSelect option[value="'+type+'"]'));
  assert.equal(JSON.stringify(run('CHECKLIST_ITEMS')),before);
  run("checkSection='prep'");run('renderChecklist()');
  // Templates are offered only from other works of this account; populated destination is preserved.
  const sourceId='33333333-3333-4333-8333-333333333333',alienId='44444444-4444-4444-8444-444444444444';
  run(`NATIVE_WORKS.push({id:'${sourceId}',user_id:'A',name:'Origen',workspace_layout:{sheets:{prep:{columns:[{id:'title',label:'Control'}]}}}},{id:'${alienId}',user_id:'B',name:'Ajena',workspace_layout:{sheets:{prep:{columns:[{id:'title',label:'Privado'}]}}}});renderChecklist()`);
  const template=document.getElementById('tcTemplateSelect');
- assert(template.closest('.tc-check-template'));assert(!template.closest('.tc-tool-sticky'),'Template selector must not be hidden in mobile sticky header');
+ assert.equal(document.querySelectorAll('#tcTemplateSelect').length,1);assert(!document.querySelector('.tc-sheet-tabs'));
  assert(template.textContent.includes('Origen'));assert(!template.textContent.includes('Ajena'));
- const templateValue=sourceId+'|prep';template.value=templateValue;template.onchange();
- assert.equal(document.getElementById('tcTemplateApply').disabled,false);
+ const templateValue=sourceId+'|prep';template.value=templateValue;
  const cloneType='custom_55555555-5555-4555-8555-555555555555';
  ctx.eliteRequest=async(path,opts)=>{assert(path.includes('tc_copy_checklist_template'));const p=JSON.parse(opts.body);assert.equal(p.source_work,sourceId);assert.equal(p.target_work,id);assert.equal(p.target_section,null);const w=run('NATIVE_WORKS[0]');return {work:{...w,workspace_layout:{...w.workspace_layout,checklist_types:{...w.workspace_layout.checklist_types,[cloneType]:'Plantilla'}}},section:cloneType,rows:[]}};
- await document.getElementById('tcTemplateApply').onclick();assert.equal(run('checkSection'),cloneType);assert.equal(JSON.stringify(run('CHECKLIST_ITEMS')),before);
+ await template.onchange({target:template});assert.equal(run('checkSection'),cloneType);assert.equal(JSON.stringify(run('CHECKLIST_ITEMS')),before);
  run("NATIVE_WORKS=NATIVE_WORKS.slice(0,1);checkSection='prep';renderChecklist()");ctx.eliteRequest=oldCapture;
  run('openSettings()');assert(document.getElementById('exportClientData'));assert(!document.getElementById('tcBell'));run('works()');assert(!document.getElementById('exportClientData'));assert(document.querySelector('.tc-work-table'));assert.equal(document.querySelectorAll('.tc-work-table tbody tr').length,1);
  // Phase reordering changes only presentation, never work execution state.
