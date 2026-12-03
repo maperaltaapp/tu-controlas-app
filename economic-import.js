@@ -25,33 +25,58 @@ async function zipEntries(buffer){
  let end=-1;for(let n=bytes.length-22;n>=Math.max(0,bytes.length-65557);n--)if(view.getUint32(n,true)===0x06054b50){end=n;break}
  if(end<0)throw Error('No es un archivo XLSX válido.');
  const count=view.getUint16(end+10,true),offset=view.getUint32(end+16,true);if(count>300||offset>=bytes.length)throw Error('Planilla demasiado grande o no compatible.');
- let pos=offset;const entries=new Map();
+ let pos=offset,totalText=0;const entries=new Map();
  for(let i=0;i<count;i++){
   if(view.getUint32(pos,true)!==0x02014b50)throw Error('Estructura XLSX no válida.');
   const method=view.getUint16(pos+10,true),compressed=view.getUint32(pos+20,true),plain=view.getUint32(pos+24,true),nLen=view.getUint16(pos+28,true),eLen=view.getUint16(pos+30,true),cLen=view.getUint16(pos+32,true),at=view.getUint32(pos+42,true);
   const name=decode.decode(bytes.slice(pos+46,pos+46+nLen));pos+=46+nLen+eLen+cLen;
-  if(!/^xl\/(sharedStrings\.xml|worksheets\/sheet\d+\.xml)$/.test(name))continue;
+  if(!/^xl\/(sharedStrings\.xml|workbook\.xml|_rels\/workbook\.xml\.rels|worksheets\/sheet\d+\.xml)$/.test(name))continue;
   if(plain>5e6||compressed>MAX_BYTES||at+30>bytes.length)throw Error('Hoja demasiado grande.');
   const dataAt=at+30+view.getUint16(at+26,true)+view.getUint16(at+28,true),part=bytes.slice(dataAt,dataAt+compressed);
   if(part.length!==compressed)throw Error('Archivo XLSX incompleto.');
   let raw;
   if(method===0)raw=part;
-  else if(method===8){if(typeof DecompressionStream==='undefined')throw Error('Este navegador no permite leer XLSX. Guarda como CSV.');const stream=new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw'));raw=new Uint8Array(await new Response(stream).arrayBuffer())}
+  else if(method===8){if(typeof DecompressionStream==='undefined')throw Error('Este navegador no permite leer XLSX. Guarda como CSV.');const stream=new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const reader=stream.getReader(),chunks=[];let total=0;try{for(;;){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>5e6)throw Error('Hoja XLSX demasiado grande.');chunks.push(value)}raw=new Uint8Array(total);let start=0;for(const chunk of chunks){raw.set(chunk,start);start+=chunk.length}}finally{await reader.cancel();reader.releaseLock()}}
   else throw Error('Compresión XLSX no admitida.');
   if(raw.length>5e6)throw Error('Hoja XLSX demasiado grande.');
+  totalText+=raw.length;if(totalText>16e6)throw Error('El libro contiene demasiados datos.');
   entries.set(name,decode.decode(raw));
  }
  return entries;
 }
+const parseSheetXML=(source,DOM)=>{
+ const xml=new DOM().parseFromString(source,'application/xml');
+ if(xml.getElementsByTagName('parsererror').length)throw Error('XML de planilla no válido.');
+ return xml;
+};
+function workbookSheets(entries,DOM){
+ const workbook=entries.get('xl/workbook.xml'),rels=entries.get('xl/_rels/workbook.xml.rels');
+ if(workbook&&rels){
+  const paths=new Map(Array.from(parseSheetXML(rels,DOM).getElementsByTagName('Relationship'),node=>{
+   const target=node.getAttribute('Target')||'';
+   return [node.getAttribute('Id'),target.startsWith('/')?target.slice(1):'xl/'+target];
+  }));
+  const declared=Array.from(parseSheetXML(workbook,DOM).getElementsByTagName('sheet'),node=>({
+   id:paths.get(node.getAttribute('r:id')),label:node.getAttribute('name')
+  })).filter(sheet=>/^xl\/worksheets\/sheet\d+\.xml$/.test(sheet.id||'')&&entries.has(sheet.id));
+  if(declared.length)return declared;
+ }
+ return [...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k))
+  .sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).map((id,i)=>({id,label:'Hoja '+(i+1)}));
+}
 async function xlsxRows(buffer,DOM){
  const entries=await zipEntries(buffer);
- const sheets=[...entries.keys()].filter(k=>/xl\/worksheets\/sheet\d+\.xml/.test(k)).sort();
- if(!sheets.length)throw Error('No se encontraron celdas en la planilla.');
- const parse=source=>{const xml=new DOM().parseFromString(source,'application/xml');if(xml.getElementsByTagName('parsererror').length)throw Error('XML de planilla no válido.');return xml};
+ const sheet=[...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
+ return rowsFromSheet(entries,sheet,DOM);
+}
+function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false}={}){
+ if(!sheet||!entries.has(sheet))throw Error('No se encontraron celdas en la planilla.');
+ const parse=source=>parseSheetXML(source,DOM);
  const shared=entries.has('xl/sharedStrings.xml')?[...parse(entries.get('xl/sharedStrings.xml')).getElementsByTagName('si')].map(x=>[...x.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];
- const xml=parse(entries.get(sheets[0])),out=[];
+ const xml=parse(entries.get(sheet)),out=[];
  for(const row of xml.getElementsByTagName('row')){
   const values=[];for(const c of row.getElementsByTagName('c')){
+   if(skipFormulas&&c.getElementsByTagName('f').length)continue;
    const address=c.getAttribute('r')||'',letters=address.match(/^[A-Z]+/)?.[0]||'A';let col=0;for(const ch of letters)col=col*26+ch.charCodeAt(0)-64;col--;
    if(col>70)continue;
    const kind=c.getAttribute('t'),v=c.getElementsByTagName('v')[0]?.textContent??'',inline=c.getElementsByTagName('is')[0];
@@ -114,5 +139,5 @@ async function read(file,kind='budget',names=[],consent=false){
  if(name.endsWith('.pdf'))out.warnings.push('PDF con texto: la extracción puede alterar columnas. PDF escaneados no cuentan con OCR.');
  return {...out,filename:file.name};
 }
-return {number,key,csvRows,detect,zipEntries,xlsxRows,read};
+return {number,key,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,read};
 });

@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {fields,mapping,preview}=require('./company-import.js');
+const {csvRows}=require('./economic-import.js');
+const [header,...data]=csvRows('Razón social;Actividad;Teléfono;Correo\nÁridos;Obra;00125;qa@example.test\nAridos;Grúa;+34 000 123;\nMetal;Vigas;0041;mal\nActivo;Excavación;0030;');
+assert.deepEqual(Object.keys(fields),['name','trade','phone','email']);
+const columns=mapping(header);
+assert.deepEqual(columns,{name:0,trade:1,phone:2,email:3});
+const result=preview(data,columns,[{name:'Áctivo',archived_at:'2026-02-01'}]);
+assert.deepEqual(result.map(row=>row.status),['ready','duplicate','invalid','duplicate']);
+assert.equal(result[0].data.phone,'00125');
+assert.equal(result[1].data.phone,'+34 000 123');
+console.log('PASS company import: header mapping, leading zeros, duplicate detection and invalid email.');
