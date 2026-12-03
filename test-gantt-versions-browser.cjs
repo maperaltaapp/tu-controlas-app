@@ -242,6 +242,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    gEdit(activity);
    return {target,independent,contractor:busyActivity.contractor_id,importedCompany,work:first.id,activity};
   },companyId);
+  const companyOptions=page.locator('#gaContractor optgroup');
+  assert.equal(await companyOptions.first().getAttribute('label'),'Empresas vinculadas a esta obra');
+  assert.equal(await companyOptions.first().locator('option[value="'+companyId+'"]').count(),1);
+  assert.equal(await companyOptions.last().locator('option[value="'+bulk.contractor+'"]').count(),1);
   await page.selectOption('#gaContractor',bulk.contractor);
   await page.locator('.tc-assignment-incidents').getByText('Incidencias detectadas (1)',{exact:true}).waitFor();
   await page.locator('#gActivityForm button.dark').click();
