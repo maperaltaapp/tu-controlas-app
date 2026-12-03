@@ -13,16 +13,31 @@
   return Object.fromEntries(Object.keys(fields).map(field=>[field,header.findIndex(value=>aliases[field].includes(key(value)))]));
  }
  function preview(rows,columns,previous){
-  const known=new Set(previous.map(row=>key(row.name))),fileNames=new Set();
+  const known=new Map(),fileNames=new Set();
+  for(const company of previous){
+   const normalized=key(company.name);
+   if(!known.has(normalized))known.set(normalized,[]);
+   known.get(normalized).push(company);
+  }
   return rows.map((row,index)=>{
    const data=Object.fromEntries(Object.keys(fields).map(field=>[field,trim(row[columns[field]])]));
-   const normalized=key(data.name);
-   let status='ready';
+   const normalized=key(data.name),matches=known.get(normalized)||[];
+   let status='ready',match=null,patch=null;
    if(!normalized||Object.keys(fields).some(field=>data[field].length>max[field])
        ||(data.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)))status='invalid';
-   else if(known.has(normalized)||fileNames.has(normalized))status='duplicate';
+   else if(fileNames.has(normalized))status='duplicate';
+   else if(matches.length){
+    const [existing]=matches;
+    if(matches.length===1&&existing.id&&existing.updated_at&&!existing.archived_at){
+     const changes=Object.fromEntries(['trade','phone','email'].filter(field=>data[field]&&data[field]!==existing[field]).map(field=>[field,data[field]]));
+     if(Object.keys(changes).length){
+      status='match';match=existing;
+      patch={id:existing.id,expected_updated_at:existing.updated_at,name:data.name,...changes};
+     }else status='duplicate';
+    }else status='duplicate';
+   }
    if(status!=='invalid')fileNames.add(normalized);
-   return {index,data,status};
+   return {index,data,status,match,patch};
   });
  }
  return {fields,key,mapping,preview};
@@ -40,23 +55,50 @@ if(typeof window!=='undefined'){
    <p id="ciStatus" role="status" aria-live="polite"></p><button id="ciSave" class="dark" type="submit" disabled>Importar empresas</button></form>`);
   const select=id=>dialog.querySelector('#'+id),api=window.TCCompanyImport,reader=window.TCEconomicImport;
   const current=()=>dialog.isConnected&&epoch===sessionEpoch&&owner===session?.user?.id&&mode==='supplierRegistry';
-  let source=[],header=[],eligible=[],entries=null,busy=false,sequence=0;
+  let source=[],header=[],eligible=[],updates=[],entries=null,busy=false,sequence=0,rows=[];
+  const approved=new Map();
   const names={ready:'Lista para importar',duplicate:'Duplicada · se omite',invalid:'Corrige nombre o correo'};
+  const signature=row=>JSON.stringify(row.patch);
+  const accepted=row=>approved.get(row.index)===signature(row);
+  function state(row){
+   if(!row.patch)return names[row.status];
+   const changes=Object.keys(row.patch).filter(field=>field in api.fields&&field!=='name');
+   return `<details class="tc-company-import-match"><summary>${accepted(row)?'Actualización elegida':'Coincidencia · se omite'}</summary><b>${esc(row.match.name)}</b><ul>${changes.map(field=>`<li>${api.fields[field]}: ${esc(row.match[field]||'—')} → ${esc(row.patch[field])}</li>`).join('')}</ul><button class="light" type="button" data-ci-approve="${row.index}">${accepted(row)?'Omitir esta fila':'Actualizar datos'}</button></details>`;
+  }
   function render(rebuild=true){
    const selected=Object.fromEntries(Object.keys(api.fields).map(field=>[field,Number(select('ciMap-'+field)?.value??-1)]));
    const mapped=Object.values(selected).filter(index=>index>=0);
-   const rows=api.preview(source,selected,CONTRACTORS);
+   rows=api.preview(source,selected,CONTRACTORS);
+   for(const [index,saved] of approved)if(!rows[index]?.patch||saved!==signature(rows[index]))approved.delete(index);
    eligible=rows.filter(row=>row.status==='ready');
-   select('ciSave').disabled=busy||!eligible.length||new Set(mapped).size!==mapped.length;
+   updates=rows.filter(row=>row.patch&&accepted(row));
+   select('ciKind').required=eligible.length>0;
+   select('ciSave').disabled=busy||!eligible.length&&!updates.length||new Set(mapped).size!==mapped.length;
    select('ciStatus').textContent=new Set(mapped).size!==mapped.length?'Asigna una columna diferente a cada campo.':
-    rows.length?`${eligible.length} listas · ${rows.filter(row=>row.status==='duplicate').length} duplicadas · ${rows.filter(row=>row.status==='invalid').length} con errores`:'Sin filas para importar.';
-   if(!rebuild){rows.forEach(({index,status})=>select('ciPreview').querySelector('[data-ci-state="'+index+'"]').textContent=names[status]);return}
-   select('ciPreview').innerHTML=rows.length?`<div class="tc-company-import-scroll"><table><thead><tr>${Object.values(api.fields).map(label=>'<th>'+label+'</th>').join('')}<th>Estado</th></tr></thead><tbody>${rows.map(({index,data,status})=>`<tr>${Object.keys(api.fields).map(field=>`<td>${selected[field]>=0?`<input aria-label="${api.fields[field]}, fila ${index+2}" data-ci-row="${index}" data-ci-col="${selected[field]}" value="${esc(data[field])}">`:'—'}</td>`).join('')}<td data-ci-state="${index}">${names[status]}</td></tr>`).join('')}</tbody></table></div>`:'';
+    rows.length?`${eligible.length} listas · ${rows.filter(row=>row.status==='duplicate'||row.status==='match'&&!accepted(row)).length} duplicadas · ${rows.filter(row=>row.status==='invalid').length} con errores${updates.length?' · '+updates.length+' actualizaciones elegidas':''}`:'Sin filas para importar.';
+   if(!rebuild){
+    for(const row of rows){
+     const cell=select('ciPreview').querySelector('[data-ci-state="'+row.index+'"]');
+     const open=cell.querySelector('details')?.open;
+     cell.innerHTML=state(row);
+     if(open&&row.patch)cell.querySelector('details').open=true;
+    }
+    return;
+   }
+   select('ciPreview').innerHTML=rows.length?`<div class="tc-company-import-scroll"><table><thead><tr>${Object.values(api.fields).map(label=>'<th>'+label+'</th>').join('')}<th>Estado</th></tr></thead><tbody>${rows.map(row=>`<tr>${Object.keys(api.fields).map(field=>`<td>${selected[field]>=0?`<input aria-label="${api.fields[field]}, fila ${row.index+2}" data-ci-row="${row.index}" data-ci-col="${selected[field]}" value="${esc(row.data[field])}">`:'—'}</td>`).join('')}<td data-ci-state="${row.index}">${state(row)}</td></tr>`).join('')}</tbody></table></div>`:'';
    select('ciPreview').querySelectorAll('input').forEach(input=>input.onchange=()=>{
     source[Number(input.dataset.ciRow)][Number(input.dataset.ciCol)]=input.value;
     render(false);
    });
   }
+  select('ciPreview').onclick=event=>{
+   const button=event.target.closest('[data-ci-approve]');
+   const row=button&&rows[Number(button.dataset.ciApprove)];
+   if(!row?.patch||busy)return;
+   if(accepted(row))approved.delete(row.index);else approved.set(row.index,signature(row));
+   render(false);
+   select('ciPreview').querySelector('[data-ci-approve="'+row.index+'"]').focus();
+  };
   function loadRows(rows){
    if(rows.length<2||rows.length>251)throw Error('Elige una hoja con encabezados y entre 1 y 250 filas.');
    [header,...source]=rows.map(row=>row.slice(0,70).map(value=>typeof value==='string'?value.slice(0,500):value));
@@ -66,7 +108,7 @@ if(typeof window!=='undefined'){
    render();
   }
   function reset(){
-   source=[];header=[];eligible=[];select('ciSave').disabled=true;
+   source=[];header=[];eligible=[];updates=[];rows=[];approved.clear();select('ciSave').disabled=true;
    select('ciMapping').replaceChildren();select('ciPreview').replaceChildren();
   }
   function fromSheet(){
@@ -100,19 +142,21 @@ if(typeof window!=='undefined'){
   select('companyImport').onsubmit=async event=>{
    event.preventDefault();
    const kind=select('ciKind').value;
-   if(!current()||busy||select('ciSave').disabled||!kind||!eligible.length)return;
-   if(!confirm('¿Importar '+eligible.length+' empresas nuevas? Se omitirán las coincidencias.'))return;
+   if(!current()||busy||select('ciSave').disabled||eligible.length&&!kind)return;
+   const actions=[eligible.length&&`${eligible.length} altas`,updates.length&&`${updates.length} actualizaciones`].filter(Boolean).join(' y ');
+   if(!confirm(`¿Confirmar ${actions}?`))return;
    busy=true;
-   const controls=[...dialog.querySelectorAll('button,input,select')];
+   const controls=[...dialog.querySelectorAll('button,input,select')].filter(control=>!control.disabled);
    controls.forEach(control=>control.disabled=true);
    try{
-    const result=await eliteRequest('/rest/v1/rpc/tc_import_companies',{method:'POST',body:JSON.stringify({batch:eligible.map(row=>row.data),company_kind:kind})});
+    const result=await eliteRequest('/rest/v1/rpc/tc_apply_company_import',{method:'POST',body:JSON.stringify({batch:eligible.map(row=>row.data),company_kind:kind||null,changes:updates.map(row=>row.patch)})});
     if(!current())return;
-    if(!Array.isArray(result?.created)||!Number.isInteger(result?.skipped))throw Error('No se pudo confirmar la importación. Actualiza el registro antes de reintentar.');
-    const ids=new Set(result.created.map(row=>row.id));
-    CONTRACTORS=CONTRACTORS.filter(row=>!ids.has(row.id)).concat(result.created);
+    if(!Array.isArray(result?.created)||!Array.isArray(result?.updated)||!Number.isInteger(result?.skipped)||result.updated.length!==updates.length)
+     throw Error('No se pudo confirmar la importación. Actualiza el registro antes de reintentar.');
+    const saved=[...result.created,...result.updated],ids=new Set(saved.map(row=>row.id));
+    CONTRACTORS=CONTRACTORS.filter(row=>!ids.has(row.id)).concat(saved);
     closeTaskDialog();tcSupplierTab('registry');
-    statusMessage(`${result.created.length} empresas importadas. ${result.skipped} coincidencias omitidas al guardar.`);
+    statusMessage(`${result.created.length} empresas importadas. ${result.updated.length} actualizadas. ${result.skipped} coincidencias omitidas al guardar.`);
    }catch(error){if(current()){select('ciStatus').textContent=error.message;controls.forEach(control=>control.disabled=false)}}
    finally{busy=false}
   };
