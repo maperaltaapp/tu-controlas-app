@@ -19,3 +19,8 @@
 .tc-assignment-incidents li small,.tc-assignment-incidents li span{display:block}
 .tc-assignment-incidents li span{white-space:pre-wrap}
 .tc-assignment-incidents li+li{margin-top:5px}
+
+.tc-incident-history{margin-top:10px;padding:8px 10px;border-radius:12px;background:#f1f5f8}
+.tc-incident-history .tc-incident-list{margin-top:8px}
+.tc-assignment-history{background:#f1f5f8;color:#35495b}
+.tc-assignment-incidents ul{max-height:13rem;overflow:auto;overscroll-behavior:contain}

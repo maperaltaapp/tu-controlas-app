@@ -151,6 +151,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#closeTask').click();
 
   await page.evaluate(id=>tcOpenCompanyIncidents(id),companyId);
+  const resolvedHistory=page.locator('.tc-incident-history');
+  await resolvedHistory.waitFor();
+  assert.equal(await generalIncident.isVisible(),false);
+  const pendingIncident=page.locator('[data-incident]').filter({hasText:'Incidencia de obra QA'});
+  assert.equal(await pendingIncident.isVisible(),true);
+  await resolvedHistory.getByText('Historial resuelto (1)',{exact:true}).click();
   await generalIncident.waitFor();
   assert.equal(await page.locator('[data-incident]').count(),2);
   const selectedActivity=await page.evaluate(()=>{
@@ -167,6 +173,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#gaContractor',companyId);
   const assignmentNotice=page.locator('.tc-assignment-incidents');
   await assignmentNotice.getByText('Incidencias detectadas (2)',{exact:true}).waitFor();
+  assert.equal(await assignmentNotice.getByText('Entrega incompleta QA',{exact:true}).isVisible(),false);
+  await assignmentNotice.getByText('Historial resuelto (1)',{exact:true}).click();
+  assert.equal(await assignmentNotice.getByText('Entrega incompleta QA',{exact:true}).isVisible(),true);
   await page.evaluate(company=>eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:company,incident_date:planningToday(),description:'Nueva antes de asignar QA'})}),companyId);
   await page.locator('#gActivityForm button.dark').click();
   await assignmentNotice.getByText('Incidencias detectadas (3)',{exact:true}).waitFor();
