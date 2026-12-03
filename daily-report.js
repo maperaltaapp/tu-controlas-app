@@ -2,7 +2,7 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id);
-let plan=null,draft=null,original=null,busy=false,request=0,navigation=0;
+let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]';
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
 const scheduled=(p,day)=>leaves(p).filter(a=>a.start<=day&&a.end>=day);
 const progress=(a,day)=>(a.observations||[]).filter(o=>o.date<=day).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
@@ -18,13 +18,14 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;
   let saved=id?reports.find(r=>r.id===id):reports.find(r=>r.work_id===workId&&r.report_date===day);
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
-  const target=saved?.work_id||workId||followWork||'';
+  const target=saved?.work_id??workId??followWork??'';
   const plans=target?await readAll('elite_work_plans','work_id=eq.'+target):[];if(!current())return;
   DAILY_REPORTS=reports;original=saved||null;plan=plans[0]||null;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
   // Only a single unambiguous planned activity is preselected; never invent one.
   const suggestions=scheduled(plan,draft.report_date);if(!saved&&suggestions.length===1)draft.activities.push(newEntry(suggestions[0]));
+  initialActivities=JSON.stringify(draft.activities);
   followDraft=draft;renderFollowEditor();
  }catch(error){if(current()){loading.innerHTML=`<p class="err" role="alert">${esc(error.message)}</p><button id="dailyLoadRetry" class="light">Reintentar</button><button id="closeTask" type="button" class="light">Cerrar</button>`;$('dailyLoadRetry').onclick=()=>editDailyReport(id,workId,day);$('closeTask').onclick=closeTaskDialog;}}
 };
@@ -35,19 +36,52 @@ function collect(){
   return {...a,progress_pct:$('daPercent'+i).value===''?'':Number($('daPercent'+i).value),observations:$('daNote'+i).value,workers:Number($('daWorkers'+i).value),machines:Number($('daMachines'+i).value)};
  });followDraft=draft;
 }
-function entryEditor(a,i){const archived=!!original?.activities?.some(p=>p.activity_id===a.activity_id&&p.activity_name===a.activity_name)&&a.activity_id&&!leaves(plan).some(p=>p.id===a.activity_id),stored=original?.activities?.some(p=>p.activity_id===a.activity_id&&p.activity_name===a.activity_name);return `<section class="tc-daily-activity"><h3>${esc(a.activity_name||'Trabajo sin Gantt')}</h3>${!a.activity_id?`<label>Actividad<input id="daName${i}" required maxlength="160" value="${esc(a.activity_name)}" ${stored?'readonly':''}></label>`:''}${archived?'<p class="small">Actividad histórica: se conserva sin modificar.</p>':''}<fieldset ${archived?'disabled':''}><label>Avance acumulado · %<input id="daPercent${i}" required type="number" min="0" max="100" step="0.01" value="${a.progress_pct}"></label><label>Observaciones<textarea id="daNote${i}" maxlength="10000">${esc(a.observations)}</textarea></label><div class="form-pair"><label>Operarios<input id="daWorkers${i}" required type="number" min="0" max="500" step="1" value="${a.workers}"></label><label>Máquinas<input id="daMachines${i}" required type="number" min="0" max="500" step="1" value="${a.machines}"></label></div></fieldset>${!stored?`<button type="button" class="light" data-remove-activity="${i}">Quitar actividad</button>`:''}</section>`;}
+function recovered(activity){return original?.activities?.some(row=>row.activity_id===activity.activity_id&&row.activity_name===activity.activity_name)}
+function entryEditor(a,i){const stored=recovered(a),archived=stored&&a.activity_id&&!leaves(plan).some(p=>p.id===a.activity_id);return `<section class="tc-daily-activity"><h3>${esc(a.activity_name||'Trabajo sin Gantt')}</h3>${!a.activity_id?`<label>Actividad<input id="daName${i}" required maxlength="160" value="${esc(a.activity_name)}" ${stored?'readonly':''}></label>`:''}${archived?'<p class="small">Actividad histórica: se conserva sin modificar.</p>':''}<fieldset ${archived?'disabled':''}><label>Avance acumulado · %<input id="daPercent${i}" required type="number" min="0" max="100" step="0.01" value="${a.progress_pct}"></label><label>Observaciones<textarea id="daNote${i}" maxlength="10000">${esc(a.observations)}</textarea></label><div class="form-pair"><label>Operarios<input id="daWorkers${i}" required type="number" min="0" max="500" step="1" value="${a.workers}"></label><label>Máquinas<input id="daMachines${i}" required type="number" min="0" max="500" step="1" value="${a.machines}"></label></div></fieldset>${!stored?`<button type="button" class="light" data-remove-activity="${i}">Quitar actividad</button>`:''}</section>`;}
 renderFollowEditor=function(){
  if(!draft)return;
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===draft.work_id),options=leaves(plan).filter(p=>!draft.activities.some(a=>a.activity_id===p.id)),suggestions=scheduled(plan,draft.report_date),suggestedIds=new Set(suggestions.map(p=>p.id));
- const option=p=>`<option value="${p.id}">${esc(p.name)}</option>`,suggested=options.filter(p=>suggestedIds.has(p.id)),others=options.filter(p=>!suggestedIds.has(p.id));
- dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div><p class="small">${suggestions.length?'Actividades previstas para este día: '+suggestions.length+'.':'No hay actividades previstas para este día. Elige una del Gantt o registra un trabajo manual si no hay cronograma.'} Un parte por obra y día.</p>${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}<div id="dailyActivities">${draft.activities.map(entryEditor).join('')}</div><label>Actividad del Gantt<select id="dailyActivity"><option value="">Elige actividad</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label><div class="form-actions"><button id="dailyAdd" type="button" class="light" ${options.length?'':'disabled'}>+ Actividad</button>${!leaves(plan).length?'<button id="dailyManual" type="button" class="light">+ Trabajo manual</button>':''}</div><div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button><button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
+ const option=p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`,suggested=options.filter(p=>suggestedIds.has(p.id)),others=options.filter(p=>!suggestedIds.has(p.id));
+ const replaceable=draft.activities.map((entry,index)=>({entry,index})).filter(({entry})=>!recovered(entry));
+ const picker=options.length?`<details class="tc-daily-picker"><summary>${draft.activities.length?'Elegir otra actividad':'Elegir actividad'}</summary>
+  <label>Actividad del Gantt<select id="dailyActivity"><option value="">Seleccionar</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label>
+  ${replaceable.length?`<label>Acción<select id="dailyActivityAction"><option value="add">Añadir al parte</option>${replaceable.map(({entry,index})=>`<option value="${index}">Sustituir ${esc(entry.activity_name||'trabajo manual')}</option>`).join('')}</select></label>`:''}
+  <button id="dailyAdd" type="button" class="light" disabled>Añadir actividad</button></details>`:'';
+ dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" aria-label="Cerrar" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div>
+ ${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}
+ <div id="dailyActivities">${draft.activities.map(entryEditor).join('')}</div>${picker}
+ ${draft.work_id?'<button id="dailyManual" type="button" class="light">Añadir trabajo manual</button>':''}
+ <div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button><button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
  const form=$('dailyForm');
  if(NATIVE_WORKS.find(w=>w.id===draft.work_id)?.archived_at){form.querySelectorAll('input,select,textarea,button:not(#closeTask):not(#dailyHistory)').forEach(el=>el.disabled=true);$('dailyError').textContent='Obra archivada: parte disponible para consulta.';}
  form.onsubmit=saveDailyReport;
- $('dailyAdd').onclick=()=>{const selected=leaves(plan).find(p=>p.id===$('dailyActivity').value);if(!selected){$('dailyError').textContent='Elige una actividad.';return}collect();draft.activities.push(newEntry(selected));renderFollowEditor()};
+ const add=$('dailyAdd'),activity=$('dailyActivity'),action=$('dailyActivityAction');
+ if(add&&activity){
+  const syncPicker=()=>{
+   add.disabled=!activity.value;
+   add.textContent=action?.value&&action.value!=='add'?'Sustituir actividad':'Añadir actividad';
+  };
+  activity.onchange=syncPicker;
+  if(action)action.onchange=syncPicker;
+  add.onclick=()=>{
+   const selected=options.find(p=>p.id===activity.value);
+   if(!selected)return;
+   collect();
+   const replacement=replaceable.find(row=>String(row.index)===action?.value);
+   if(replacement)draft.activities[replacement.index]=newEntry(selected);
+   else draft.activities.push(newEntry(selected));
+   renderFollowEditor();
+  };
+ }
  if($('dailyManual'))$('dailyManual').onclick=()=>{collect();draft.activities.push(newEntry(null));renderFollowEditor()};
- document.querySelectorAll('[data-remove-activity]').forEach(b=>b.onclick=()=>{collect();draft.activities.splice(Number(b.dataset.removeActivity),1);renderFollowEditor()});
- const changeContext=()=>{const work=$('dailyWork').value,date=$('dailyDate').value;collect();if(draft.activities.length&&!confirm('Cambiar obra o fecha vacía la selección de este parte sin guardar. ¿Continuar?')){renderFollowEditor();return}editDailyReport(null,work,date)};
+ form.querySelectorAll('[data-remove-activity]').forEach(b=>b.onclick=()=>{collect();draft.activities.splice(Number(b.dataset.removeActivity),1);renderFollowEditor()});
+ const changeContext=()=>{
+  const work=$('dailyWork').value,date=$('dailyDate').value;
+  if(!date||!$('dailyDate').validity.valid){$('dailyError').textContent='Elige una fecha válida.';return}
+  collect();
+  if(JSON.stringify(draft.activities)!==initialActivities&&!confirm('Cambiar obra o fecha descartará los cambios del parte. ¿Continuar?')){renderFollowEditor();return}
+  editDailyReport(null,work,date);
+ };
  $('dailyWork').onchange=changeContext;$('dailyDate').onchange=changeContext;
  $('dailyHistory').onclick=()=>{closeTaskDialog();followWork=draft.work_id;openFollowup()};
 };
