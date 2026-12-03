@@ -43,6 +43,15 @@ function renderIncidents(){
  const company=CONTRACTORS.find(c=>c.id===incidentCompany);
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||incidents.some(i=>i.work_id===w.id));
  const rows=incidents.filter(i=>(!incidentWork||i.work_id===incidentWork)&&(incidentState==='all'||i.status===incidentState));
+ const renderRow=i=>{
+  const linkedCompany=CONTRACTORS.find(c=>c.id===i.contractor_id);
+  const workName=works.find(w=>w.id===i.work_id)?.name||(i.work_id?'Obra':'Sin obra');
+  const details=[!company&&linkedCompany?.name,workName,i.activity_name,workDateLabel(i.incident_date)].filter(Boolean).join(' · ');
+  return `<button class="tc-incident-row" data-incident="${i.id}"><b>${esc(i.description)}</b><small>${esc(details)}</small><span>${esc(SEVERITY[i.severity])} · ${esc(STATES[i.status])}</span>${i.followup?`<small>${esc(i.followup)}</small>`:''}</button>`;
+ };
+ const groupHistory=!!company&&incidentState==='all';
+ const activeRows=groupHistory?rows.filter(row=>row.status!=='resolved'):rows;
+ const resolved=groupHistory?rows.filter(row=>row.status==='resolved'):[];
  $('content').innerHTML=`<section class="panel">
   <div class="tc-incident-toolbar"><h2>${company?esc(company.name):'Incidencias'}</h2><button id="incNew" class="dark">+ Incidencia</button></div>
   ${company?'<button type="button" class="light" id="incCompanies">Volver a Empresas</button>':''}
@@ -50,12 +59,9 @@ function renderIncidents(){
    <label>Obra<select id="incWork"><option value="">Todas</option>${works.map(w=>`<option value="${w.id}" ${incidentWork===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
    <label>Estado<select id="incState">${fieldOptions({all:'Todos',...STATES},incidentState)}</select></label>
   </div>
-  <div class="tc-incident-list">${rows.map(i=>{
-   const linkedCompany=CONTRACTORS.find(c=>c.id===i.contractor_id);
-   const workName=works.find(w=>w.id===i.work_id)?.name||(i.work_id?'Obra':'Sin obra');
-   const details=[!company&&linkedCompany?.name,workName,i.activity_name,workDateLabel(i.incident_date)].filter(Boolean).join(' · ');
-   return `<button class="tc-incident-row" data-incident="${i.id}"><b>${esc(i.description)}</b><small>${esc(details)}</small><span>${esc(SEVERITY[i.severity])} · ${esc(STATES[i.status])}</span>${i.followup?`<small>${esc(i.followup)}</small>`:''}</button>`;
-  }).join('')||'<p>Sin incidencias para estos filtros.</p>'}</div></section>`;
+  <div class="tc-incident-list">${activeRows.map(renderRow).join('')||'<p>'+ (resolved.length?'Sin incidencias pendientes.':'Sin incidencias para estos filtros.')+'</p>'}</div>
+  ${resolved.length?`<details class="tc-incident-history"><summary>Historial resuelto (${resolved.length})</summary><div class="tc-incident-list">${resolved.map(renderRow).join('')}</div></details>`:''}
+ </section>`;
  $('incNew').onclick=()=>tcEditIncident(null,incidentWork,incidentCompany);
  if(company)$('incCompanies').onclick=()=>openContractorDirectory();
  $('incWork').onchange=e=>{incidentWork=e.target.value;renderIncidents()};
@@ -188,7 +194,10 @@ function assignmentIncidentList(rows){
   const details=[workDateLabel(row.incident_date),work,STATES[row.status]].filter(Boolean).join(' · ');
   return `<li><small>${esc(details)}</small><span>${esc(row.description)}</span></li>`;
  }).join('');
- return `<ul>${list(rows.slice(0,3))}</ul>${rows.length>3?`<details><summary>Ver las ${rows.length-3} incidencias restantes</summary><ul>${list(rows.slice(3))}</ul></details>`:''}`;
+ const pending=rows.filter(row=>row.status!=='resolved'),resolved=rows.filter(row=>row.status==='resolved');
+ return `${pending.length?`<ul>${list(pending.slice(0,3))}</ul>`:''}
+  ${pending.length>3?`<details><summary>Ver las ${pending.length-3} incidencias pendientes restantes</summary><ul>${list(pending.slice(3))}</ul></details>`:''}
+  ${resolved.length?`<details><summary>Historial resuelto (${resolved.length})</summary><ul>${list(resolved)}</ul></details>`:''}`;
 }
 root.tcPlanAssignmentReview=async function(payload,previous){
  const original=new Map(previous.map(row=>[row.id,row.contractor_id]));
@@ -223,7 +232,9 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
    const review=await assignmentReview(company,assignment,rows);
    if(!current())return;
    if(displayed!==review.fingerprint){
-    panel.innerHTML=`<strong>Incidencias detectadas (${rows.length})</strong>${assignmentIncidentList(rows)}<small>Guardar confirma esta asignación con las incidencias indicadas.</small>`;
+    const resolvedOnly=rows.every(row=>row.status==='resolved');
+    panel.classList.toggle('tc-assignment-history',resolvedOnly);
+    panel.innerHTML=`<strong>${resolvedOnly?'Antecedentes resueltos':'Incidencias detectadas'} (${rows.length})</strong>${assignmentIncidentList(rows)}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;
    }
    displayed=review.fingerprint;panel.hidden=false;
    return review;
