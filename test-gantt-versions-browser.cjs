@@ -111,6 +111,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ciSave').click();
   await page.waitForFunction(()=>CONTRACTORS.some(company=>company.name==='Aridos QA'&&company.phone==='009876'&&company.email==='qa@example.test'));
   assert((await company.innerText()).includes('009876'));
+  await page.getByText('Opciones',{exact:true}).click();
+  await page.getByRole('button',{name:'Deshacer última importación',exact:true}).click();
+  await page.locator('#ciUndoSave').click();
+  await page.waitForFunction(()=>CONTRACTORS.some(company=>company.name==='Aridos QA'&&company.phone==='001234'));
+  assert((await company.innerText()).includes('001234'));
+
 
   await company.click();
   await page.locator('#companyIncidents').click();

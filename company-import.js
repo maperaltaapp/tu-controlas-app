@@ -43,6 +43,34 @@
  return {fields,key,mapping,preview};
 });
 if(typeof window!=='undefined'){
+ let lastImport=null;
+ const endSession=sessionViewEnded;
+ sessionViewEnded=function(...args){lastImport=null;return endSession(...args)};
+ window.tcHasCompanyUndo=function(){
+  return !!lastImport&&lastImport.owner===session?.user?.id&&lastImport.epoch===sessionEpoch;
+ };
+ window.tcOpenCompanyUndo=function(){
+  if(!tcHasCompanyUndo()||mode!=='supplierRegistry')return;
+  const saved=lastImport;
+  const dialog=dialogForm(`<form id="companyUndo"><div class="top"><h2>Deshacer última importación</h2><button id="closeTask" type="button" class="light" aria-label="Cerrar">✕</button></div><p>Se restaurarán ${saved.updated} fichas y ${saved.created} altas pasarán a Empresas inactivas. Si alguna ficha cambió o alguna alta tiene vínculos, se conservará el lote completo.</p><div id="ciUndoStatus" class="status err" role="status"></div><button id="ciUndoSave" type="submit" class="dark">Deshacer importación</button></form>`);
+  const current=()=>dialog.isConnected&&tcHasCompanyUndo()&&lastImport===saved&&mode==='supplierRegistry';
+  const button=dialog.querySelector('#ciUndoSave'),close=dialog.querySelector('#closeTask');
+  dialog.addEventListener('cancel',event=>{if(button.disabled)event.preventDefault()});
+  dialog.querySelector('form').onsubmit=async event=>{
+   event.preventDefault();
+   if(!current()||button.disabled)return;
+   button.disabled=true;close.disabled=true;
+   try{
+    const result=await eliteRequest('/rest/v1/rpc/tc_undo_company_import',{method:'POST',body:JSON.stringify({receipt:saved.receipt})});
+    if(!current())return;
+    if(!Array.isArray(result?.affected)||result.affected.length!==saved.receipt.length)throw Error('No se pudo verificar el deshacer. Actualiza el registro.');
+    const actual=new Map(result.affected.map(company=>[company.id,company]));
+    CONTRACTORS=CONTRACTORS.map(company=>actual.get(company.id)||company);
+    lastImport=null;closeTaskDialog();tcSupplierTab('registry');
+    statusMessage(`${result.restored} fichas restauradas. ${result.archived} altas pasaron a Empresas inactivas.`);
+   }catch(error){if(current()){dialog.querySelector('#ciUndoStatus').textContent=error.message;button.disabled=false;close.disabled=false}}
+  };
+ };
  window.tcOpenCompanyImport=function(){
   if(!session?.user?.id||mode!=='supplierRegistry')return;
   const epoch=sessionEpoch,owner=session.user.id;
@@ -149,12 +177,13 @@ if(typeof window!=='undefined'){
    const controls=[...dialog.querySelectorAll('button,input,select')].filter(control=>!control.disabled);
    controls.forEach(control=>control.disabled=true);
    try{
-    const result=await eliteRequest('/rest/v1/rpc/tc_apply_company_import',{method:'POST',body:JSON.stringify({batch:eligible.map(row=>row.data),company_kind:kind||null,changes:updates.map(row=>row.patch)})});
+    const result=await eliteRequest('/rest/v1/rpc/tc_company_import_with_receipt',{method:'POST',body:JSON.stringify({batch:eligible.map(row=>row.data),company_kind:kind||null,changes:updates.map(row=>row.patch)})});
     if(!current())return;
-    if(!Array.isArray(result?.created)||!Array.isArray(result?.updated)||!Number.isInteger(result?.skipped)||result.updated.length!==updates.length)
+    if(!Array.isArray(result?.created)||!Array.isArray(result?.updated)||!Number.isInteger(result?.skipped)||!Array.isArray(result?.receipt)||result.updated.length!==updates.length)
      throw Error('No se pudo confirmar la importación. Actualiza el registro antes de reintentar.');
     const saved=[...result.created,...result.updated],ids=new Set(saved.map(row=>row.id));
     CONTRACTORS=CONTRACTORS.filter(row=>!ids.has(row.id)).concat(saved);
+    if(result.receipt.length)lastImport={owner,epoch,receipt:result.receipt,created:result.created.length,updated:result.updated.length};
     closeTaskDialog();tcSupplierTab('registry');
     statusMessage(`${result.created.length} empresas importadas. ${result.updated.length} actualizadas. ${result.skipped} coincidencias omitidas al guardar.`);
    }catch(error){if(current()){select('ciStatus').textContent=error.message;controls.forEach(control=>control.disabled=false)}}
