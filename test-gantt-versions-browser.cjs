@@ -143,6 +143,29 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(()=>tcQuickCreate('incident'));
   assert.equal(await page.locator('#incActivity').inputValue(),selectedActivity);
   await page.locator('#closeTask').click();
+  await page.evaluate(id=>gEdit(id),selectedActivity);
+  await page.selectOption('#gaContractor',companyId);
+  const assignmentNotice=page.locator('.tc-assignment-incidents');
+  await assignmentNotice.getByText('Incidencias detectadas (2)',{exact:true}).waitFor();
+  await page.evaluate(company=>eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:company,incident_date:planningToday(),description:'Nueva antes de asignar QA'})}),companyId);
+  await page.locator('#gActivityForm button.dark').click();
+  await assignmentNotice.getByText('Incidencias detectadas (3)',{exact:true}).waitFor();
+  assert.equal(await page.locator('#gActivityForm').count(),1);
+  await page.locator('#gActivityForm button.dark').click();
+  await page.locator('#gActivityForm').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(id=>gRows().find(row=>row.id===id).company_incident_review.count,selectedActivity),3);
+  await page.evaluate(id=>gEdit(id),selectedActivity);
+  assert.equal(await assignmentNotice.isVisible(),false);
+  await page.locator('#closeTask').click();
+  await page.evaluate(()=>editWorkContractor());
+  await page.selectOption('#controlRowWork',{label:'Obra de prueba A'});
+  await page.selectOption('#controlProvider',companyId);
+  await assignmentNotice.getByText('Incidencias detectadas (3)',{exact:true}).waitFor();
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  const reviewed=await page.evaluate(async id=>(await readAll('elite_work_contractors','contractor_id=eq.'+id)).find(row=>row.incident_review)?.incident_review,companyId);
+  assert.equal(reviewed.count,3);
+
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}

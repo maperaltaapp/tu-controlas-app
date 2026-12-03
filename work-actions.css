@@ -12,3 +12,10 @@
 .tc-incident-toolbar h2{overflow-wrap:anywhere;min-width:0}
 .tc-incident-toolbar button{flex-shrink:0}
 #incCompanies{margin-top:8px}
+
+.tc-assignment-incidents{margin:8px 0 12px;padding:10px 12px;border-radius:12px;background:#fff2df;color:#613a12;overflow-wrap:anywhere}
+.tc-assignment-incidents[hidden]{display:none}
+.tc-assignment-incidents ul{margin:6px 0;padding-left:17px}
+.tc-assignment-incidents li small,.tc-assignment-incidents li span{display:block}
+.tc-assignment-incidents li span{white-space:pre-wrap}
+.tc-assignment-incidents li+li{margin-top:5px}
