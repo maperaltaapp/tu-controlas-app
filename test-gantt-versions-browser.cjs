@@ -98,6 +98,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const company=page.locator('.tc-company-scroll tbody tr').filter({hasText:'Aridos QA'});
   assert.equal(await company.count(),1);
   assert((await company.innerText()).includes('001234'));
+  await page.getByText('Opciones',{exact:true}).click();
+  await page.getByRole('button',{name:'Importar Excel/CSV'}).click();
+  await page.locator('#ciFile').setInputFiles({
+   name:'empresas.csv',mimeType:'text/csv',buffer:Buffer.from('Empresa;Teléfono\nAridos QA;009876')
+  });
+  const match=page.locator('.tc-company-import-match');
+  await match.getByText('Coincidencia · se omite',{exact:true}).click();
+  assert.equal(await page.locator('#ciSave').isDisabled(),true);
+  assert((await match.innerText()).includes('001234 → 009876'));
+  await match.getByRole('button',{name:'Actualizar datos'}).click();
+  await page.locator('#ciSave').click();
+  await page.waitForFunction(()=>CONTRACTORS.some(company=>company.name==='Aridos QA'&&company.phone==='009876'&&company.email==='qa@example.test'));
+  assert((await company.innerText()).includes('009876'));
+
   await company.click();
   await page.locator('#companyIncidents').click();
   await page.locator('#incNew').click();

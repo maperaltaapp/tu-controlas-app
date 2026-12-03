@@ -289,3 +289,7 @@ body>.elite-header{position:sticky;top:0;z-index:90}
 .tc-company-import-scroll table {border-collapse:collapse;min-width:620px;}
 .tc-company-import-scroll :is(th,td) {text-align:start;font-size:12px;padding:3px;}
 .tc-company-import-scroll input {min-width:88px;margin:0;padding:5px;}
+
+.tc-company-import-match {min-width:145px;overflow-wrap:anywhere;}
+.tc-company-import-match ul {padding-inline-start:18px;margin-block:5px;}
+.tc-company-import-match button {border-radius:var(--tc-radius);margin-top:5px;}
