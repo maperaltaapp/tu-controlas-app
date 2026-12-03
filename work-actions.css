@@ -24,3 +24,7 @@
 .tc-incident-history .tc-incident-list{margin-top:8px}
 .tc-assignment-history{background:#f1f5f8;color:#35495b}
 .tc-assignment-incidents ul{max-height:13rem;overflow:auto;overscroll-behavior:contain}
+
+.tc-daily-picker{margin:8px 0}
+.tc-daily-picker summary{width:fit-content;padding:6px 0;color:#194f79;font-weight:600;cursor:pointer}
+.tc-daily-picker[open]{padding:6px 10px 10px;border-radius:12px;background:#f1f5f8}
