@@ -271,6 +271,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   },bulk);
   assert.equal(savedAssignment.count,1);
   assert.equal(savedAssignment.company_id,bulk.contractor);
+  await page.waitForFunction(({work,activity})=>planOf(work).phases.find(row=>row.id===activity)?.company_incident_review&&document.querySelector('#gSaveState')?.textContent==='Guardado y actualizado',bulk);
+  const proposal=await page.evaluate(async ({work,activity,contractor})=>{
+   const current=planOf(work).phases.find(row=>row.id===activity);
+   const overlapping=WORK_PLANS.filter(plan=>plan.work_id!==work).flatMap(plan=>plan.phases).find(row=>row.contractor_id===contractor);
+   const calendar=tcCalendarForWork(work);
+   const date=[overlapping.start,overlapping.end].find(day=>day!==current.start&&TCWorkCalendar.working(day,calendar));
+   if(!date)throw Error('Falta fecha laboral QA que mantenga el solapamiento');
+   await gChange(activity,'start',date);
+   return {date,message:G2.message,draft:!!G2.draft,view:tcGanttViewIdentity(),saveState:!!document.querySelector('#gSaveState'),button:!!document.querySelector('#gReviewAvailability')};
+  },bulk);
+  assert.match(proposal.message,/Conflicto de disponibilidad/,JSON.stringify(proposal));
+  assert.equal(proposal.button,true,JSON.stringify(proposal));
+  const proposedDate=proposal.date;
+  await page.getByRole('button',{name:'Revisar disponibilidad'}).click();
+  await page.locator('#gaAvailability').getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  assert.equal(await page.locator('#gaStart').inputValue(),proposedDate);
+  await page.fill('#gaReason','QA: aceptar la nueva fecha propuesta');
+  await page.locator('#gActivityForm button.dark').click();
+  await page.locator('#gActivityForm').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
+  assert.equal(await page.locator('#gReviewAvailability').count(),0);
+
 
 
 
