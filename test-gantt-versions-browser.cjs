@@ -83,6 +83,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const history=await page.evaluate(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1').completion_log);
   assert.deepEqual(history.map(e=>e.event),['completed','reopened']);
   assert.equal(history[0].comment,'Montaje confirmado & revisado');
+  await page.setViewportSize({width:390,height:900});
+  await page.evaluate(()=>eliteNavigate('suppliers'));
+  await page.getByText('Opciones',{exact:true}).click();
+  await page.getByRole('button',{name:'Importar Excel/CSV'}).click();
+  await page.locator('#ciFile').setInputFiles({
+   name:'empresas.csv',mimeType:'text/csv',
+   buffer:Buffer.from('Empresa;Especialidad;Teléfono;Correo\nAridos QA;Obra;001234;qa@example.test\nAridos QA;Repetida;345;')
+  });
+  await page.waitForFunction(()=>document.querySelector('#ciStatus')?.textContent.includes('1 duplicadas'));
+  await page.selectOption('#ciKind','supplier');
+  await page.getByRole('button',{name:'Importar empresas',exact:true}).click();
+  await page.waitForFunction(()=>CONTRACTORS.some(company=>company.name==='Aridos QA'));
+  const company=page.locator('.tc-company-scroll tbody tr').filter({hasText:'Aridos QA'});
+  assert.equal(await company.count(),1);
+  assert((await company.innerText()).includes('001234'));
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
