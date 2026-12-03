@@ -76,11 +76,11 @@ body>.elite-header {background:#133659;box-shadow:none;padding:8px 16px}
 .control-table.tc-sheet-table {border-collapse:separate;border-spacing:0;table-layout:fixed;min-width:0;zoom:var(--sheet-scale,1);font:13px/1.3 system-ui}
 .tc-sheet-table :is(th,td),.tc-sheet-table thead th:first-child,.tc-sheet-table tbody th,
 .tc-sheet-table :is(th,td):last-child {min-width:0;max-width:none;padding:4px;vertical-align:middle}
-.tc-sheet-table thead th {background:#e7f0f3;color:#294957;padding:0;vertical-align:middle}
+.tc-sheet-table thead th {background:#e7f0f3;color:#294957;padding:0;vertical-align:top}
 .tc-sheet-table thead th:first-child {padding:0}
 .tc-sheet-table thead th>button {
-  display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:36px;height:auto;text-align:left;padding:6px 20px 6px 6px;
-  background:transparent;color:inherit;font:650 12px/1.25 system-ui;white-space:normal;overflow-wrap:anywhere;word-break:normal
+  display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:36px;height:auto;text-align:start;padding:7px 22px 7px 7px;
+  background:transparent;color:inherit;font:650 12px/1.25 system-ui;white-space:normal;overflow:visible;overflow-wrap:anywhere;word-break:normal
 }
 .tc-sheet-table tbody th {background:#f8fafc}
 .tc-sheet-table :is(th,td):last-child {text-align:center}
