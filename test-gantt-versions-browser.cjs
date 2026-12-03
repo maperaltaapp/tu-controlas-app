@@ -165,6 +165,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#controlRowForm').waitFor({state:'detached'});
   const reviewed=await page.evaluate(async id=>(await readAll('elite_work_contractors','contractor_id=eq.'+id)).find(row=>row.incident_review)?.incident_review,companyId);
   assert.equal(reviewed.count,3);
+  const bulk=await page.evaluate(async importedCompany=>{
+   const first=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
+   const second=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B');
+   const busyActivity=planOf(second.id).phases.find(row=>row.contractor_id);
+   const target=planOf(first.id).phases.findIndex(row=>!row.is_group&&!row.contractor_id&&row.start<=busyActivity.end&&row.end>=busyActivity.start);
+   const independent=planOf(first.id).phases.findIndex(row=>!row.is_group&&!row.contractor_id&&(row.end<busyActivity.start||row.start>busyActivity.end));
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:busyActivity.contractor_id,incident_date:planningToday(),description:'Incidencia del equipo simultáneo'})});
+   editPlan(first.id);
+   return {target,independent,contractor:busyActivity.contractor_id,importedCompany,work:first.id,activity:planOf(first.id).phases[target].id};
+  },companyId);
+  await page.selectOption('#phaseContractor'+bulk.target,bulk.contractor);
+  await page.selectOption('#phaseContractor'+bulk.independent,bulk.importedCompany);
+  await page.locator('#planForm button[type=submit]').click();
+  const combined=page.locator('#planAssignmentReview');
+  await combined.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  assert.equal(await combined.getByText('Incidencias detectadas',{exact:true}).count(),1);
+  assert.equal(await combined.getByText('Incidencia del equipo simultáneo',{exact:true}).count(),1);
+  await page.locator('#adjustPlan').click();
+  assert.equal(await page.locator('#phaseContractor'+bulk.target).inputValue(),bulk.contractor);
+  await page.locator('#planForm button[type=submit]').click();
+  await page.fill('#overrideReason','QA: disponibilidad validada antes de asignar');
+  await page.locator('#overridePlan').click();
+  await combined.waitFor({state:'detached'});
+  const savedAssignment=await page.evaluate(async ({work,activity})=>{
+   const [saved]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return saved.phases.find(row=>row.id===activity).company_incident_review;
+  },bulk);
+  assert.equal(savedAssignment.count,1);
+  assert.equal(savedAssignment.company_id,bulk.contractor);
+
 
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
