@@ -7,3 +7,8 @@
 .tc-parts.tc-parts-history{display:block}.tc-parts-history h2{font-size:18px;margin:0 0 12px}.tc-parts-history .tc-report-history{width:100%}
 
 .tc-daily-form .tc-daily-activity{border:1px solid #dce5ef;padding:12px;border-radius:9px;margin:12px 0}.tc-daily-activity h3{font-size:15px;margin:0 0 10px;overflow-wrap:anywhere}.tc-daily-activity fieldset{border:0;padding:0;min-width:0;margin:0}.tc-daily-form input,.tc-daily-form select,.tc-daily-form textarea{font-size:16px;max-width:100%;box-sizing:border-box}.tc-daily-form textarea{min-height:70px}.tc-daily-legacy{font-size:13px;margin:12px 0}.tc-daily-form .form-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+#incReportField[hidden]{display:none}
+.tc-incident-toolbar h2{overflow-wrap:anywhere;min-width:0}
+.tc-incident-toolbar button{flex-shrink:0}
+#incCompanies{margin-top:8px}

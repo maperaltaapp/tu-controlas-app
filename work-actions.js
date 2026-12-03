@@ -2,30 +2,133 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id),SEVERITY={info:'Informativa',warning:'Incidencia',critical:'Crítica'},STATES={open:'Abierta',doing:'En seguimiento',resolved:'Resuelta'};
-let incidents=[],requestGeneration=0,navigationGeneration=0,incidentWork='',incidentState='all';
+let incidents=[],requestGeneration=0,navigationGeneration=0,incidentWork='',incidentCompany='',incidentState='all';
 const beforeSection=selectSection;selectSection=function(...args){navigationGeneration++;return beforeSection(...args)};
 const context=()=>{const id=selectedSection==='gantts'?G2.work:selectedSection==='checklist'?checkWorkId:selectedSection==='contractors'?planningWork:selectedSection==='followup'?followWork:selectedSection==='incidents'?incidentWork:selectedSection==='works'?workDetailId:selectedSection==='tasks'&&taskWork!=='all'?taskWork:null;return NATIVE_WORKS.some(w=>w.id===id&&!w.archived_at)?id:null};
 root.tcActionContext=context;
-const beforeRender=render;render=function(...args){if(mode==='incidents')return openIncidents(incidentWork);return beforeRender(...args)};
+const beforeRender=render;render=function(...args){if(mode==='incidents')return openIncidents(incidentWork,incidentCompany);return beforeRender(...args)};
 const actions=document.createElement('nav');actions.id='tcCreateActions';actions.className='tc-create-actions';actions.setAttribute('aria-label','Crear');actions.hidden=!session?.access_token;actions.innerHTML='<button type="button" data-create="task">+ Tarea</button><button type="button" data-create="part">+ Parte</button><button type="button" data-create="incident">+ Incidencia</button>';document.querySelector('.elite-header').append(actions);
 const menuButton=document.createElement('button');menuButton.textContent='Incidencias';menuButton.type='button';menuButton.onclick=()=>{const id=context();$('eliteMenu').hidden=true;openIncidents(id)};$('eliteMenu').append(menuButton);
-const beforeShow=show;show=function(...args){beforeShow(...args);actions.hidden=false};const beforeEnd=sessionViewEnded;sessionViewEnded=function(...args){requestGeneration++;incidents=[];incidentWork='';incidentState='all';DAILY_REPORTS=[];followDraft=null;followWork='';actions.hidden=true;beforeEnd(...args)};
-root.tcQuickCreate=async function(kind){if(!session?.access_token||!nativeReady)return;const id=context(),epoch=sessionEpoch,owner=session?.user?.id||null,generation=++requestGeneration,nav=navigationGeneration;const current=()=>!!owner&&owner===session?.user?.id&&!!session?.access_token&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;try{if(kind==='task')return openTaskForm(null,id);if(kind==='company')return tcCreateCompany(id);if(kind==='incident')return tcEditIncident(null,id);if(kind!=='part')return;const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;DAILY_REPORTS=reports;if(id)followWork=id;const existing=reports.find(r=>r.work_id===id&&r.report_date===planningToday());editDailyReport(existing?.id||null,id)}catch(e){if(current())statusMessage(e.message,true)}};
+const beforeShow=show;show=function(...args){beforeShow(...args);actions.hidden=false};const beforeEnd=sessionViewEnded;sessionViewEnded=function(...args){requestGeneration++;incidents=[];incidentWork='';incidentCompany='';incidentState='all';DAILY_REPORTS=[];followDraft=null;followWork='';actions.hidden=true;beforeEnd(...args)};
+root.tcQuickCreate=async function(kind){if(!session?.access_token||!nativeReady)return;const id=context(),epoch=sessionEpoch,owner=session?.user?.id||null,generation=++requestGeneration,nav=navigationGeneration;const current=()=>!!owner&&owner===session?.user?.id&&!!session?.access_token&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;try{if(kind==='task')return openTaskForm(null,id);if(kind==='company')return tcCreateCompany(id);if(kind==='incident')return tcEditIncident(null,id,selectedSection==='incidents'?incidentCompany:null);if(kind!=='part')return;const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;DAILY_REPORTS=reports;if(id)followWork=id;const existing=reports.find(r=>r.work_id===id&&r.report_date===planningToday());editDailyReport(existing?.id||null,id)}catch(e){if(current())statusMessage(e.message,true)}};
 actions.querySelectorAll('button').forEach(b=>b.onclick=()=>tcQuickCreate(b.dataset.create));
-root.openIncidents=async function(workId=null){if(!session?.access_token||!session?.user?.id)return;const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration;incidentWork=workId||'';mode='incidents';selectSection('incidents');const nav=navigationGeneration;$('eliteSection').textContent='Incidencias';$('title').textContent='Incidencias';$('content').innerHTML='<section class="panel"><p role="status">Cargando incidencias…</p></section>';try{const rows=await readAll('elite_incidents','order=incident_date.desc,created_at.desc,id.asc');if(epoch!==sessionEpoch||owner!==session?.user?.id||!session?.access_token||generation!==requestGeneration||nav!==navigationGeneration||mode!=='incidents')return;incidents=rows;renderIncidents()}catch(e){if(epoch!==sessionEpoch||owner!==session?.user?.id||!session?.access_token||generation!==requestGeneration||nav!==navigationGeneration||mode!=='incidents')return;$('content').innerHTML=`<section class="panel"><p class="err" role="alert">${esc(e.message)}</p><button class="light" id="incRetry">Reintentar</button></section>`;$('incRetry').onclick=()=>openIncidents(incidentWork)}};
-function renderIncidents(){const works=NATIVE_WORKS.filter(w=>!w.archived_at||incidents.some(i=>i.work_id===w.id)),rows=incidents.filter(i=>(!incidentWork||i.work_id===incidentWork)&&(incidentState==='all'||i.status===incidentState));$('content').innerHTML=`<section class="panel"><div class="tc-incident-toolbar"><h2>Incidencias</h2><button id="incNew" class="dark">+ Incidencia</button></div><div class="form-pair tc-incident-filters"><label>Obra<select id="incWork"><option value="">Todas las obras</option>${works.map(w=>`<option value="${w.id}" ${incidentWork===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Estado<select id="incState">${fieldOptions({all:'Todos',...STATES},incidentState)}</select></label></div><div class="tc-incident-list">${rows.map(i=>`<button class="tc-incident-row" data-incident="${i.id}"><b>${esc(i.description)}</b><small>${esc(works.find(w=>w.id===i.work_id)?.name||'Obra')} · ${workDateLabel(i.incident_date)}</small><span>${esc(SEVERITY[i.severity])} · ${esc(STATES[i.status])}</span>${i.followup?`<small>${esc(i.followup)}</small>`:''}</button>`).join('')||'<p>Sin incidencias para estos filtros.</p>'}</div></section>`;$('incNew').onclick=()=>tcEditIncident(null,incidentWork);$('incWork').onchange=e=>{incidentWork=e.target.value;renderIncidents()};$('incState').onchange=e=>{incidentState=e.target.value;renderIncidents()};document.querySelectorAll('[data-incident]').forEach(b=>b.onclick=()=>tcEditIncident(b.dataset.incident))}
-root.tcEditIncident=async function(id=null,workId=null){if(!session?.access_token||!session?.user?.id)return;const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration,nav=navigationGeneration;let old=id?incidents.find(i=>i.id===id):null;const incidentId=old?.id||crypto.randomUUID(),current=()=>!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;let reports;try{reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return}catch(e){if(current())statusMessage(e.message,true);return}if(id&&!old)return;const d=old||{id:incidentId,work_id:workId||'',report_id:null,incident_date:planningToday(),severity:'warning',status:'open',description:'',followup:''},works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===d.work_id);dialogForm(`<form id="incForm"><div class="top"><h2>${old?'Editar incidencia':'Nueva incidencia'}</h2><button id="closeTask" class="light" type="button">✕</button></div><div class="form-pair"><label>Obra<select id="incFormWork" required><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===d.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="incDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${d.incident_date}"></label></div><div class="form-pair"><label>Gravedad<select id="incSeverity">${fieldOptions(SEVERITY,d.severity)}</select></label><label>Estado<select id="incStatus">${fieldOptions(STATES,d.status)}</select></label></div><label>Descripción<textarea id="incDescription" required maxlength="10000">${esc(d.description)}</textarea></label><label>Seguimiento<textarea id="incFollowup" maxlength="10000">${esc(d.followup)}</textarea></label><label>Parte vinculado · opcional<select id="incReport"></select></label>${d.legacy_index?'<p class="small">Procede de un parte anterior. Su registro original se conserva.</p>':''}<div id="incError" role="status" class="status err"></div><button id="incSave" class="dark">Guardar incidencia</button></form>`);const form=$('incForm'),active=()=>current()&&$('incForm')===form;function reportOptions(value){$('incReport').innerHTML='<option value="">Sin parte vinculado</option>'+reports.filter(r=>r.work_id===$('incFormWork').value).map(r=>`<option value="${r.id}" ${r.id===value?'selected':''}>${workDateLabel(r.report_date)}</option>`).join('')}reportOptions(d.report_id);$('incFormWork').onchange=()=>reportOptions(null);form.onsubmit=async e=>{e.preventDefault();if($('incSave').disabled||!active())return;const data={work_id:$('incFormWork').value,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value};if(!data.description||!data.work_id||!data.incident_date)return;
- const date=new Date(data.incident_date+'T00:00:00Z');
- if(!/^\d{4}-\d{2}-\d{2}$/.test(data.incident_date)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==data.incident_date||data.incident_date>planningToday()||!Object.hasOwn(SEVERITY,data.severity)||!Object.hasOwn(STATES,data.status)){
-  $('incError').textContent='Revisa la fecha, gravedad y estado de la incidencia.';return;
+root.openIncidents=async function(workId=null,companyId=null){
+ if(!session?.access_token||!session?.user?.id)return;
+ const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration;
+ incidentWork=workId||'';
+ incidentCompany=CONTRACTORS.some(company=>company.id===companyId)?companyId:'';
+ mode='incidents';selectSection('incidents');
+ const nav=navigationGeneration;
+ const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&!!session?.access_token&&generation===requestGeneration&&nav===navigationGeneration&&mode==='incidents';
+ $('eliteSection').textContent='Incidencias';$('title').textContent='Incidencias';
+ $('content').innerHTML='<section class="panel"><p role="status">Cargando incidencias…</p></section>';
+ try{
+  const filter=incidentCompany?'contractor_id=eq.'+encodeURIComponent(incidentCompany)+'&':'';
+  const rows=await readAll('elite_incidents',filter+'order=incident_date.desc,created_at.desc,id.asc');
+  if(!current())return;
+  incidents=rows;renderIncidents();
+ }catch(error){
+  if(!current())return;
+  $('content').innerHTML=`<section class="panel"><p class="err" role="alert">${esc(error.message)}</p><button class="light" id="incRetry">Reintentar</button></section>`;
+  $('incRetry').onclick=()=>openIncidents(incidentWork,incidentCompany);
  }
- if(!NATIVE_WORKS.some(w=>w.id===data.work_id&&!w.archived_at)){
-  $('incError').textContent='Selecciona una obra activa antes de guardar.';return;
+};
+root.tcOpenCompanyIncidents=function(companyId){
+ if(!CONTRACTORS.some(company=>company.id===companyId))return;
+ closeTaskDialog();
+ incidentState='all';
+ return openIncidents(null,companyId);
+};
+function renderIncidents(){
+ const company=CONTRACTORS.find(c=>c.id===incidentCompany);
+ const works=NATIVE_WORKS.filter(w=>!w.archived_at||incidents.some(i=>i.work_id===w.id));
+ const rows=incidents.filter(i=>(!incidentWork||i.work_id===incidentWork)&&(incidentState==='all'||i.status===incidentState));
+ $('content').innerHTML=`<section class="panel">
+  <div class="tc-incident-toolbar"><h2>${company?esc(company.name):'Incidencias'}</h2><button id="incNew" class="dark">+ Incidencia</button></div>
+  ${company?'<button type="button" class="light" id="incCompanies">Volver a Empresas</button>':''}
+  <div class="form-pair tc-incident-filters">
+   <label>Obra<select id="incWork"><option value="">Todas</option>${works.map(w=>`<option value="${w.id}" ${incidentWork===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
+   <label>Estado<select id="incState">${fieldOptions({all:'Todos',...STATES},incidentState)}</select></label>
+  </div>
+  <div class="tc-incident-list">${rows.map(i=>{
+   const linkedCompany=CONTRACTORS.find(c=>c.id===i.contractor_id);
+   const workName=works.find(w=>w.id===i.work_id)?.name||(i.work_id?'Obra':'Sin obra');
+   const details=[!company&&linkedCompany?.name,workName,workDateLabel(i.incident_date)].filter(Boolean).join(' · ');
+   return `<button class="tc-incident-row" data-incident="${i.id}"><b>${esc(i.description)}</b><small>${esc(details)}</small><span>${esc(SEVERITY[i.severity])} · ${esc(STATES[i.status])}</span>${i.followup?`<small>${esc(i.followup)}</small>`:''}</button>`;
+  }).join('')||'<p>Sin incidencias para estos filtros.</p>'}</div></section>`;
+ $('incNew').onclick=()=>tcEditIncident(null,incidentWork,incidentCompany);
+ if(company)$('incCompanies').onclick=()=>openContractorDirectory();
+ $('incWork').onchange=e=>{incidentWork=e.target.value;renderIncidents()};
+ $('incState').onchange=e=>{incidentState=e.target.value;renderIncidents()};
+ $('content').querySelectorAll('[data-incident]').forEach(button=>button.onclick=()=>tcEditIncident(button.dataset.incident));
+}
+root.tcEditIncident=async function(id=null,workId=null,companyId=null){
+ if(!session?.access_token||!session?.user?.id)return;
+ const old=id?incidents.find(i=>i.id===id):null;
+ if(id&&!old)return;
+ const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration,nav=navigationGeneration;
+ const current=()=>!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;
+ const previousDialog=$('taskDialog');
+ let reports;
+ try{
+  reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');
+  if(!current()||$('taskDialog')!==previousDialog)return;
+ }catch(error){if(current())statusMessage(error.message,true);return}
+ const incidentId=old?.id||crypto.randomUUID();
+ const d=old||{work_id:workId||null,contractor_id:companyId||null,report_id:null,incident_date:planningToday(),severity:'warning',status:'open',description:'',followup:''};
+ const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===d.work_id);
+ const companies=CONTRACTORS.filter(c=>!c.archived_at||c.id===d.contractor_id);
+ const returnCompany=selectedSection==='incidents'?incidentCompany:'';
+ dialogForm(`<form id="incForm"><div class="top"><h2>${old?'Editar incidencia':'Nueva incidencia'}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div>
+  <div class="form-pair"><label>Empresa<select id="incCompany"><option value="">Sin empresa</option>${companies.map(c=>`<option value="${c.id}" ${c.id===d.contractor_id?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`).join('')}</select></label>
+  <label>Obra<select id="incFormWork"><option value="">Sin obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===d.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label></div>
+  <label>Fecha<input id="incDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${d.incident_date}"></label>
+  <div class="form-pair"><label>Gravedad<select id="incSeverity">${fieldOptions(SEVERITY,d.severity)}</select></label><label>Estado<select id="incStatus">${fieldOptions(STATES,d.status)}</select></label></div>
+  <label>Descripción<textarea id="incDescription" required maxlength="10000">${esc(d.description)}</textarea></label>
+  <label>Seguimiento<textarea id="incFollowup" maxlength="10000">${esc(d.followup)}</textarea></label>
+  <label id="incReportField">Parte vinculado · opcional<select id="incReport"></select></label>
+  ${d.legacy_index?'<p class="small">Procede de un parte anterior. Su registro original se conserva.</p>':''}
+  <div id="incError" role="status" class="status err"></div><button id="incSave" class="dark">Guardar incidencia</button></form>`);
+ const form=$('incForm'),active=()=>current()&&$('incForm')===form;
+ function reportOptions(value){
+  const work=$('incFormWork').value;
+  $('incReportField').hidden=!work;
+  $('incReport').innerHTML='<option value="">Sin parte vinculado</option>'+reports.filter(r=>r.work_id===work).map(r=>`<option value="${r.id}" ${r.id===value?'selected':''}>${workDateLabel(r.report_date)}</option>`).join('');
  }
- if(data.report_id&&!reports.some(r=>r.id===data.report_id&&r.work_id===data.work_id)){
-  $('incError').textContent='El parte vinculado no pertenece a esta obra. Actualiza la selección.';return;
- }
- $('incSave').disabled=true;try{if(!active())return;if(!old)data.id=incidentId;const saved=await eliteRequest('/rest/v1/elite_incidents'+(old?'?id=eq.'+old.id+'&updated_at=eq.'+encodeURIComponent(old.updated_at):''),{method:old?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});if(!active())return;if(saved?.length!==1||saved[0].id!==incidentId)throw Error('La incidencia cambió en otro dispositivo. Actualiza antes de guardar.');const actual=await readAll('elite_incidents','id=eq.'+incidentId);if(!active())return;if(actual.length!==1||Object.keys(data).some(k=>(actual[0][k]??null)!==(data[k]??null)))throw Error('No se pudo verificar el guardado. Actualiza antes de reintentar.');closeTaskDialog();await openIncidents(data.work_id)}catch(error){if(active()){$('incError').textContent=error.message;$('incSave').disabled=false}}}};
+ reportOptions(d.report_id);
+ $('incFormWork').onchange=()=>reportOptions(null);
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if($('incSave').disabled||!active())return;
+  const data={work_id:$('incFormWork').value||null,contractor_id:$('incCompany').value||null,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value};
+  const error=$('incError');
+  if(!data.description){error.textContent='Escribe una descripción.';return}
+  const date=new Date(data.incident_date+'T00:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data.incident_date)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==data.incident_date||data.incident_date<'2000-01-01'||data.incident_date>planningToday()||!Object.hasOwn(SEVERITY,data.severity)||!Object.hasOwn(STATES,data.status)){
+   error.textContent='Revisa la fecha, gravedad y estado de la incidencia.';return;
+  }
+  if(!data.work_id&&!data.contractor_id){error.textContent='Selecciona una empresa o una obra.';return}
+  if(data.work_id&&!works.some(w=>w.id===data.work_id)){error.textContent='Selecciona una obra disponible.';return}
+  if(data.contractor_id&&!companies.some(c=>c.id===data.contractor_id)){error.textContent='Selecciona una empresa del registro.';return}
+  if(data.report_id&&!reports.some(r=>r.id===data.report_id&&r.work_id===data.work_id)){
+   error.textContent='El parte vinculado no pertenece a esta obra. Actualiza la selección.';return;
+  }
+  $('incSave').disabled=true;
+  try{
+   if(!old)data.id=incidentId;
+   const filter=old?'?id=eq.'+old.id+'&updated_at=eq.'+encodeURIComponent(old.updated_at):'';
+   const saved=await eliteRequest('/rest/v1/elite_incidents'+filter,{method:old?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});
+   if(!active())return;
+   if(saved?.length!==1||saved[0].id!==incidentId)throw Error('La incidencia cambió en otro dispositivo. Actualiza antes de guardar.');
+   const actual=await readAll('elite_incidents','id=eq.'+incidentId);
+   if(!active())return;
+   if(actual.length!==1||Object.keys(data).some(k=>(actual[0][k]??null)!==(data[k]??null)))throw Error('No se pudo verificar el guardado. Actualiza antes de reintentar.');
+   closeTaskDialog();
+   incidentState='all';
+   await openIncidents(returnCompany?null:data.work_id,returnCompany);
+  }catch(failure){if(active()){error.textContent=failure.message;$('incSave').disabled=false}}
+ };
+};
 root.tcCreateCompany=function(workId){openContractorDirectory(workId);editContractor()};
 const oldCollect=collectFollowRows;collectFollowRows=function(kind,...args){return kind==='incidents'?structuredClone(followDraft.incidents||[]):oldCollect(kind,...args)};
 const oldEditor=renderFollowEditor;renderFollowEditor=function(...args){oldEditor(...args);const form=$('dailyForm');if(!form)return;const section=[...form.querySelectorAll('.task-form-section')].find(s=>s.querySelector('h3')?.textContent==='Incidencias');section?.remove()};

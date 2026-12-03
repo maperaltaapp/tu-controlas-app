@@ -45,9 +45,13 @@ async function inspect({file,userId,exportApi=root.TCExport}){
    }
    if(name==='elite_work_contractors'&&row.contractor_id!=null&&!contractors.has(row.contractor_id))
     warn(name+': empresa asignada ausente');
-   if(name==='elite_incidents'&&row.report_id!=null){
-    const report=reports.get(row.report_id);
-    if(!report||report.work_id!==row.work_id)warn(name+': parte vinculado ausente o de otra obra');
+   if(name==='elite_incidents'){
+    if(row.work_id==null&&row.contractor_id==null)warn(name+': incidencia sin obra ni empresa');
+    if(row.contractor_id!=null&&!contractors.has(row.contractor_id))warn(name+': empresa vinculada ausente');
+    if(row.report_id!=null){
+     const report=reports.get(row.report_id);
+     if(row.work_id==null||!report||report.work_id!==row.work_id)warn(name+': parte vinculado ausente o de otra obra');
+    }
    }
    if(name==='elite_work_plans'&&Array.isArray(row.phases)){
     // Validate only the CURRENT plan. Historical baselines may legitimately refer
