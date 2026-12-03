@@ -265,3 +265,22 @@ body>.elite-header{position:sticky;top:0;z-index:90}
 }
 
 .tc-sheet #tcTemplateSelect { box-sizing:border-box; width:min(100%,32rem); min-width:0; min-height:36px; border:1px solid #d5dfe8; border-radius:11px; padding:5px 8px; background:#fff; color:#20384d; font:400 13px system-ui; }
+
+
+.tc-company-controls {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;}
+.tc-company-controls .tc-search {width:100%;min-width:0;}
+.tc-company-controls .tc-search input {text-overflow:ellipsis;}
+.tc-company-controls .dark {white-space:nowrap;}
+.tc-company-options {position:relative;}
+.tc-company-options summary {display:grid;place-items:center;min-height:38px;padding:4px 8px;cursor:pointer;border:1px solid #d5dfe8;border-radius:9px;font-size:12px;background:#fff;color:#233e52;}
+.tc-company-options summary::-webkit-details-marker {display:none;}
+.tc-company-options button {position:absolute;inset:calc(100% + 4px) 0 auto auto;white-space:nowrap;z-index:2;box-shadow:0 2px 6px #15293829;}
+.tc-company-view-title {font-size:15px;margin:6px 0;}
+.tc-company-phone {font-variant-numeric:tabular-nums;}
+@media(max-width:420px) {
+ .tc-company-controls .dark {padding-inline:6px;}
+ .tc-company-controls .tc-search input {font-size:12px;}
+ .tc-company-scroll :is(th,td) {font-size:12px;}
+ .tc-company-scroll th:first-child {width:33%;}
+ .tc-company-scroll th:last-child {width:90px;}
+}

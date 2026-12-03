@@ -154,40 +154,38 @@ function defaultSection(w){
  return ({execution:'execution',closing:'close'})[w?.execution_state]||'prep';
 }
 
-const supplierSections={registry:'Registro de empresas',capacity:'Conflictos de disponibilidad'};
-let registryQuery='',registryKind='',registryArchived=false;
-function supplierTabs(active){
- return '<nav class="tc-supplier-tabs" aria-label="Subcontratas y Proveedores">'+Object.entries(supplierSections).map(([id,label])=>`<button type="button" class="${id===active?'dark':'light'}" aria-pressed="${id===active}" onclick="tcSupplierTab('${id}')">${label}</button>`).join('')+'</nav>';
-}
+let registryQuery='',registryArchived=false,registrySession=null;
 function registryRows(){
- const rows=CONTRACTORS.filter(c=>!!c.archived_at===registryArchived&&(!registryKind||registryKind===c.kind)&&tcSearchMatches(registryQuery,c.name,c.trade)).sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base',numeric:true})||a.id.localeCompare(b.id));
+ const rows=CONTRACTORS.filter(c=>!!c.archived_at===registryArchived&&tcSearchMatches(registryQuery,c.name,c.trade,c.phone))
+  .sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base',numeric:true})||a.id.localeCompare(b.id));
  const body=$('supplierBody');
- body.innerHTML=rows.map(c=>`<tr data-company="${E(c.id)}"><th scope="row"><button type="button" class="tc-company-name">${E(c.name)}</button></th><td>${E(c.trade||'—')}</td><td>${c.kind==='supplier'?'Proveedor':'Subcontrata'}</td></tr>`).join('')||'<tr><td colspan="3">Sin empresas para esta selección.</td></tr>';
+ body.innerHTML=rows.map(c=>`<tr data-company="${E(c.id)}"><th scope="row"><button type="button" class="tc-company-name">${E(c.name)}</button></th><td>${E(c.trade||'—')}</td><td class="tc-company-phone">${E(c.phone||'')}</td></tr>`).join('')
+  ||'<tr><td colspan="3">Sin empresas para esta selección.</td></tr>';
  body.querySelectorAll('[data-company]').forEach(row=>row.onclick=()=>editContractor(row.dataset.company));
 }
 function renderRegistry(){
- $('content').innerHTML=`<section class="panel tc-companies">${supplierTabs('registry')}<div class="tc-company-controls">
- <label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="supplierSearch" type="search" aria-label="Buscar empresa o especialidad" placeholder="Buscar empresa o especialidad" value="${E(registryQuery)}"></label>
- <select id="supplierKind" aria-label="Tipo de empresa"><option value="">Todos los tipos</option><option value="subcontractor">Subcontratas</option><option value="supplier">Proveedores</option></select><select id="supplierState" aria-label="Estado de la empresa"><option value="active">Activas</option><option value="archived">Retiradas</option></select><button type="button" class="dark" onclick="editContractor()">+ Empresa</button></div>
- <div class="tc-company-scroll" tabindex="0" aria-label="Registro de empresas"><table><thead><tr><th scope="col">Empresa</th><th scope="col">Especialidad</th><th scope="col">Tipo</th></tr></thead><tbody id="supplierBody"></tbody></table></div></section>`;
+ $('title').textContent='Registro de empresas';
+ $('content').innerHTML=`<section class="panel tc-companies"><div class="tc-company-controls">
+ <label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="supplierSearch" type="search" aria-label="Buscar empresa, especialidad o teléfono" placeholder="Buscar…" value="${E(registryQuery)}"></label>
+ <button type="button" class="dark" onclick="editContractor()">+ Empresa</button>
+ <details class="tc-company-options"><summary aria-label="Opciones de empresas">Opciones</summary><button type="button" class="light" id="supplierState" aria-pressed="${registryArchived}">${registryArchived?'Volver a empresas activas':'Empresas inactivas'}</button></details>
+ </div>
+ ${registryArchived?'<h2 class="tc-company-view-title">Empresas inactivas</h2>':''}
+ <div class="tc-company-scroll" tabindex="0" aria-label="Registro de empresas"><table><thead><tr><th scope="col">Empresa</th><th scope="col">Especialidad</th><th scope="col">Teléfono</th></tr></thead><tbody id="supplierBody"></tbody></table></div></section>`;
  $('supplierSearch').oninput=e=>{registryQuery=e.target.value;registryRows()};
- $('supplierKind').value=registryKind;$('supplierKind').onchange=e=>{registryKind=e.target.value;registryRows()};
- $('supplierState').value=registryArchived?'archived':'active';$('supplierState').onchange=e=>{registryArchived=e.target.value==='archived';registryRows()};
+ $('supplierState').onclick=()=>{registryArchived=!registryArchived;renderRegistry();document.querySelector('.tc-company-options summary')?.focus()};
  registryRows();
 }
-root.tcSupplierTab=async function(tab='registry'){
- if(!session?.user?.id||!nativeReady||busy||!Object.hasOwn(supplierSections,tab))return;
- checklistSnapshot=null;
- mode=tab==='registry'?'supplierRegistry':'supplierCapacity';workDetailId=null;selectSection('suppliers');
- if(tab==='registry')return renderRegistry();
- $('content').innerHTML=`<section class="panel tc-companies">${supplierTabs('capacity')}<div id="supplierAlerts" role="status">Comprobando avisos…</div></section>`;
- const target=$('supplierAlerts');
- await tcRefreshCapacity();
- if(target.isConnected)tcRenderCapacity(target);
+root.tcSupplierTab=function(tab='registry'){
+ if(!session?.user?.id||!nativeReady||busy||tab!=='registry')return;
+ if(!registrySession||!sameOwner(registrySession)){
+  registrySession=ctx();registryQuery='';registryArchived=false;
+ }
+ mode='supplierRegistry';workDetailId=null;selectSection('suppliers');
+ renderRegistry();
 };
 const previousRender=render;render=function(...args){
  if(mode==='supplierRegistry')return tcSupplierTab('registry');
- if(mode==='supplierCapacity')return tcSupplierTab('capacity');
  if(mode==='supplierChecklist')return openChecklist('providers',checkWorkId);
  return previousRender(...args);
 };
@@ -197,10 +195,13 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
  // Keep an in-flight write on its originating view until its confirmed response.
  if(busy)return;
  const owner=session?.user?.id,epoch=sessionEpoch;
- const reuse=!!owner&&nativeReady&&selectedSection===(supplier?'suppliers':'checklist')&&checklistSnapshot?.owner===owner&&checklistSnapshot?.epoch===epoch;
+ const recentRegistryReturn=selectedSection==='suppliers'&&mode==='supplierRegistry'
+  &&Date.now()-(checklistSnapshot?.confirmedAt||0)<20000;
+ const reuse=!!owner&&nativeReady&&(selectedSection===(supplier?'suppliers':'checklist')||recentRegistryReturn)
+  &&checklistSnapshot?.owner===owner&&checklistSnapshot?.epoch===epoch;
  checkWorkId=workId||NATIVE_WORKS.find(w=>!w.archived_at)?.id||'';checkSection=section;const names=sections();if(!Object.hasOwn(names,section))checkSection=defaultSection(work());mode=supplier?'supplierChecklist':'checklist';workDetailId=null;selectSection(supplier?'suppliers':'checklist');const c=ctx(),sequence=++loadSequence;
  // A single confirmed snapshot covers all checklist types and works of this account.
- // Changing tabs is a local view operation; entering from another tool reloads fresh data.
+ // Switching templates or returning promptly from the directory reuses the same session snapshot.
  if(reuse){renderChecklist();return}
  checklistSnapshot=null;
  $('content').innerHTML='<p role="status">Cargando planilla…</p>';
@@ -208,7 +209,7 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
   const [rows,providers,tasks]=await Promise.all([readAll('elite_work_checklist_items','order=position.asc,created_at.asc,id.asc'),readAll('elite_work_contractors','order=created_at.asc,id.asc'),readAll('elite_tasks','order=position.asc,created_at.asc,id.asc')]);
   if(!live(c)||sequence!==loadSequence)return;
   CHECKLIST_ITEMS=rows;WORK_CONTRACTORS=providers;OWN_TASKS=tasks;
-  checklistSnapshot={owner,epoch};
+  checklistSnapshot={owner,epoch,confirmedAt:Date.now()};
   renderChecklist();
  }catch(e){
   if(live(c)&&sequence===loadSequence){checklistSnapshot=null;$('content').innerHTML='<p class="err">'+E(e.message)+'</p><button onclick="tcSheetRefresh()">Reintentar</button>'}
