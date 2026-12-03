@@ -86,12 +86,39 @@ function chart(records,offerMargin,date,k){
 }
 function render(inputs, s=summary(inputs)){
  const review=s.forecast||s.initial;
- const dateLabel=record=>record?new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z')):'';
- const source=(record,reference)=>record?`<small class="ec-source">${reference?esc(reference)+' · ':''}${esc(dateLabel(record))}</small>`:'';
+ const dateLabel=record=>new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z'));
+ const signedPercent=value=>Number.isFinite(value)
+  ?new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(value)+' %'
+  :'Sin datos';
+ const indirectLabel=record=>{
+  if(isIncluded(record))return 'Incluye indirectos de origen';
+  if(s.hasK)return s.kPercent===0?'Factor K del 0 %':'Factor K del '+pct(s.kPercent)+' al corte';
+  return 'Sin indirectos añadidos';
+ };
+ const rows=[
+  {label:'Margen de oferta',value:s.offerMargin,record:s.offer,reference:inputs.offerReferenceLabel,scope:inputs.offerScope},
+  {label:'Margen planificado',value:s.initialMargin,record:s.initial,reference:inputs.plannedReferenceLabel,scope:inputs.plannedScope},
+  {label:'Margen actualizado',value:s.forecast?s.currentMargin:null,record:s.forecast,reference:inputs.forecastReferenceLabel,scope:inputs.forecastScope}
+ ];
+ const extent=Math.max(1,...rows.map(({value})=>Number.isFinite(value)?Math.abs(value):0));
+ const bars=rows.map(({label,value,record,reference})=>{
+  const tone=value>0?'positive':value<0?'negative':value===0?'neutral':'missing';
+  const width=Number.isFinite(value)?Math.abs(value)/extent*50:0;
+  const source=record?[reference||'Versión de alcance sin indicar',dateLabel(record)].join(' · '):'';
+  return `<li class="ec-margin-comparison-row">
+   <div class="ec-margin-comparison-label"><span>${label}</span><strong class="ec-margin-${tone}">${signedPercent(value)}</strong></div>
+   <div class="ec-margin-rail" aria-hidden="true">${width?`<span class="ec-margin-fill ec-margin-${tone}" style="width:${width}%"></span>`:''}</div>
+   ${record?`<small class="ec-source">${esc(source)} · ${indirectLabel(record)}</small>`:''}
+  </li>`;
+ }).join('');
+ const scopes=rows.filter(({value})=>Number.isFinite(value)).map(({scope})=>String(scope||'').trim());
+ const knownScopes=new Set(scopes.filter(Boolean));
+ const scopeWarning=knownScopes.size>1?'Cambios de alcance entre referencias. Lee cada margen por separado.':
+  scopes.length>1&&scopes.some(scope=>!scope)?'Alcance sin confirmar para alguna referencia. La comparación es orientativa.':'';
  const amounts=s.forecast?[
   ['Coste previsto actualizado',s.finalCost],
-  ['Coste real acumulado',Number(s.forecast.actual_cost)],
-  ['Coste pendiente estimado',Number(s.forecast.remaining_cost)],
+  ['Coste real acumulado',s.forecast.actual_cost==null?null:Number(s.forecast.actual_cost)],
+  ['Coste pendiente estimado',s.forecast.remaining_cost==null?null:Number(s.forecast.remaining_cost)],
   ['Beneficio final previsto',s.benefit]
  ]:s.initial?[[inputs.plannedReferenceLabel?'Coste planificado':'Coste planificado inicial',s.finalCost]]:[['Coste previsto actualizado',null]];
  const indirects=review&&isIncluded(review)?'El importe registrado ya incluye costes indirectos.':
@@ -99,12 +126,9 @@ function render(inputs, s=summary(inputs)){
    'Sin factor K. No se han añadido costes indirectos.';
  return `<section class="ec-card ec-margin-section" aria-labelledby="ecReturnTitle">
   <h2 id="ecReturnTitle">Previsión de cierre</h2>
-  <dl class="ec-lead-values">
-   <div><dt>Margen de oferta</dt><dd>${pct(s.offerMargin)}${source(s.offer,inputs.offerReferenceLabel)}</dd></div>
-   <div><dt>Margen planificado</dt><dd>${pct(s.initialMargin)}${source(s.initial,inputs.plannedReferenceLabel)}</dd></div>
-   <div><dt>Margen previsto al cierre</dt><dd>${pct(s.forecast?s.currentMargin:null)}${source(s.forecast)}</dd></div>
-  </dl>
-  ${s.forecast&&s.gapOffer!==null?`<p class="ec-difference">${new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(s.gapOffer)} puntos porcentuales frente a oferta</p>`:''}
+  <ul class="ec-margin-comparison" aria-label="Comparación de márgenes">${bars}</ul>
+  ${scopeWarning?`<p class="ec-source">${scopeWarning}</p>`:''}
+  ${s.forecast&&s.gapOffer!==null?`<p class="ec-difference">${new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(s.gapOffer)} puntos porcentuales frente a oferta${scopeWarning?' · diferencia orientativa':''}</p>`:''}
   <dl class="ec-amounts">${amounts.map(([label,value])=>`<div><dt>${label}</dt><dd>${money(value)}</dd></div>`).join('')}</dl>
   <p class="${s.hasK||isIncluded(review)?'ec-source':'ec-k-warning'}">${indirects}</p>
  </section>`;
