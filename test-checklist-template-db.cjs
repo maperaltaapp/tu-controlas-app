@@ -8,7 +8,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{PGlite}=requir
  create table elite_work_contractors(id uuid primary key,work_id uuid,user_id uuid);
  alter table elite_work_contractors enable row level security;grant select on elite_work_contractors to authenticated;create policy own on elite_work_contractors for select to authenticated using(auth.uid()=user_id);`);
  await db.exec(fs.readFileSync('checklist-schema.sql','utf8'));
- await db.exec("alter table elite_work_checklist_items add column cell_values jsonb;alter table elite_work_checklist_items drop constraint elite_work_checklist_items_section_check;alter table elite_work_checklist_items add check(section in ('prep','providers','execution','close') or section ~ '^custom_[a-f0-9-]{36}$');");
+ await db.exec("alter table elite_work_checklist_items add column cell_values jsonb;alter table elite_work_checklist_items drop constraint elite_work_checklist_items_section_check;alter table elite_work_checklist_items add constraint elite_work_checklist_items_section_check check(section in ('prep','providers','execution','close') or section ~ '^custom_[a-f0-9]{32}$');");
  await db.exec(fs.readFileSync('checklist-template.sql','utf8'));
  await db.query('insert into auth.users values($1),($2)',[a,b]);
  const fmt={sheets:{prep:{columns:[{id:'title',label:'Control'}],widths:{title:190},private_value:'do not copy'},providers:{columns:[{id:'name',label:'Empresa'}]}}};
@@ -27,9 +27,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{PGlite}=requir
  assert.equal(copy.work.workspace_layout.sheets.prep.columns[0].label,'Control');assert.equal(copy.work.workspace_layout.sheets.prep.private_value,undefined);
  await assert.rejects(call(src,'prep',dst,'prep',await stamp()),/ya contiene filas/);
  const another=await call(src,'prep',dst,null,await stamp());assert.match(another.section,/^custom_/);assert.equal(another.rows.length,2);
+ const compact='custom_1234567890abcdef1234567890abcdef';
+ await db.query("update elite_works set workspace_layout=workspace_layout||jsonb_build_object('checklist_types',jsonb_build_object($2::text,'Lista existente')) where id=$1",[src,compact]);
+ await db.query("insert into elite_work_checklist_items(user_id,work_id,section,title) values($1,$2,$3,'Fila de plantilla existente')",[a,src,compact]);
+ const fromCompact=await call(src,compact,dst,null,await stamp());
+ assert.deepEqual(fromCompact.rows.map(r=>r.title),['Fila de plantilla existente']);
  const providers=await call(src,'providers',dst,'providers',await stamp());assert.equal(providers.rows.length,0);assert.equal(providers.work.workspace_layout.sheets.providers.columns[0].label,'Empresa');
+ await assert.rejects(call(src,'providers',dst,'providers',await stamp()),/ya contiene datos o formato/);
  assert.equal((await db.query('select count(*)::int n from elite_work_contractors where work_id=$1',[dst])).rows[0].n,0);
- assert.equal((await db.query("select count(*)::int n from elite_work_checklist_items where work_id=$1",[src])).rows[0].n,2);
+ assert.equal((await db.query("select count(*)::int n from elite_work_checklist_items where work_id=$1",[src])).rows[0].n,3);
  await db.exec("set request.jwt.claim.sub='"+b+"'");await assert.rejects(call(src,'prep',other,'prep',version),/Plantilla no disponible/);
  await db.exec('reset role;set role anon');await assert.rejects(call(src,'prep',dst,'prep',version),/permission denied/);
  console.log('PASS: checklist template atomic copy, stripped operational values, independent destination, provider layout only, owner isolation');
