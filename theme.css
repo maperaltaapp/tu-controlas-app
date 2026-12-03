@@ -119,3 +119,12 @@ body>.elite-header{background:var(--navy);border-bottom:1px solid #324861}
  font-variant-numeric:tabular-nums;
 }
 #taskToolbar .home-count:focus-visible,#taskResults .home-group h2:focus-visible {outline:2px solid #2568ad;outline-offset:-2px;}
+
+.home-row > .tc-resolution-icon {
+ display:inline-grid; place-items:center; flex:0 0 29px; width:29px; height:29px;
+ padding:4px; min-height:0; border-radius:50%; color:#637686; background:transparent;
+}
+.tc-resolution-icon.has-comment {color:#925016;background:#fff0df;}
+.tc-resolution-icon svg {width:17px;height:17px;}
+.tc-resolution-comment {white-space:pre-wrap;overflow-wrap:anywhere;}
+.tc-resolution-modal textarea {width:100%;margin-top:5px;}

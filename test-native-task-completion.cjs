@@ -3,12 +3,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 const from=html.indexOf('async function completeNativeTask('),to=html.indexOf('\nasync function changeOwnTask(',from);
 assert.ok(from>0&&to>from,'Completion handler must be present');
-const implementation=html.slice(from,to);
+const body=html.indexOf('async function submitTaskCompletion(');
+const implementation=html.slice(body,html.indexOf('async function toggleTaskComplete(',body))+html.slice(from,to);
 const state={locks:[],patches:[],requests:[],prompts:[],refresh:0,render:0,close:0,messages:[],errors:[],failure:null,answers:[]};
 const feedback={textContent:''};
 const sandbox={
  taskCompletionBusy:new Set(),sessionEpoch:0,session:{user:{id:'fixture-a'},access_token:'token-a'},
- WORK_PLANS:[],console,Number,Date,Error,
+ WORK_PLANS:[],window:{},console,Number,Date,Error,
  lockOwnForm:value=>state.locks.push(value),
  gReopenProgress:phase=>phase.completion_restore_percent??null,
  prompt:()=>state.answers.shift(),

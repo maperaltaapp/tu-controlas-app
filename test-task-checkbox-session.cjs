@@ -1,7 +1,7 @@
 // V1/01 regression: checkbox actions must not mutate a different account's UI.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
-const from=html.indexOf('async function toggleTaskComplete(id,checkbox){');
+const from=html.indexOf('async function submitTaskCompletion(');
 const to=html.indexOf('\nfunction startWorkDrag(',from);
 assert(from>0&&to>from,'Use the real checkbox handler from index.html');
 const state={renders:0,details:0,reads:0,requests:[],patches:[],messages:[],scrolls:0};
@@ -33,6 +33,15 @@ const reset=()=>{
 };
 const switched=()=>{ctx.sessionEpoch++;ctx.session={access_token:'fixture-b',user:{id:'owner-b'}}};
 (async()=>{
+ // Canceling the resolution prompt performs no write and restores the checkbox.
+ reset();ctx.window.tcAskTaskResolution=async()=>null;
+ const canceled={checked:true,disabled:false};await ctx.toggleTaskComplete(task.id,canceled);
+ assert.equal(state.requests.length,0);assert.equal(canceled.checked,false);assert.equal(canceled.disabled,false);
+ ctx.window.tcAskTaskResolution=async()=>'Montaje verificado';
+ await ctx.toggleTaskComplete(task.id,{checked:true,disabled:false});
+ assert.equal(state.requests[0].path,'/rest/v1/rpc/tc_complete_task_with_resolution');
+ assert.equal(JSON.parse(state.requests[0].options.body).resolution,'Montaje verificado');
+ delete ctx.window.tcAskTaskResolution;
  // A valid Checklist completion updates the active account.
  reset();
  const box={checked:true,disabled:false};

@@ -54,6 +54,35 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-gv-collapse]').first().click();assert(await page.locator('.g-grid-row[hidden]').count()>0);
   await page.evaluate(()=>gPrint());await page.waitForSelector('#gpForm');await page.fill('#gpTitle','QA Gantt completo');await page.click('#gpForm > button.light');await page.waitForSelector('#gpDownload');const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);const file=path.join(dir,'gantt.pdf');await download.saveAs(file);const pdf=fs.readFileSync(file,'latin1');assert(pdf.includes('/Count 1'));assert(pdf.includes('QA Gantt completo'));assert(pdf.includes('Actividad insertada QA'));assert(pdf.includes('contractual V0'));assert(pdf.includes('planificada V1'));await page.evaluate(()=>closeTaskDialog());
   await page.locator('[data-gv-collapse]').first().click();for(const width of [320,360,390,768,850,1366,1920,2560,3440]){await page.setViewportSize({width,height:900});await page.waitForTimeout(250);const box=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,board:document.querySelector('#gBoard').getBoundingClientRect().height}));if(box.overflow>1)console.error('Overflow details',width,box,await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.right>document.documentElement.clientWidth+1&&getComputedStyle(e).position!=='absolute'&&!e.closest('#gBoard')}).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,20)));assert(box.overflow<=1,'Horizontal page overflow at '+width);assert(box.board>=100,'Gantt too short at '+width);const frozen=await page.evaluate(()=>{const board=document.querySelector('#gBoard'),head=board.querySelector('.g-grid-head'),top=head.getBoundingClientRect().top;board.scrollTop=180;board.scrollLeft=40;return Math.abs(head.getBoundingClientRect().top-top)});assert(frozen<=2,'Date header moved at '+width);await page.screenshot({path:path.join(dir,'gantt-'+width+'.png')})}
+  await page.setViewportSize({width:390,height:900});
+  await page.evaluate(()=>eliteNavigate('tasks'));
+  const box=page.getByRole('checkbox',{name:'Completar Tarea manual QA 1',exact:true});
+  await box.click();
+  const resolution=page.locator('.tc-resolution-modal');
+  await resolution.getByRole('button',{name:'Cancelar',exact:true}).click();
+  assert.equal(await box.isChecked(),false);
+  const heightActive=await box.locator('..').evaluate(el=>el.offsetHeight);
+  await box.click();
+  await resolution.getByLabel('Resolución opcional').fill('Montaje confirmado & revisado');
+  await resolution.getByRole('button',{name:'Completar',exact:true}).click();
+  await page.waitForFunction(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1')?.completed===true);
+  await page.getByRole('button',{name:/Completadas/}).click();
+  const completed=page.locator('.home-row').filter({hasText:'Tarea manual QA 1'});
+  assert((await completed.evaluate(el=>el.offsetHeight))<=heightActive,'Resolution must not increase row height');
+  assert(!(await completed.innerText()).includes('Montaje confirmado'));
+  await page.locator('#taskSearch').fill('montaje confirmado');
+  await completed.getByRole('button',{name:'Ver resolución'}).click();
+  assert((await page.locator('#taskDialog').innerText()).includes('Montaje confirmado & revisado'));
+  await page.locator('#taskDialog').getByRole('button',{name:'Cerrar'}).click();
+  for(const width of [320,390,1366]){
+    await page.setViewportSize({width,height:900});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+  }
+  await completed.getByRole('checkbox',{name:'Reabrir Tarea manual QA 1',exact:true}).click();
+  await page.waitForFunction(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1')?.completed===false);
+  const history=await page.evaluate(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1').completion_log);
+  assert.deepEqual(history.map(e=>e.event),['completed','reopened']);
+  assert.equal(history[0].comment,'Montaje confirmado & revisado');
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
