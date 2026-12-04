@@ -254,6 +254,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#daPercent0','12');
   await page.fill('#daNote0','Seguimiento del parte QA');
   await page.selectOption('#daCompany0',companyId);
+  await page.selectOption('#daConcept0',{label:'Bomba estacionaria QA · h'});
+  await page.fill('#daQuantity0','2.5');
   await dailyPicker.getByText('Elegir otra actividad',{exact:true}).click();
   await page.selectOption('#dailyActivity',{index:1});
   await page.getByRole('button',{name:'Añadir actividad',exact:true}).click();
@@ -276,6 +278,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(report.activities[0].observations,'Seguimiento del parte QA');
   assert.equal(report.activities[0].contractor_id,companyId);
   assert.equal(report.activities[0].contractor_name,'Aridos QA');
+  assert.equal(report.activities[0].concept_name,'Bomba estacionaria QA');
+  assert.equal(report.activities[0].actual_quantity,2.5);
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await page.locator('[data-report-id]').count(),1);
   assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
@@ -283,7 +287,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('button',{name:'Descargar CSV',exact:true}).click();
   const csvDownload=await pendingCsv;
   assert.match(csvDownload.suggestedFilename(),/^TU-CONTROLAS-partes-.*\.csv$/);
-  assert(fs.readFileSync(await csvDownload.path(),'utf8').includes('Aridos QA'));
+  const exported=fs.readFileSync(await csvDownload.path(),'utf8');
+  assert(exported.includes('Aridos QA'));
+  assert(exported.includes('"Bomba estacionaria QA";"2,5";"h"'));
 
   await page.selectOption('#reportCompany','');
   await page.setViewportSize({width:1366,height:900});
