@@ -28,3 +28,9 @@
 .tc-daily-picker{margin:8px 0}
 .tc-daily-picker summary{width:fit-content;padding:6px 0;color:#194f79;font-weight:600;cursor:pointer}
 .tc-daily-picker[open]{padding:6px 10px 10px;border-radius:12px;background:#f1f5f8}
+
+@media(max-width:600px){
+ .tc-parts-history .tc-filter-bar:has(#reportCompany){flex-wrap:wrap}
+ .tc-parts-history .tc-filter-bar:has(#reportCompany) .tc-search{flex:1 0 100%;width:100%}
+ .tc-parts-history .tc-filter-bar:has(#reportCompany)>select{min-width:0;max-width:48%}
+}
