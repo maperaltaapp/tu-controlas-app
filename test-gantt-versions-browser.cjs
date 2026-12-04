@@ -342,6 +342,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(lot[0].batch_id);
   assert.deepEqual(lot.map(row=>row.activities[0].progress_pct).sort((a,b)=>a-b),[15,30]);
   assert(lot.every(row=>row.activities[0].workers===3));
+  await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
+  await page.getByRole('button',{name:'Editar jornadas del lote',exact:true}).click();
+  await page.locator('[data-batch-date-button][aria-pressed=false]').click();
+  const workersByDay=page.locator('[data-batch-field=workers]');
+  assert.equal(await workersByDay.count(),2);
+  await workersByDay.first().fill('4');
+  await workersByDay.last().fill('5');
+  await page.getByRole('button',{name:'Guardar jornadas elegidas',exact:true}).click();
+  await page.locator('#dailyBatchForm').waitFor({state:'detached'});
+  const editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+  assert.equal(editedLot.length,2);
+  assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
+  assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
+
 
 
 
