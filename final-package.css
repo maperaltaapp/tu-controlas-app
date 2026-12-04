@@ -293,3 +293,8 @@ body>.elite-header{position:sticky;top:0;z-index:90}
 .tc-company-import-match {min-width:145px;overflow-wrap:anywhere;}
 .tc-company-import-match ul {padding-inline-start:18px;margin-block:5px;}
 .tc-company-import-match button {border-radius:var(--tc-radius);margin-top:5px;}
+
+.tc-catalog-list{display:grid;gap:6px;margin-block:8px 12px}
+.tc-catalog-row{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:start;border-radius:var(--tc-radius);overflow-wrap:anywhere;}
+.tc-catalog-row span{color:#54657a;font-size:12px;flex-shrink:0;}
+.tc-catalog details{margin-block:8px 12px;}

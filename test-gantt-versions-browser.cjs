@@ -98,6 +98,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const company=page.locator('.tc-company-scroll tbody tr').filter({hasText:'Aridos QA'});
   assert.equal(await company.count(),1);
   assert((await company.innerText()).includes('001234'));
+  await company.click();
+  await page.getByRole('button',{name:'Catálogo',exact:true}).click();
+  await page.locator('#catalogNew').click();
+  await page.fill('#catalogName','Bomba estacionaria QA');
+  await page.selectOption('#catalogKind','machine');
+  await page.selectOption('#catalogUnit','h');
+  await page.locator('#catalogSave').click();
+  const concept=page.getByRole('button',{name:/Bomba estacionaria QA/});
+  await concept.waitFor();
+  await concept.click();
+  await page.locator('#catalogActive').click();
+  await page.getByText('Conceptos inactivos (1)',{exact:true}).click();
+  await concept.click();
+  await page.locator('#catalogActive').click();
+  await concept.waitFor();
+  await page.locator('#closeTask').click();
+  await page.locator('#closeTask').click();
   await page.getByText('Opciones',{exact:true}).click();
   await page.getByRole('button',{name:'Importar Excel/CSV'}).click();
   await page.locator('#ciFile').setInputFiles({
