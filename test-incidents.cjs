@@ -12,11 +12,15 @@ await db.exec(`set role authenticated;set request.jwt.claim.sub='${u}'`);const c
 await assert.rejects(db.query("insert into elite_incidents(work_id,incident_date,description) values($1,'2026-11-20','Ajena')",[works[2]]),/foreign key|row-level/);await assert.rejects(db.query("insert into elite_incidents(work_id,report_id,incident_date,description) values($1,$2,'2026-11-20','Parte ajeno')",[works[0],other.id]),/foreign key/);await assert.rejects(db.query("insert into elite_incidents(work_id,incident_date,description,severity) values($1,'2026-11-20','QA','fake')",[works[0]]),/check constraint/);await assert.rejects(db.query("insert into elite_incidents(work_id,incident_date,description) values($1,'2026-11-20','  ')",[works[0]]),/check constraint/);await assert.rejects(db.query('delete from elite_incidents where id=$1',[created.id]),/permission denied/);
 const company=(await db.query("insert into elite_contractors(name,kind,capacity) values('Directorio QA','subcontractor',1) returning *")).rows[0];for(const [i,w] of works.slice(0,2).entries())await db.query("insert into elite_work_contractors(work_id,contractor_id,name,scope,kind) values($1,$2,'Directorio QA',$3,'subcontractor')",[w,company.id,'Alcance distinto '+i]);assert.equal((await db.query('select count(*)::int n from elite_contractors')).rows[0].n,1);assert.equal((await db.query('select count(*)::int n from elite_work_contractors')).rows[0].n,2);
 await db.exec('reset role');
-for(const file of ['company-catalog.sql','company-resource-assignments.sql'])await db.exec(fs.readFileSync(file,'utf8'));
+for(const file of ['company-catalog.sql','company-resource-assignments.sql','resource-activity-links.sql'])await db.exec(fs.readFileSync(file,'utf8'));
 await db.exec(`set role authenticated;set request.jwt.claim.sub='${u}'`);
 const resource={id:'55555555-5555-4555-8555-555555555555',name:'Bomba estacionaria',kind:'machine',unit:'h',active:true};
 await db.query('update elite_contractors set catalog=$1 where id=$2',[JSON.stringify([resource]),company.id]);
 const resourceAssignment=(await db.query("insert into elite_work_contractors(work_id,contractor_id,name,kind,concept_id,concept_name,planned_quantity,entry_date,planned_end) values($1,$2,'A','supplier',$3,'Manipulado',2.5,'2026-11-20','2026-11-22') returning *",[works[0],company.id,resource.id])).rows[0];
+const resourceLink=(await db.query("update elite_work_contractors set activity_id='activity-1',activity_name='Falso' where id=$1 returning activity_name",[resourceAssignment.id])).rows[0];
+assert.equal(resourceLink.activity_name,'Montaje QA');
+await assert.rejects(db.query("update elite_work_contractors set activity_id='phase-1' where id=$1",[resourceAssignment.id]),/no está disponible/);
+await assert.rejects(db.query("update elite_work_contractors set work_id=$1 where id=$2",[works[1],resourceAssignment.id]),/no está disponible/);
 assert.equal(resourceAssignment.concept_name,'Bomba estacionaria');assert.equal(resourceAssignment.concept_unit,'h');assert.equal(resourceAssignment.planned_quantity,'2.5');
 await assert.rejects(db.query("update elite_work_contractors set planned_end='2026-11-19' where id=$1",[resourceAssignment.id]),/resource_values/);
 await assert.rejects(db.query('update elite_work_contractors set planned_quantity=1.2345 where id=$1',[resourceAssignment.id]),/resource_values/);
