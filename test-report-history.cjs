@@ -20,6 +20,13 @@ assert(csv.includes('"Montaje; ""A""";"Áridos";"12,5";"2";"0"'));
 assert(csv.includes("' =1+1"));
 assert(!csv.includes('Otro trabajo'));
 assert(context.TCReportHistory.csv(records,[{id:'a',name:'Obra A'}]).includes('Intermedia'));
+const usage={contractor_id:'a-id',contractor_name:'Áridos',concept_id:'pump',concept_name:'Bomba',concept_unit:'h'};
+const totals=context.TCReportHistory.resourceTotals([{activities:[
+ {...usage,actual_quantity:0.1,workers:2},{...usage,actual_quantity:0.2,workers:2},
+ {...usage,concept_unit:'día',actual_quantity:1},{...usage,actual_quantity:null},
+ {...usage,contractor_id:'b-id',contractor_name:'Otra',actual_quantity:8}
+]}],'a-id');
+assert.deepEqual(JSON.parse(JSON.stringify(totals)),[{company:'Áridos',resource:'Bomba',unit:'día',quantity:'1'},{company:'Áridos',resource:'Bomba',unit:'h',quantity:'0,3'}]);
 (async()=>{
 let pending=context.openFollowup();context.selectSection('tasks');context.mode='tasks';node('content').innerHTML='Tareas';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Tareas');assert.equal(context.DAILY_REPORTS.length,0);
 pending=context.openFollowup();const obsolete=resolveRead;let latest=context.openFollowup();resolveRead(records);await latest;obsolete([]);await pending;assert.equal(context.DAILY_REPORTS.length,4);
