@@ -28,5 +28,16 @@ result=await save(legacy.id,'2026-11-17',[entry(null,'Trabajo manual',10)],actua
 // Completion syncs the same task; a backdated correction cannot reopen it.
 const completeId=(await db.query('select gen_random_uuid() id')).rows[0].id;result=await save(completeId,'2026-11-20',[entry(a,'Actividad A',100)]);plan=result.plan;const completed=result.report;assert.equal(plan.phases[0].activity_status,'done');assert.equal((await db.query('select completed from elite_tasks where id=$1',[plan.phases[0].task_id])).rows[0].completed,true);assert.equal(JSON.stringify(plan.baseline),baseline);await assert.rejects(save(completeId,'2026-11-20',[entry(a,'Actividad A',80)],completed.updated_at),/Reábrela expresamente/);
 result=await save(id,'2026-11-18',[entry(a,'Actividad A',10),notesOnly[1]],report.updated_at);plan=result.plan;report=result.report;assert.equal(plan.phases[0].activity_status,'done');assert.equal(plan.phases[0].observations.find(o=>o.date==='2026-11-20').percent,100);
+const company=(await db.query("insert into elite_contractors(name,kind,capacity) values('Empresa ejecutora QA','supplier',1) returning id")).rows[0];
+const companyOnly=await save(id,'2026-11-18',[{...report.activities[0],contractor_id:company.id,contractor_name:'Nombre falso'},report.activities[1]],report.updated_at);
+assert.equal(companyOnly.report.activities[0].contractor_name,'Empresa ejecutora QA');
+assert.equal(companyOnly.plan.revision,plan.revision);
+await db.query("update elite_contractors set name='Nueva razón social',archived_at=now() where id=$1",[company.id]);
+const olderClient=companyOnly.report.activities.map(({contractor_id,contractor_name,...row})=>row);
+const historical=await save(id,'2026-11-18',olderClient,companyOnly.report.updated_at);
+assert.equal(historical.report.activities[0].contractor_name,'Empresa ejecutora QA');
+const cleared=await save(id,'2026-11-18',[{...olderClient[0],contractor_id:null},olderClient[1]],historical.report.updated_at);
+assert.equal(cleared.report.activities[0].contractor_id,undefined);
+await assert.rejects(save(id,'2026-11-18',[{...olderClient[0],contractor_id:w2},olderClient[1]],cleared.report.updated_at),/Empresa no disponible/);
 await db.exec(`set request.jwt.claim.sub='${v}'`);assert.equal((await db.query('select * from elite_daily_reports')).rows.length,0);await assert.rejects(save(id,'2026-11-18',report.activities,report.updated_at,plan.revision),/Obra no disponible/);await assert.rejects(save(id,'2026-11-18',report.activities,report.updated_at,0,w2),/parte cambió|duplicate/);await db.exec('reset role;set role anon');await assert.rejects(save(id,'2026-11-18',[],null),/permission denied/);await db.exec('reset role');await db.close();console.log('PASS: atomic reports/activities/tasks, rollback after plan update, backdated measurements, immutable baseline/dates/economy, stale revisions, unique daily report, preserved legacy data, manual work, direct-write guard and cross-account isolation.');
 })().catch(e=>{console.error(e);process.exitCode=1});

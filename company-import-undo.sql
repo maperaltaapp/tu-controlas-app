@@ -44,9 +44,11 @@ begin
   if new_company then
    if exists(select 1 from public.elite_work_contractors r where r.user_id=owner and r.contractor_id=company.id)
     or exists(select 1 from public.elite_incidents i where i.user_id=owner and i.contractor_id=company.id)
+    or exists(select 1 from public.elite_daily_reports r cross join lateral jsonb_array_elements(r.activities) activity
+       where r.user_id=owner and activity->>'contractor_id'=company.id::text)
     or exists(select 1 from public.elite_work_plans p cross join lateral jsonb_array_elements(p.phases) phase
        where p.user_id=owner and phase->>'contractor_id'=company.id::text) then
-    raise exception 'Una de las altas ya tiene asignaciones o incidencias. No se deshizo el lote.';
+    raise exception 'Una de las altas ya tiene asignaciones, incidencias o partes. No se deshizo el lote.';
    end if;
    update public.elite_contractors c set archived_at=now() where c.user_id=owner and c.id=company.id returning * into company;
    archived:=archived+1;

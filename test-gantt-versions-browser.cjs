@@ -209,6 +209,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#dailySave').isEnabled(),true);
   await page.fill('#daPercent0','12');
   await page.fill('#daNote0','Seguimiento del parte QA');
+  await page.selectOption('#daCompany0',companyId);
   await dailyPicker.getByText('Elegir otra actividad',{exact:true}).click();
   await page.selectOption('#dailyActivity',{index:1});
   await page.getByRole('button',{name:'Añadir actividad',exact:true}).click();
@@ -229,6 +230,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(report.activities.length,1);
   assert.equal(report.activities[0].activity_id,daily.activity);
   assert.equal(report.activities[0].observations,'Seguimiento del parte QA');
+  assert.equal(report.activities[0].contractor_id,companyId);
+  assert.equal(report.activities[0].contractor_name,'Aridos QA');
   await page.setViewportSize({width:1366,height:900});
   const bulk=await page.evaluate(async importedCompany=>{
    const first=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
