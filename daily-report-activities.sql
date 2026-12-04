@@ -16,7 +16,7 @@ create trigger elite_daily_activity_guard before insert or update on public.elit
 create or replace function public.elite_save_daily_activities(target_report uuid,target_work uuid,report_day date,new_activities jsonb,expected_updated_at timestamptz,expected_plan_revision integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare uid uuid:=auth.uid();old_report public.elite_daily_reports;saved public.elite_daily_reports;plan public.elite_work_plans;new_plan public.elite_work_plans;
- item jsonb;previous_item jsonb;row_item jsonb;measurement jsonb;old_measurement jsonb;latest jsonb;phases jsonb;normalized jsonb:='[]';pos integer;percent numeric;new_state text;changed boolean:=false;flag text:=current_setting('elite.daily_report_sync',true);aid text;
+ item jsonb;previous_item jsonb;row_item jsonb;measurement jsonb;old_measurement jsonb;latest jsonb;phases jsonb;normalized jsonb:='[]';pos integer;percent numeric;new_state text;changed boolean:=false;flag text:=current_setting('elite.daily_report_sync',true);aid text; contractor_text text; contractor_name text;
 begin
  if uid is null then raise exception 'Inicia sesión';end if;
  perform pg_advisory_xact_lock(hashtextextended(uid::text,0));
@@ -38,7 +38,7 @@ begin
  if exists(select 1 from jsonb_array_elements(coalesce(old_report.activities,'[]')) x where not exists(select 1 from jsonb_array_elements(new_activities) y where (y->>'activity_id',y->>'activity_name') is not distinct from (x->>'activity_id',x->>'activity_name'))) then raise exception 'Conserva las actividades del parte anterior';end if;
  phases:=coalesce(plan.phases,'[]');
  for item in select value from jsonb_array_elements(new_activities) loop
-  if exists(select 1 from jsonb_object_keys(item) k where k not in ('activity_id','activity_name','progress_pct','observations','workers','machines')) or
+  if exists(select 1 from jsonb_object_keys(item) k where k not in ('activity_id','activity_name','progress_pct','observations','workers','machines','contractor_id','contractor_name')) or
     jsonb_typeof(item->'activity_name') is distinct from 'string' or length(btrim(item->>'activity_name')) not between 1 and 160 or
     jsonb_typeof(item->'observations') is distinct from 'string' or length(item->>'observations')>10000 or
     jsonb_typeof(item->'progress_pct') is distinct from 'number' or (item->>'progress_pct')::numeric not between 0 and 100 or (item->>'progress_pct')::numeric<>round((item->>'progress_pct')::numeric,2) or
@@ -47,6 +47,22 @@ begin
   aid:=nullif(item->>'activity_id','');
   if item ? 'activity_id' and jsonb_typeof(item->'activity_id') not in ('string','null') then raise exception 'Identificador no válido';end if;
   select value into previous_item from jsonb_array_elements(coalesce(old_report.activities,'[]')) x where (x->>'activity_id',x->>'activity_name') is not distinct from (item->>'activity_id',item->>'activity_name') limit 1;
+  if item ? 'contractor_id' and jsonb_typeof(item->'contractor_id') not in ('string','null') then
+   raise exception 'Empresa no válida.';
+  end if;
+  contractor_text:=case when item ? 'contractor_id' then item->>'contractor_id' else previous_item->>'contractor_id' end;
+  item:=item-'contractor_id'-'contractor_name';
+  if contractor_text is not null then
+   if contractor_text !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then raise exception 'Empresa no válida.';end if;
+   select x->>'contractor_name' into contractor_name from jsonb_array_elements(coalesce(old_report.activities,'[]')) x
+    where (x->>'activity_id',x->>'activity_name',x->>'contractor_id') is not distinct from (aid,item->>'activity_name',contractor_text) limit 1;
+   if contractor_name is null then
+    select c.name into contractor_name from public.elite_contractors c
+    where c.user_id=uid and c.id=contractor_text::uuid and c.archived_at is null for key share;
+   end if;
+   if contractor_name is null then raise exception 'Empresa no disponible en esta cuenta.';end if;
+   item:=item||jsonb_build_object('contractor_id',contractor_text,'contractor_name',contractor_name);
+  end if;
   if aid is not null then
    row_item:=null;pos:=null;
    select x.value,x.n::integer-1 into row_item,pos from jsonb_array_elements(phases) with ordinality x(value,n) where x.value->>'id'=aid;
