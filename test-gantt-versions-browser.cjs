@@ -222,6 +222,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(Number(reviewed.planned_quantity),2.5);
   assert.equal(String(reviewed.planned_end).slice(0,10),'2026-12-06');
   await page.locator('.control-activity').filter({hasText:'Bomba estacionaria QA'}).first().waitFor();
+  await page.evaluate(id=>{const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');openPlanning(work.id);gSelectRow(id)},selectedActivity);
+  await page.getByRole('button',{name:'Recursos',exact:true}).click();
+  await page.getByText('Vincular una asignación de la obra',{exact:true}).click();
+  await page.locator('[data-gantt-resource="'+reviewed.id+'"]').click();
+  assert.equal(await page.locator('#controlActivity').inputValue(),selectedActivity);
+  await assignmentNotice.getByText('Incidencias detectadas (3)',{exact:true}).waitFor();
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  const linkedResource=await page.evaluate(async id=>(await readAll('elite_work_contractors','id=eq.'+id))[0],reviewed.id);
+  assert.equal(linkedResource.id,reviewed.id);
+  assert.equal(linkedResource.activity_id,selectedActivity);
+  assert.equal(linkedResource.concept_name,'Bomba estacionaria QA');
+  await page.getByRole('button',{name:'Recursos',exact:true}).click();
+  assert.equal(await page.locator('[data-gantt-resource="'+reviewed.id+'"]').count(),1);
+  await page.locator('#closeTask').click();
+
   await page.setViewportSize({width:390,height:900});
   const daily=await page.evaluate(async()=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
