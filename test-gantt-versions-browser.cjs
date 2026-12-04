@@ -455,7 +455,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const contextualRows=await contextualAssignments();
   assert.equal(contextualRows.length,1);
   assert.equal(contextualRows[0].notes,'Borrador de asignación QA');
+  await page.locator('[data-ec-assignment="'+fromProgress.id+'"]').click();
+  await page.locator('#controlRetire').click();
+  await page.locator('#ecCompanyList').getByText('Asignaciones retiradas (1)',{exact:true}).waitFor();
+  await page.locator('#ecCompanyList summary').click();
+  assert.match(await page.locator('#ecCompanyList details').innerText(),/Aridos QA.*Bomba estacionaria QA/);
+  const retiredAssignment=await page.evaluate(async id=>(await readAll('elite_work_contractors','id=eq.'+id))[0],fromProgress.id);
+  assert(retiredAssignment.archived_at);
+  assert.equal(retiredAssignment.notes,fromProgress.notes);
+  assert.equal(retiredAssignment.concept_id,fromProgress.concept_id);
+  assert.deepEqual(retiredAssignment.incident_review,fromProgress.incident_review);
   await page.locator('#closeTask').click();
+  assert.equal(await page.evaluate(async work=>{
+   await openChecklist('providers',work);
+   return Boolean(document.querySelector('[data-sheet-delete="'+WORK_CONTRACTORS.find(row=>row.archived_at)?.id+'"]'));
+  },noGanttWork),false);
 
 
 

@@ -52,7 +52,7 @@ function resourceOptions(row,date=draft.report_date){
   const known=company?.catalog?.find(item=>item.id===row.concept_id);
   options.push({id:row.concept_id,name:row.concept_name||known?.name||'Recurso histórico',unit:row.concept_unit||known?.unit||''});
  }
- const preferred=new Set(WORK_CONTRACTORS.filter(item=>item.work_id===draft.work_id&&item.contractor_id===row.contractor_id&&(!item.activity_id||item.activity_id===row.activity_id)&&(!item.entry_date||String(item.entry_date).slice(0,10)<=date)&&(!item.planned_end||String(item.planned_end).slice(0,10)>=date)).map(item=>item.concept_id));
+ const preferred=new Set(WORK_CONTRACTORS.filter(item=>!item.archived_at&&item.work_id===draft.work_id&&item.contractor_id===row.contractor_id&&(!item.activity_id||item.activity_id===row.activity_id)&&(!item.entry_date||String(item.entry_date).slice(0,10)<=date)&&(!item.planned_end||String(item.planned_end).slice(0,10)>=date)).map(item=>item.concept_id));
  return options.sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id))||a.name.localeCompare(b.name,'es'));
 }
 function resourceField(row,index,locked){

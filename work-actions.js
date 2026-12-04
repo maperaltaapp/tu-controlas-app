@@ -199,14 +199,14 @@ function resourceOverlaps(rows,{id,concept,from,to}={}){
  const date=value=>String(value||'').slice(0,10);
  return rows.flatMap(row=>{
   const start=date(row.entry_date),end=date(row.planned_end);
-  if(row.id===id||row.concept_id!==concept||!start||!end||start>to||end<from)return [];
+  if(row.archived_at||row.id===id||row.concept_id!==concept||!start||!end||start>to||end<from)return [];
   return [{id:row.id,updated_at:row.updated_at,work_id:row.work_id,activity_name:row.activity_name,from:start>from?start:from,to:end<to?end:to}];
  }).sort((a,b)=>a.from.localeCompare(b.from)||a.id.localeCompare(b.id));
 }
 root.tcResourceOverlaps=resourceOverlaps;
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
- const rows=await readAll('elite_work_contractors','contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_name,concept_id,entry_date,planned_end');
+ const rows=await readAll('elite_work_contractors','contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_name,concept_id,entry_date,planned_end,archived_at');
  const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id));
  return resourceOverlaps(rows.filter(row=>active.has(row.work_id)),resource);
 }
