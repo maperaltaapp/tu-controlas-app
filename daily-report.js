@@ -43,6 +43,24 @@ function companyField(activity,index,locked){
  const known=active.some(([,companies])=>companies.some(company=>company.id===selected));
  return `<label>Empresa ejecutora<select id="daCompany${index}"><option value="">Sin empresa indicada</option>${active.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.id===selected&&activity.contractor_name?activity.contractor_name:company.name)}</option>`).join('')}</optgroup>`).join('')}${selected&&!known?`<option value="${esc(selected)}" selected>${esc(activity.contractor_name||'Empresa histórica')}</option>`:''}</select></label>`;
 }
+const storedLabels=new Set(['contractor_name','concept_name','concept_unit']);
+function resourceOptions(row,date=draft.report_date){
+ if(!row.contractor_id||typeof CONTRACTORS==='undefined')return [];
+ const company=CONTRACTORS.find(item=>item.id===row.contractor_id);
+ const options=(company?.catalog||[]).filter(item=>!company.archived_at&&item.active&&item.id!==row.concept_id);
+ if(row.concept_id){
+  const known=company?.catalog?.find(item=>item.id===row.concept_id);
+  options.push({id:row.concept_id,name:row.concept_name||known?.name||'Recurso histórico',unit:row.concept_unit||known?.unit||''});
+ }
+ const preferred=new Set(WORK_CONTRACTORS.filter(item=>item.work_id===draft.work_id&&item.contractor_id===row.contractor_id&&(!item.activity_id||item.activity_id===row.activity_id)&&(!item.entry_date||String(item.entry_date).slice(0,10)<=date)&&(!item.planned_end||String(item.planned_end).slice(0,10)>=date)).map(item=>item.concept_id));
+ return options.sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id))||a.name.localeCompare(b.name,'es'));
+}
+function resourceField(row,index,locked){
+ const options=resourceOptions(row),selected=options.find(item=>item.id===row.concept_id);
+ if(locked)return selected?`<p class="small">${esc(selected.name)}${row.actual_quantity!=null?' · '+esc(row.actual_quantity)+' '+esc(selected.unit):''}</p>`:'';
+ if(!options.length)return '';
+ return `<label>Recurso utilizado<select id="daConcept${index}"><option value="">Sin recurso indicado</option>${options.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>${selected?`<label>Cantidad real (${esc(selected.unit)})<input id="daQuantity${index}" type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}"></label>`:''}`;
+}
 function collect(){
  draft.activities=draft.activities.map((a,i)=>{
   if(!a.activity_id&&$('daName'+i))a.activity_name=$('daName'+i).value.trim();
@@ -50,12 +68,20 @@ function collect(){
   if(company&&typeof company.value==='string'&&(company.value||null)!==(a.contractor_id||null)){
    a.contractor_id=company.value||null;
    delete a.contractor_name;
+   if(a.concept_id){a.concept_id=null;delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;}
+  }else{
+   const resource=$('daConcept'+i),quantity=$('daQuantity'+i);
+   if(resource&&typeof resource.value==='string'&&(resource.value||null)!==(a.concept_id||null)){
+    a.concept_id=resource.value||null;delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;
+   }else if(quantity&&typeof quantity.value==='string'){
+    a.actual_quantity=quantity.value===''?null:Number(quantity.value);
+   }
   }
   return {...a,progress_pct:$('daPercent'+i).value===''?'':Number($('daPercent'+i).value),observations:$('daNote'+i).value,workers:Number($('daWorkers'+i).value),machines:Number($('daMachines'+i).value)};
  });followDraft=draft;
 }
 function recovered(activity){return original?.activities?.some(row=>row.activity_id===activity.activity_id&&row.activity_name===activity.activity_name)}
-function entryEditor(a,i){const stored=recovered(a),archived=stored&&a.activity_id&&!leaves(plan).some(p=>p.id===a.activity_id);return `<section class="tc-daily-activity"><h3>${esc(a.activity_name||'Trabajo sin Gantt')}</h3>${!a.activity_id?`<label>Actividad<input id="daName${i}" required maxlength="160" value="${esc(a.activity_name)}" ${stored?'readonly':''}></label>`:''}${archived?'<p class="small">Actividad histórica: se conserva sin modificar.</p>':''}<fieldset ${archived?'disabled':''}><label>Avance acumulado · %<input id="daPercent${i}" required type="number" min="0" max="100" step="0.01" value="${a.progress_pct}"></label><label>Observaciones<textarea id="daNote${i}" maxlength="10000">${esc(a.observations)}</textarea></label><div class="form-pair"><label>Operarios<input id="daWorkers${i}" required type="number" min="0" max="500" step="1" value="${a.workers}"></label><label>Máquinas<input id="daMachines${i}" required type="number" min="0" max="500" step="1" value="${a.machines}"></label></div>${companyField(a,i,archived)}</fieldset>${!stored?`<button type="button" class="light" data-remove-activity="${i}">Quitar actividad</button>`:''}</section>`;}
+function entryEditor(a,i){const stored=recovered(a),archived=stored&&a.activity_id&&!leaves(plan).some(p=>p.id===a.activity_id);return `<section class="tc-daily-activity"><h3>${esc(a.activity_name||'Trabajo sin Gantt')}</h3>${!a.activity_id?`<label>Actividad<input id="daName${i}" required maxlength="160" value="${esc(a.activity_name)}" ${stored?'readonly':''}></label>`:''}${archived?'<p class="small">Actividad histórica: se conserva sin modificar.</p>':''}<fieldset ${archived?'disabled':''}><label>Avance acumulado · %<input id="daPercent${i}" required type="number" min="0" max="100" step="0.01" value="${a.progress_pct}"></label><label>Observaciones<textarea id="daNote${i}" maxlength="10000">${esc(a.observations)}</textarea></label><div class="form-pair"><label>Operarios<input id="daWorkers${i}" required type="number" min="0" max="500" step="1" value="${a.workers}"></label><label>Máquinas<input id="daMachines${i}" required type="number" min="0" max="500" step="1" value="${a.machines}"></label></div>${companyField(a,i,archived)}${resourceField(a,i,archived)}</fieldset>${!stored?`<button type="button" class="light" data-remove-activity="${i}">Quitar actividad</button>`:''}</section>`;}
 const dateMs=date=>Date.parse(date+'T00:00:00Z');
 function weekDates(from,to){
  const start=dateMs(from),end=dateMs(to),length=(end-start)/86400000+1;
@@ -88,7 +114,7 @@ function openDailyBatch(){
   for(const field of form.querySelectorAll('[data-batch-field]')){
    const {batchDate,batchIndex,batchField}=field.dataset;
    const row=entries.get(batchDate).activities[Number(batchIndex)];
-   row[batchField]=field.type==='number'&&field.value!==''?Number(field.value):field.value;
+   row[batchField]=field.type==='number'&&field.value!==''?Number(field.value):batchField==='actual_quantity'?null:field.value;
   }
  }
  function renderDays(){
@@ -101,12 +127,13 @@ function openDailyBatch(){
    return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${unavailable?'disabled':''}>${esc(label(date))}${unavailable?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
   }).join('');
   $('dailyBatchDays').innerHTML=[...selected].sort().map(date=>{
-   if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(row=>({...row,progress_pct:''}))});
+   if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(row=>({...row,progress_pct:'',...(row.concept_id?{actual_quantity:null}:{})}))});
    const fields=entries.get(date).activities.map((row,index)=>{
     const field=key=>`data-batch-date="${date}" data-batch-index="${index}" data-batch-field="${key}"`;
     const locked=editing&&row.activity_id&&!leaves(plan).some(item=>item.id===row.activity_id);
+    const used=resourceOptions(row,date).find(item=>item.id===row.concept_id);
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
-    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div><label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
+    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${used?`<label>Cantidad real (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
    }).join('');
    return `<details class="tc-daily-batch-day" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
@@ -139,7 +166,7 @@ function openDailyBatch(){
    if(!current())return;
    const [actual,plans,tasks]=await Promise.all([Promise.all(days.map(day=>readAll('elite_daily_reports','id=eq.'+day.id))),readAll('elite_work_plans','work_id=eq.'+work),readAll('elite_tasks','work_id=eq.'+work)]);
    if(!current())return;
-   if(result?.batch_id!==batchId||actual.some(([row],index)=>row?.batch_id!==batchId||row.work_id!==work||row.report_date!==days[index].date||row.activities.length!==days[index].activities.length||days[index].activities.some((activity,i)=>Object.keys(activity).some(key=>key!=='contractor_name'&&(activity[key]??null)!==(row.activities[i][key]??null)))))throw Error('No se pudo verificar el lote. Consulta el historial antes de reintentar.');
+   if(result?.batch_id!==batchId||actual.some(([row],index)=>row?.batch_id!==batchId||row.work_id!==work||row.report_date!==days[index].date||row.activities.length!==days[index].activities.length||days[index].activities.some((activity,i)=>Object.keys(activity).some(key=>!storedLabels.has(key)&&(activity[key]??null)!==(row.activities[i][key]??null)))))throw Error('No se pudo verificar el lote. Consulta el historial antes de reintentar.');
    if((plans[0]?.revision??0)!==result.plan_revision)throw Error('El Gantt cambió durante la comprobación. Consulta el historial.');
    WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat(plans);
    OWN_TASKS=OWN_TASKS.filter(row=>row.work_id!==work).concat(tasks);
@@ -167,6 +194,7 @@ renderFollowEditor=function(){
  const form=$('dailyForm');
  if(NATIVE_WORKS.find(w=>w.id===draft.work_id)?.archived_at){form.querySelectorAll('input,select,textarea,button:not(#closeTask):not(#dailyHistory)').forEach(el=>el.disabled=true);$('dailyError').textContent='Obra archivada: parte disponible para consulta.';}
  form.onsubmit=saveDailyReport;
+ for(const field of form.querySelectorAll('select[id^=daCompany],select[id^=daConcept]'))field.onchange=()=>{collect();renderFollowEditor();$(field.id)?.focus()};
  if($('dailyBatch'))$('dailyBatch').onclick=openDailyBatch;
  const add=$('dailyAdd'),activity=$('dailyActivity'),action=$('dailyActivityAction');
  if(add&&activity){
@@ -223,7 +251,7 @@ saveDailyReport=async function(event){
   if(!active())return;
   const [reports,plans,tasks]=await Promise.all([readAll('elite_daily_reports','id=eq.'+expected.id),readAll('elite_work_plans','work_id=eq.'+expected.work_id),readAll('elite_tasks','work_id=eq.'+expected.work_id)]);if(!active())return;
   const saved=reports[0];
-  if(reports.length!==1||saved.work_id!==expected.work_id||saved.report_date!==expected.report_date||saved.format_version!==2||saved.activities.length!==expected.activities.length||expected.activities.some((a,i)=>Object.keys(a).some(k=>k!=='contractor_name'&&(saved.activities[i][k]??null)!==(a[k]??null))||(saved.activities[i].contractor_name??null)!==(result?.report?.activities?.[i]?.contractor_name??null))||Date.parse(result?.report?.updated_at)!==Date.parse(saved.updated_at))throw Error('El parte se guardó, pero cambió durante la verificación. Actualiza antes de reintentar.');
+  if(reports.length!==1||saved.work_id!==expected.work_id||saved.report_date!==expected.report_date||saved.format_version!==2||saved.activities.length!==expected.activities.length||expected.activities.some((a,i)=>Object.keys(a).some(k=>!storedLabels.has(k)&&(saved.activities[i][k]??null)!==(a[k]??null))||[...storedLabels].some(k=>(saved.activities[i][k]??null)!==(result?.report?.activities?.[i]?.[k]??null)))||Date.parse(result?.report?.updated_at)!==Date.parse(saved.updated_at))throw Error('El parte se guardó, pero cambió durante la verificación. Actualiza antes de reintentar.');
   if((result.plan?.revision??0)!==(plans[0]?.revision??0))throw Error('El Gantt cambió durante la verificación. Actualiza antes de continuar.');
   const actualPlan=plans[0];if(actualPlan&&(actualPlan.phases||[]).some(p=>p.task_id&&(!tasks.some(t=>t.id===p.task_id&&!t.deleted_at&&t.status===(p.activity_status||'pending')&&Number(t.progress_pct??-1)===Number((p.activity_status==='done'?100:progress(p,planningToday()))??-1)))))throw Error('No se pudo verificar el avance de las tareas. Actualiza.');
   DAILY_REPORTS=DAILY_REPORTS.filter(r=>r.id!==saved.id).concat(saved);WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==expected.work_id).concat(plans);OWN_TASKS=OWN_TASKS.filter(t=>t.work_id!==expected.work_id).concat(tasks);

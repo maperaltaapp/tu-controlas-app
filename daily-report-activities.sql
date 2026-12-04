@@ -16,7 +16,7 @@ create trigger elite_daily_activity_guard before insert or update on public.elit
 create or replace function public.elite_save_daily_activities(target_report uuid,target_work uuid,report_day date,new_activities jsonb,expected_updated_at timestamptz,expected_plan_revision integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare uid uuid:=auth.uid();old_report public.elite_daily_reports;saved public.elite_daily_reports;plan public.elite_work_plans;new_plan public.elite_work_plans;
- item jsonb;previous_item jsonb;row_item jsonb;measurement jsonb;old_measurement jsonb;latest jsonb;phases jsonb;normalized jsonb:='[]';pos integer;percent numeric;new_state text;changed boolean:=false;flag text:=current_setting('elite.daily_report_sync',true);aid text; contractor_text text; contractor_name text;
+ item jsonb;previous_item jsonb;row_item jsonb;measurement jsonb;old_measurement jsonb;latest jsonb;phases jsonb;normalized jsonb:='[]';pos integer;percent numeric;new_state text;changed boolean:=false;flag text:=current_setting('elite.daily_report_sync',true);aid text; contractor_text text; contractor_name text; concept_text text; resource jsonb; actual_qty jsonb;
 begin
  if uid is null then raise exception 'Inicia sesión';end if;
  perform pg_advisory_xact_lock(hashtextextended(uid::text,0));
@@ -38,7 +38,7 @@ begin
  if exists(select 1 from jsonb_array_elements(coalesce(old_report.activities,'[]')) x where not exists(select 1 from jsonb_array_elements(new_activities) y where (y->>'activity_id',y->>'activity_name') is not distinct from (x->>'activity_id',x->>'activity_name'))) then raise exception 'Conserva las actividades del parte anterior';end if;
  phases:=coalesce(plan.phases,'[]');
  for item in select value from jsonb_array_elements(new_activities) loop
-  if exists(select 1 from jsonb_object_keys(item) k where k not in ('activity_id','activity_name','progress_pct','observations','workers','machines','contractor_id','contractor_name')) or
+  if exists(select 1 from jsonb_object_keys(item) k where k not in ('activity_id','activity_name','progress_pct','observations','workers','machines','contractor_id','contractor_name','concept_id','concept_name','concept_unit','actual_quantity')) or
     jsonb_typeof(item->'activity_name') is distinct from 'string' or length(btrim(item->>'activity_name')) not between 1 and 160 or
     jsonb_typeof(item->'observations') is distinct from 'string' or length(item->>'observations')>10000 or
     jsonb_typeof(item->'progress_pct') is distinct from 'number' or (item->>'progress_pct')::numeric not between 0 and 100 or (item->>'progress_pct')::numeric<>round((item->>'progress_pct')::numeric,2) or
@@ -62,6 +62,32 @@ begin
    end if;
    if contractor_name is null then raise exception 'Empresa no disponible en esta cuenta.';end if;
    item:=item||jsonb_build_object('contractor_id',contractor_text,'contractor_name',contractor_name);
+  end if;
+  if item ? 'concept_id' and jsonb_typeof(item->'concept_id') not in ('string','null') then raise exception 'Recurso no válido.';end if;
+  concept_text:=case when item ? 'concept_id' then item->>'concept_id'
+   when previous_item->>'contractor_id'=contractor_text then previous_item->>'concept_id' end;
+  actual_qty:=case when item ? 'actual_quantity' then nullif(item->'actual_quantity','null'::jsonb)
+   when previous_item->>'concept_id'=concept_text and previous_item->>'contractor_id'=contractor_text then previous_item->'actual_quantity' end;
+  item:=item-'concept_id'-'concept_name'-'concept_unit'-'actual_quantity';
+  if concept_text is not null then
+   if contractor_text is null then raise exception 'Elige la empresa del recurso.';end if;
+   select x into resource from jsonb_array_elements(coalesce(old_report.activities,'[]')) x
+    where (x->>'activity_id',x->>'activity_name',x->>'contractor_id',x->>'concept_id')
+     is not distinct from (aid,item->>'activity_name',contractor_text,concept_text) limit 1;
+   if resource is null then
+    select jsonb_build_object('concept_name',entry->>'name','concept_unit',entry->>'unit') into resource
+     from public.elite_contractors c cross join lateral jsonb_array_elements(coalesce(c.catalog,'[]')) entry
+     where c.id=contractor_text::uuid and c.user_id=uid and c.archived_at is null and entry->>'id'=concept_text and entry->'active'='true'::jsonb;
+   end if;
+   if resource is null then raise exception 'El recurso no está disponible en el catálogo de esta empresa.';end if;
+   item:=item||jsonb_build_object('concept_id',concept_text,'concept_name',resource->>'concept_name','concept_unit',resource->>'concept_unit');
+  end if;
+  if actual_qty is not null then
+   if concept_text is null or jsonb_typeof(actual_qty) is distinct from 'number' then raise exception 'Revisa la cantidad real del recurso.';end if;
+   if (actual_qty::text)::numeric not between 0 and 999999999.999 or (actual_qty::text)::numeric<>round((actual_qty::text)::numeric,3) then
+    raise exception 'Revisa la cantidad real del recurso.';
+   end if;
+   item:=item||jsonb_build_object('actual_quantity',actual_qty);
   end if;
   if aid is not null then
    row_item:=null;pos:=null;
