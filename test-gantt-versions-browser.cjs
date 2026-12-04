@@ -320,6 +320,29 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#incDescription','Incidencia sin planificación QA');
   await page.locator('#incSave').click();
   await page.locator('[data-incident]').filter({hasText:'Incidencia sin planificación QA'}).waitFor();
+  const noGanttWork=await page.evaluate(async()=>{
+   const work=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA');
+   await editDailyReport(null,work.id,planningToday());
+   return work.id;
+  });
+  await page.locator('#dailyManual').click();
+  await page.fill('#daName0','Trabajo manual en lote QA');
+  await page.fill('#daWorkers0','3');
+  await page.getByRole('button',{name:'Repetir en otros días'}).click();
+  await page.locator('[data-batch-date-button][aria-pressed=false]').first().click();
+  const progressByDay=page.locator('[data-batch-field=progress_pct]');
+  assert.equal(await progressByDay.count(),2);
+  assert.equal(await progressByDay.first().inputValue(),'');
+  await progressByDay.first().fill('15');await progressByDay.last().fill('30');
+  await page.locator('#dailyBatchSave').click();
+  await page.locator('#dailyBatchForm').waitFor({state:'detached'});
+  const lot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
+  assert.equal(lot.length,2);
+  assert.equal(new Set(lot.map(row=>row.batch_id)).size,1);
+  assert(lot[0].batch_id);
+  assert.deepEqual(lot.map(row=>row.activities[0].progress_pct).sort((a,b)=>a-b),[15,30]);
+  assert(lot.every(row=>row.activities[0].workers===3));
+
 
 
 

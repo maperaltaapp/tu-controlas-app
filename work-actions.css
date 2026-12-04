@@ -37,3 +37,10 @@
 
 .tc-report-export-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tc-report-export-row .status{margin:0}
+
+.tc-daily-batch-dates{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.tc-daily-batch-dates button{font-size:13px;border-radius:10px}
+.tc-daily-batch-dates button[aria-pressed=true]{background:#194f79;color:#fff}
+.tc-daily-batch-day{margin-block:8px;padding:8px 10px;background:#f1f5f8;border-radius:12px}
+.tc-daily-batch-day fieldset{margin-top:8px;border:0;padding:0;min-width:0}
+.tc-daily-batch-day legend{font-weight:600;overflow-wrap:anywhere;max-width:100%}
