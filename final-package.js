@@ -218,7 +218,7 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
 function cells(row,col,providers){
  const id=row.id,key=col.id;
  if(providers&&key.startsWith('stage_'))return controlCell(row,key.slice(6));
- if(providers&&key==='name')return `<button class="control-name" onclick="editWorkContractor('${id}')">${E(row.name)}${row.scope?`<small class="control-activity">${E(row.scope)}</small>`:''}</button>`;
+ if(providers&&key==='name')return `<button class="control-name" onclick="editWorkContractor('${id}')">${E(row.name)}${row.concept_name||row.scope?`<small class="control-activity">${E(row.concept_name||row.scope)}${row.planned_quantity!=null?` · ${E(row.planned_quantity)} ${E(row.concept_unit)}`:''}</small>`:''}</button>`;
  const custom=key.startsWith('col_'),value=custom?row.cell_values?.[key]:row[key];
  if(key==='completed_at'){
   return `<label class="control-cell tc-completion control-${value?'done':'pending'}"><input type="checkbox" aria-label="Completar ${E(row.title)}" ${value?'checked':''} onchange="tcSheetCell('${id}','${key}',this.checked)"><span>${value?'Completado':'Pendiente'}</span></label>`;
@@ -237,7 +237,7 @@ function sheetMatrix(rows,cfg,providers){
 }
 renderChecklist=function(){
  const supplier=mode==='supplierChecklist';selectSection(supplier?'suppliers':'checklist');if(!supplier)mode='checklist';const w=work();if(!w){$('content').innerHTML='<section class="panel">'+(supplier?supplierTabs('checklist'):'')+'<p>Crea una obra para usar sus checklists.</p></section>';return}
- const providers=checkSection==='providers',q=query.trim().toLocaleLowerCase('es'),rows=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).filter(r=>r.work_id===w.id&&(providers||r.section===checkSection)).filter(r=>tcSearchMatches(q,w.name,r.title,r.name,r.notes,r.scope,Object.values(r.cell_values||{}))),cfg=config(),cols=columns();planningWork=w.id;
+ const providers=checkSection==='providers',q=query.trim().toLocaleLowerCase('es'),rows=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).filter(r=>r.work_id===w.id&&(providers||r.section===checkSection)).filter(r=>tcSearchMatches(q,w.name,r.title,r.name,r.notes,r.scope,r.concept_name,Object.values(r.cell_values||{}))),cfg=config(),cols=columns();planningWork=w.id;
  const previous=document.querySelector('.tc-sheet-scroll');
  const left=previous?.scrollLeft||0,top=previous?.scrollTop||0;
  const matches=q?NATIVE_WORKS.filter(other=>!other.archived_at&&other.id!==w.id&&tcSearchMatches(q,other.name)):[];

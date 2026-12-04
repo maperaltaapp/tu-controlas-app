@@ -223,7 +223,7 @@ root.tcPlanAssignmentReview=async function(payload,previous){
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
 };
 root.tcAssignmentIncidentList=assignmentIncidentList;
-root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[]}={}){
+root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
  panel.hidden=true;
@@ -232,7 +232,7 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
  const owner=session?.user?.id,epoch=sessionEpoch;
  let generation=0,displayed=null;
  const live=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&sessionEpoch===epoch&&select.isConnected;
- const isNew=()=>!!select.value&&select.value!==originalCompany;
+ const isNew=()=>!!select.value&&(select.value!==originalCompany||changed());
  async function refresh(){
   const request=++generation,company=select.value,assignment=target();
   if(!live())return;
