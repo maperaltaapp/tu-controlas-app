@@ -232,6 +232,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(report.activities[0].observations,'Seguimiento del parte QA');
   assert.equal(report.activities[0].contractor_id,companyId);
   assert.equal(report.activities[0].contractor_name,'Aridos QA');
+  await page.selectOption('#reportCompany',companyId);
+  assert.equal(await page.locator('[data-report-id]').count(),1);
+  assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
+  await page.selectOption('#reportCompany','');
   await page.setViewportSize({width:1366,height:900});
   const bulk=await page.evaluate(async importedCompany=>{
    const first=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');

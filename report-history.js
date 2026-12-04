@@ -2,16 +2,26 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id);
-let filters={kind:'all',day:'',from:'',to:''},query='',generation=0,navigation=0;
+let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0;
 function bounds(f){
  const start=f.kind==='day'?f.day:f.kind==='range'?f.from:'',end=f.kind==='day'?f.day:f.kind==='range'?f.to:'';
  if(start&&end&&start>end)return {error:'La fecha Desde debe ser anterior o igual a Hasta.'};
  return {start,end};
 }
-function filterReports(rows,work,f){const b=bounds(f);if(b.error)return [];return rows.filter(r=>(!work||r.work_id===work)&&(!b.start||r.report_date>=b.start)&&(!b.end||r.report_date<=b.end)).slice().sort((a,b)=>b.report_date.localeCompare(a.report_date)||String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));}
-root.TCReportHistory={bounds,filter:filterReports};
+function filterReports(rows,work,f){const b=bounds(f);if(b.error)return [];return rows.filter(r=>(!work||r.work_id===work)&&(!b.start||r.report_date>=b.start)&&(!b.end||r.report_date<=b.end)&&(!f.company||r.activities?.some(a=>a.contractor_id===f.company))).slice().sort((a,b)=>b.report_date.localeCompare(a.report_date)||String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));}
+function companiesInReports(rows){
+ const companies=new Map();
+ for(const row of filterReports(rows,'',{kind:'all'})){
+  for(const activity of row.activities||[]){
+   if(activity.contractor_id&&activity.contractor_name&&!companies.has(activity.contractor_id))
+    companies.set(activity.contractor_id,activity.contractor_name);
+  }
+ }
+ return [...companies].sort((a,b)=>a[1].localeCompare(b[1],'es',{sensitivity:'base'})||a[0].localeCompare(b[0]));
+}
+root.TCReportHistory={bounds,filter:filterReports,companies:companiesInReports};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
-const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;query='';filters={kind:'all',day:'',from:'',to:''};return previousEnd(...args)};
+const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;query='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
 openFollowup=async function(){
  if(!session?.access_token||!nativeReady)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,request=++generation;
@@ -28,9 +38,15 @@ root.tcNewDailyReport=function(){
 };
 renderFollowup=function(){
  selectSection('followup');
+ const companies=companiesInReports(DAILY_REPORTS);
+ if(filters.company&&!companies.some(([id])=>id===filters.company))filters.company='';
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||DAILY_REPORTS.some(r=>r.work_id===w.id)),shown=filterReports(DAILY_REPORTS,followWork,filters).filter(r=>tcSearchMatches(query,works.find(w=>w.id===r.work_id)?.name,r.notes,r.progress_note,(r.activities||[]).map(a=>[a.activity_name,a.contractor_name,a.observations]))),error=bounds(filters).error;
- $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select></div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div id="followError" role="status" class="status ${error?'err':''}">${error?esc(error):shown.length+' '+(shown.length===1?'parte':'partes')}</div></div><div class="tc-report-history">${shown.map(r=>{const work=works.find(w=>w.id===r.work_id),summary=(r.notes||r.progress_note||r.activities?.map(a=>[a.activity_name,a.contractor_name].filter(Boolean).join(' · ')).filter(Boolean).join(' · ')||'Parte de obra').trim();return `<button class="tc-report-item" data-hold-kind="report" data-hold-id="${r.id}" data-report-id="${r.id}"><b>${esc(work?.name||'Obra')}</b><time>${workDateLabel(r.report_date)}</time><span>${esc(summary.slice(0,120))}</span><i aria-hidden="true">›</i></button>`}).join('')||(!error?'<p class="small">No hay partes para estos filtros.</p>':'')}</div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
+ $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div id="followError" role="status" class="status ${error?'err':''}">${error?esc(error):shown.length+' '+(shown.length===1?'parte':'partes')}</div></div><div class="tc-report-history">${shown.map(r=>{const work=works.find(w=>w.id===r.work_id),companies=[...new Set((r.activities||[]).map(a=>a.contractor_name).filter(Boolean))].join(', '),activitySummary=(r.notes||r.progress_note||r.activities?.map(a=>a.activity_name).filter(Boolean).join(' · ')||'Parte de obra').trim(),summary=[companies,activitySummary].filter(Boolean).join(' · ');return `<button class="tc-report-item" data-hold-kind="report" data-hold-id="${r.id}" data-report-id="${r.id}"><b>${esc(work?.name||'Obra')}</b><time>${workDateLabel(r.report_date)}</time><span>${esc(summary.slice(0,120))}</span><i aria-hidden="true">›</i></button>`}).join('')||(!error?'<p class="small">No hay partes para estos filtros.</p>':'')}</div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
  $('reportDateKind').value=filters.kind;
+ if($('reportCompany')){
+  $('reportCompany').value=filters.company;
+  $('reportCompany').onchange=e=>{filters.company=e.target.value;renderFollowup();$('reportCompany')?.focus()};
+ }
  $('reportSearch').oninput=e=>{const position=e.target.selectionStart;query=e.target.value;followWork='';renderFollowup();const input=$('reportSearch');input.focus();input.setSelectionRange?.(position,position)};
  $('reportDateKind').onchange=e=>{filters.kind=e.target.value;renderFollowup()};
  for(const [id,key]of [['reportDay','day'],['reportFrom','from'],['reportTo','to']])if($(id))$(id).onchange=e=>{filters[key]=e.target.value;renderFollowup()};
