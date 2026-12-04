@@ -194,12 +194,30 @@ async function loadCompanyIncidents(companies){
  const ids=companies.map(encodeURIComponent).join(',');
  return readAll('elite_incidents','contractor_id=in.('+ids+')&order=incident_date.desc,id.asc','id,contractor_id,incident_date,updated_at,description,work_id,status');
 }
-async function assignmentReview(company,target,rows){
- if(!rows.length)return null;
- const bytes=new TextEncoder().encode(JSON.stringify([company,target,rows.map(row=>[row.id,row.updated_at])]));
+function resourceOverlaps(rows,{id,concept,from,to}={}){
+ if(!concept||!from||!to||from>to)return [];
+ const date=value=>String(value||'').slice(0,10);
+ return rows.flatMap(row=>{
+  const start=date(row.entry_date),end=date(row.planned_end);
+  if(row.id===id||row.concept_id!==concept||!start||!end||start>to||end<from)return [];
+  return [{id:row.id,updated_at:row.updated_at,work_id:row.work_id,activity_name:row.activity_name,from:start>from?start:from,to:end<to?end:to}];
+ }).sort((a,b)=>a.from.localeCompare(b.from)||a.id.localeCompare(b.id));
+}
+root.tcResourceOverlaps=resourceOverlaps;
+async function assignmentOverlaps(company,resource){
+ if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
+ const rows=await readAll('elite_work_contractors','contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_name,concept_id,entry_date,planned_end');
+ const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id));
+ return resourceOverlaps(rows.filter(row=>active.has(row.work_id)),resource);
+}
+async function assignmentReview(company,target,rows,overlaps=[]){
+ if(!rows.length&&!overlaps.length)return null;
+ const parts=[company,target,rows.map(row=>[row.id,row.updated_at])];
+ if(overlaps.length)parts.push(overlaps.map(row=>[row.id,row.updated_at,row.from,row.to]));
+ const bytes=new TextEncoder().encode(JSON.stringify(parts));
  const hash=await crypto.subtle.digest('SHA-256',bytes);
  const fingerprint=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
- return {count:rows.length,fingerprint,company_id:company,reviewed_at:new Date().toISOString()};
+ return {count:rows.length,fingerprint,company_id:company,reviewed_at:new Date().toISOString(),...(overlaps.length?{availability_count:overlaps.length}:{})};
 }
 function assignmentIncidentList(rows){
  const list=records=>records.map(row=>{
@@ -223,7 +241,7 @@ root.tcPlanAssignmentReview=async function(payload,previous){
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
 };
 root.tcAssignmentIncidentList=assignmentIncidentList;
-root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false}={}){
+root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
  panel.hidden=true;
@@ -239,22 +257,27 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
   if(!isNew()){displayed=null;panel.hidden=true;return {count:0}}
   const current=()=>live()&&request===generation&&company===select.value&&assignment===target();
   try{
-   const rows=await loadCompanyIncidents([company]);
+   const [rows,overlaps]=await Promise.all([loadCompanyIncidents([company]),assignmentOverlaps(company,resource())]);
    if(!current())return;
-   if(!rows.length){panel.hidden=true;displayed=null;return {count:0}}
-   const review=await assignmentReview(company,assignment,rows);
+   if(!rows.length&&!overlaps.length){panel.hidden=true;displayed=null;return {count:0}}
+   const review=await assignmentReview(company,assignment,rows,overlaps);
    if(!current())return;
    if(displayed!==review.fingerprint){
     const resolvedOnly=rows.every(row=>row.status==='resolved');
-    panel.classList.toggle('tc-assignment-history',resolvedOnly);
-    panel.innerHTML=`<strong>${resolvedOnly?'Antecedentes resueltos':'Incidencias detectadas'} (${rows.length})</strong>${assignmentIncidentList(rows)}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;
+    panel.classList.toggle('tc-assignment-history',resolvedOnly&&!overlaps.length);
+    const incidents=rows.length?`<strong>${resolvedOnly?'Antecedentes resueltos':'Incidencias detectadas'} (${rows.length})</strong>${assignmentIncidentList(rows)}`:'';
+    const availability=overlaps.length?`<strong>Posible conflicto de disponibilidad</strong><ul>${overlaps.map(row=>{
+     const work=NATIVE_WORKS.find(item=>item.id===row.work_id)?.name;
+     return `<li>${esc([work,row.activity_name].filter(Boolean).join(' · '))} · ${workDateLabel(row.from)} → ${workDateLabel(row.to)}</li>`;
+    }).join('')}</ul><p class="small">El mismo recurso coincide en estas fechas. Confirma la disponibilidad con la empresa.</p>`:'';
+    panel.innerHTML=`${incidents}${availability}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;
    }
    displayed=review.fingerprint;panel.hidden=false;
    return review;
   }catch(error){
    if(!current())return;
    displayed=null;panel.hidden=false;
-   panel.textContent='No se pudieron consultar las incidencias. Pulsa Guardar para reintentar.';
+   panel.textContent='No se pudieron comprobar los avisos. Pulsa Guardar para reintentar.';
   }
  }
  for(const field of [select,...related])field?.addEventListener('change',()=>{displayed=null;panel.hidden=true;void refresh()});
@@ -263,8 +286,8 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
   if(!isNew())return {ok:true,review:null};
   const seen=displayed;
   const result=await refresh();
-  if(!result||result.count&&seen!==result.fingerprint)return {ok:false};
-  return {ok:true,review:result.count?result:null};
+  if(!result||result.fingerprint&&seen!==result.fingerprint)return {ok:false};
+  return {ok:true,review:result.fingerprint?result:null};
  };
 };
 root.tcCreateCompany=function(workId){openContractorDirectory(workId);editContractor()};

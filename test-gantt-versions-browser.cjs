@@ -399,6 +399,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(editedLot.length,2);
   assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
   assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
+  await page.evaluate(id=>editWorkContractor(null,id),companyId);
+  await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
+  await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
+  await page.fill('#controlEntry','2026-12-05');
+  await page.fill('#controlEnd','2026-12-07');
+  await page.locator('#controlEnd').press('Tab');
+  const sameNotice=page.locator('.tc-assignment-incidents');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  assert((await sameNotice.innerText()).includes('Obra de prueba A'));
+  assert((await sameNotice.innerText()).includes('Incidencias detectadas'));
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  const acceptedOverlap=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work)?.incident_review,{company:companyId,work:noGanttWork});
+  assert.equal(acceptedOverlap.availability_count,1);
+
 
 
 
