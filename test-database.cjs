@@ -107,6 +107,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
  await db.exec(`set request.jwt.claim.sub='${b}';`);
  assert.equal(await unlink(),null);
  await db.exec(`set request.jwt.claim.sub='${a}';`);
+ await assert.rejects(db.query('delete from elite_work_contractors where id=$1',[assignment.id]),/conservar sus etapas/);
  assert.equal(await unlink(),assignment.id);
  assert.equal(await unlink(),null);
  const historical=(await db.query('select * from elite_work_contractors where id=$1',[assignment.id])).rows[0];

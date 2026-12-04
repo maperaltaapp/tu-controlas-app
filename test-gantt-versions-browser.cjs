@@ -474,6 +474,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(keptRows[0].unlinked_at);
   assert.equal(await page.evaluate(id=>WORK_CONTRACTORS.some(row=>row.id===id),contextualRow.id),false);
   await page.locator('#closeTask').click();
+  await page.evaluate(row=>{
+   OWN_TASKS.push({id:'historic-control-stage',control_id:row.id,control_step:'documents',work_id:row.work_id,title:'Documentación · Proveedor contextual QA',description:'Etapa conservada'});
+   openTaskForm('historic-control-stage');
+  },contextualRow);
+  assert.equal(await page.locator('#controlStageForm h2').innerText(),'Documentación · Proveedor contextual QA');
+  assert.equal(await page.locator('#controlStageNotes').inputValue(),'Etapa conservada');
+  await page.locator('#closeTask').click();
 
 
 
