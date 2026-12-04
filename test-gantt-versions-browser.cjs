@@ -422,6 +422,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#controlRowForm').waitFor({state:'detached'});
   const acceptedOverlap=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work)?.incident_review,{company:companyId,work:noGanttWork});
   assert.equal(acceptedOverlap.availability_count,1);
+  await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
+  await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
+  await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
+  await page.locator('#ecCompanyList').getByRole('button',{name:'Bomba estacionaria QA',exact:true}).click();
+  assert.equal(await page.locator('#controlActivity').isVisible(),false);
+  await page.fill('#controlNotes','Anotado desde Control de Avance');
+  await page.locator('#controlSave').click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
+  const fromProgress=await page.evaluate(async ({work,company})=>(await readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company))[0],{work:noGanttWork,company:companyId});
+  assert.equal(fromProgress.notes,'Anotado desde Control de Avance');
+  await page.locator('#closeTask').click();
+
 
 
 
