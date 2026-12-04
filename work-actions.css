@@ -44,3 +44,12 @@
 .tc-daily-batch-day{margin-block:8px;padding:8px 10px;background:#f1f5f8;border-radius:12px}
 .tc-daily-batch-day fieldset{margin-top:8px;border:0;padding:0;min-width:0}
 .tc-daily-batch-day legend{font-weight:600;overflow-wrap:anywhere;max-width:100%}
+
+.tc-report-resource-totals{margin-block:8px 12px;padding:8px 12px;background:#f1f5f8;border-radius:12px;}
+.tc-report-resource-totals summary{font-weight:600;cursor:pointer;}
+.tc-report-resource-totals ul{list-style:none;padding:0;margin:6px 0 0;}
+.tc-report-resource-totals li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0;}
+.tc-report-resource-totals li+li{border-top:1px solid #dfe7ef;}
+.tc-report-resource-totals li span{overflow-wrap:anywhere;}
+.tc-report-resource-totals li small{display:block;color:#54657a;}
+.tc-report-resource-totals li strong{flex-shrink:0;}

@@ -290,6 +290,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const exported=fs.readFileSync(await csvDownload.path(),'utf8');
   assert(exported.includes('Aridos QA'));
   assert(exported.includes('"Bomba estacionaria QA";"2,5";"h"'));
+  await page.getByText('Totales de recursos',{exact:true}).click();
+  assert((await page.locator('.tc-report-resource-totals').innerText()).includes('2,5 h'));
+
 
   await page.selectOption('#reportCompany','');
   await page.setViewportSize({width:1366,height:900});
