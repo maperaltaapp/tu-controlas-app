@@ -157,19 +157,24 @@ async function openWorkCompanies(view){
  const current=()=>dialog.isConnected&&validView(view);
  const list=dialog.querySelector('#ecCompanyList'),add=dialog.querySelector('#ecCompanyNew');
  const reopen=()=>openWorkCompanies(view);
- const edit=id=>{if(current())editWorkContractor(id,null,{workId:view.id,onSaved:reopen,onBack:reopen,allowDelete:false})};
+ const edit=id=>{if(current())editWorkContractor(id,null,{workId:view.id,onSaved:reopen,onBack:reopen})};
  try{
   const rows=await readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(view.id)+'&order=created_at.asc,id.asc');
   if(!current())return;
-  WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==view.id).concat(rows);
+  const active=rows.filter(row=>!row.unlinked_at),history=rows.filter(row=>row.unlinked_at);
+  WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==view.id).concat(active);
   const groups=new Map();
-  for(const row of rows){
+  for(const row of active){
    const key=row.contractor_id||row.id;
    if(!groups.has(key))groups.set(key,{name:row.name,rows:[]});
    groups.get(key).rows.push(row);
   }
   const summary=row=>[row.concept_name,row.activity_name,row.planned_quantity!=null?row.planned_quantity+' '+row.concept_unit:''].filter(Boolean).join(' · ')||'Asignación general a obra';
   list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>work.archived_at?`<p>${escape(summary(row))}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${escape(summary(row))}</button>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
+  if(history.length){
+   const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'});
+   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape(summary(row))} · ${date.format(new Date(row.unlinked_at))}</li>`).join('')}</ul></details>`);
+  }
   list.querySelectorAll('[data-ec-assignment]').forEach(button=>button.onclick=()=>edit(button.dataset.ecAssignment));
   if(add){add.disabled=false;add.onclick=()=>edit(null)}
  }catch(error){if(current())list.textContent='No se pudieron cargar las empresas de la obra. '+error.message}

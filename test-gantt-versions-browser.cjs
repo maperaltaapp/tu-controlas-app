@@ -455,6 +455,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const contextualRows=await contextualAssignments();
   assert.equal(contextualRows.length,1);
   assert.equal(contextualRows[0].notes,'Borrador de asignación QA');
+  const contextualRow=contextualRows[0];
+  const crossOwner=await page.evaluate(async row=>{
+   const response=await fetch('/rest/v1/rpc/tc_unlink_work_assignment',{method:'POST',headers:{Authorization:'Bearer qa-b','Content-Type':'application/json'},body:JSON.stringify({target_assignment:row.id,target_work:row.work_id,expected_updated_at:row.updated_at})});
+   return response.json();
+  },contextualRow);
+  assert.equal(crossOwner,null);
+  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).getByRole('button').click();
+  await page.getByRole('button',{name:'Retirar asignación',exact:true}).click();
+  const withdrawn=page.locator('#ecCompanyList details');
+  await withdrawn.locator('summary').click();
+  await withdrawn.getByText('Proveedor contextual QA',{exact:false}).waitFor();
+  assert.equal(await page.locator('#ecCompanyList').getByRole('heading',{name:'Proveedor contextual QA',exact:true}).count(),0);
+  assert.equal(await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).count(),1);
+  const keptRows=await contextualAssignments();
+  assert.equal(keptRows.length,1);
+  assert.equal(keptRows[0].notes,contextualRow.notes);
+  assert(keptRows[0].unlinked_at);
+  assert.equal(await page.evaluate(id=>WORK_CONTRACTORS.some(row=>row.id===id),contextualRow.id),false);
   await page.locator('#closeTask').click();
 
 

@@ -206,7 +206,7 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
  checklistSnapshot=null;
  $('content').innerHTML='<p role="status">Cargando planilla…</p>';
  try{
-  const [rows,providers,tasks]=await Promise.all([readAll('elite_work_checklist_items','order=position.asc,created_at.asc,id.asc'),readAll('elite_work_contractors','order=created_at.asc,id.asc'),readAll('elite_tasks','order=position.asc,created_at.asc,id.asc')]);
+  const [rows,providers,tasks]=await Promise.all([readAll('elite_work_checklist_items','order=position.asc,created_at.asc,id.asc'),readActiveAssignments('order=created_at.asc,id.asc'),readAll('elite_tasks','order=position.asc,created_at.asc,id.asc')]);
   if(!live(c)||sequence!==loadSequence)return;
   CHECKLIST_ITEMS=rows;WORK_CONTRACTORS=providers;OWN_TASKS=tasks;
   checklistSnapshot={owner,epoch,confirmedAt:Date.now()};
@@ -230,7 +230,7 @@ function sheetMatrix(rows,cfg,providers){
  const head=cols.map((c,i)=>`<th scope="col"><button type="button" data-column-menu="${c.id}" title="Editar columna · ${E(c.label)}">${E(c.label)}</button><span role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${minWidth}" aria-valuemax="${maxWidth}" aria-valuenow="${widths[i]}" aria-label="Ancho de ${E(c.label)}" data-column-resize="${c.id}"></span></th>`).join('');
  const body=rows.map(row=>{
   const values=cols.map((col,i)=>i===0?`<th scope="row">${cells(row,col,providers)}</th>`:`<td>${cells(row,col,providers)}</td>`).join('');
-  return `<tr>${values}<td><button type="button" class="tc-row-remove" data-sheet-delete="${row.id}" aria-label="Eliminar fila ${E(row.title||row.name)}">×</button></td></tr>`;
+  return `<tr>${values}<td><button type="button" class="tc-row-remove" data-sheet-delete="${row.id}" aria-label="${providers?'Retirar asignación de':'Eliminar fila'} ${E(row.title||row.name)}">×</button></td></tr>`;
  }).join('');
  const width=widths.reduce((sum,w)=>sum+w,actionWidth);
  return `<div class="control-scroll tc-sheet-scroll" role="region" tabindex="0" aria-label="Cuadro de ${E(sections()[checkSection])}"><table class="control-table tc-sheet-table" style="width:${width}px;--sheet-scale:${cfg.scale}"><colgroup>${widths.map(w=>`<col style="width:${w}px">`).join('')}<col style="width:${actionWidth}px"></colgroup><thead><tr>${head}<th scope="col" aria-label="Acciones de fila">Fila</th></tr></thead><tbody>${body}</tbody></table></div>`;
@@ -256,7 +256,24 @@ renderChecklist=function(){
 async function writeRow(row,payload,providers,c){const table=providers?'elite_work_contractors':'elite_work_checklist_items',rows=await eliteRequest('/rest/v1/'+table+'?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});if(!live(c))return;if(rows?.length!==1)throw Error('La fila cambió en otro dispositivo. Actualiza antes de guardar.');if(providers)WORK_CONTRACTORS=WORK_CONTRACTORS.map(x=>x.id===row.id?rows[0]:x);else CHECKLIST_ITEMS=CHECKLIST_ITEMS.map(x=>x.id===row.id?rows[0]:x);renderChecklist()}
 root.tcSheetCell=async(id,key,value)=>{if(busy)return;const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId);if(!row)return;const c=ctx();busy=true;lockSheet(true);try{if(key==='title'&&!value.trim())throw Error('El elemento necesita nombre.');if(key==='completed_at')await writeRow(row,{completed_at:value?new Date().toISOString():null},false,c);else if(key.startsWith('col_'))await writeRow(row,{cell_values:{...row.cell_values,[key]:String(value)}},providers,c);else if(['title','notes','due_date','entry_date'].includes(key))await writeRow(row,{[key]:value||(['due_date','entry_date'].includes(key)?null:'')},providers,c)}catch(e){if(live(c)){renderChecklist();sheetError(e.message)}}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}};
 async function addRow(){if(busy)return;const c=ctx();busy=true;lockSheet(true);try{const result=await eliteRequest('/rest/v1/elite_work_checklist_items',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:c.work,section:c.section,title:'Nuevo elemento',position:itemsPosition(c.work,c.section)})});if(!live(c))return;if(result?.length!==1)throw Error('No se confirmó la fila.');CHECKLIST_ITEMS.push(result[0]);renderChecklist();document.querySelector('.tc-sheet-table tbody tr:last-child input')?.focus()}catch(e){if(live(c))sheetError(e.message)}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}}
-async function removeRow(id){if(busy||!confirm('¿Eliminar esta fila y sus datos?'))return;const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId),c=ctx();if(!row)return;busy=true;lockSheet(true);try{const result=await eliteRequest('/rest/v1/'+(providers?'elite_work_contractors':'elite_work_checklist_items')+'?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'DELETE',headers:{Prefer:'return=representation'}});if(!live(c))return;if(result?.length!==1)throw Error('La fila cambió. Actualiza antes de eliminar.');if(providers){await refreshControls();if(live(c))renderChecklist()}else{CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(x=>x.id!==id);renderChecklist()}}catch(e){if(live(c))sheetError(e.message)}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}}
+async function removeRow(id){
+ if(busy)return;
+ const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId),c=ctx();
+ if(!row||!(providers?confirmUnlinkAssignment():confirm('¿Eliminar esta fila y sus datos?')))return;
+ busy=true;lockSheet(true);
+ try{
+  if(providers){
+   await unlinkWorkAssignment(row);
+   if(!live(c))return;
+   await refreshControls();
+  }else{
+   const result=await eliteRequest('/rest/v1/elite_work_checklist_items?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'DELETE',headers:{Prefer:'return=representation'}});
+   if(!live(c))return;
+   if(result?.length!==1)throw Error('La fila cambió. Actualiza antes de eliminar.');
+   CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(x=>x.id!==id);renderChecklist();
+  }
+ }catch(e){if(live(c))sheetError(e.message)}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}
+}
 function bindTable(cfg,left,top){
  const host=document.querySelector('.tc-sheet-scroll'),table=host.querySelector('table');
  const handles=[...table.querySelectorAll('[data-column-resize]')],cols=[...table.querySelectorAll('col')];
