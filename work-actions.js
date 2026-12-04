@@ -94,10 +94,17 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  }
  const suggestion=old?null:suggestedActivity(d.work_id,d.incident_date,activityId);
  const initialCompany=d.contractor_id||companies.find(c=>c.id===suggestion?.contractor_id)?.id;
+ function companyOptions(work,date,selected){
+  const option=c=>`<option value="${esc(c.id)}" ${c.id===selected?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`;
+  const groups=work&&root.tcWorkCompanyGroups?.(work,selected,date);
+  const options=groups?groups.filter(([,entries])=>entries.length).map(([label,entries])=>`<optgroup label="${label}">${entries.map(option).join('')}</optgroup>`).join(''):companies.map(option).join('');
+  return '<option value="">Sin empresa</option>'+options;
+ }
+
 
  const returnCompany=selectedSection==='incidents'?incidentCompany:'';
  dialogForm(`<form id="incForm"><div class="top"><h2>${old?'Editar incidencia':'Nueva incidencia'}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div>
-  <div class="form-pair"><label>Empresa<select id="incCompany"><option value="">Sin empresa</option>${companies.map(c=>`<option value="${c.id}" ${c.id===initialCompany?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`).join('')}</select></label>
+  <div class="form-pair"><label>Empresa<select id="incCompany">${companyOptions(d.work_id,d.incident_date,initialCompany)}</select></label>
   <label>Obra<select id="incFormWork"><option value="">Sin obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===d.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label></div>
   <div class="form-pair"><label>Fecha<input id="incDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${d.incident_date}"></label>
   <label id="incActivityField">Actividad del Gantt<select id="incActivity"></select></label></div>
@@ -127,9 +134,14 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  const suggestCompany=activity=>{
   if(!$('incCompany').value&&activity&&companies.some(c=>c.id===activity.contractor_id&&!c.archived_at))$('incCompany').value=activity.contractor_id;
  };
+ function refreshCompanyOptions(){
+  const field=$('incCompany');
+  field.innerHTML=companyOptions($('incFormWork').value,$('incDate').value,field.value);
+ }
  let activityChosen=false;
  $('incFormWork').onchange=()=>{
   activityChosen=false;
+  refreshCompanyOptions();
   reportOptions(null);
   const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
   activityOptions(candidate?.id);
@@ -140,6 +152,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   suggestCompany(activities($('incFormWork').value).find(activity=>activity.id===$('incActivity').value));
  };
  $('incDate').onchange=()=>{
+  refreshCompanyOptions();
   if(old||activityChosen||$('incActivity').value)return;
   const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
   if(candidate){$('incActivity').value=candidate.id;suggestCompany(candidate)}

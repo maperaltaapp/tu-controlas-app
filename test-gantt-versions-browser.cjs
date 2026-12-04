@@ -296,6 +296,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#gActivityForm').waitFor({state:'detached'});
   assert.equal(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
   assert.equal(await page.locator('#gReviewAvailability').count(),0);
+  await page.evaluate(()=>tcEditIncident());
+  await page.selectOption('#incFormWork',{label:'Sin planificación QA'});
+  const linkedCompanies=page.locator('#incCompany optgroup').first();
+  assert.equal(await linkedCompanies.getAttribute('label'),'Empresas vinculadas a esta obra');
+  assert.equal(await linkedCompanies.locator('option').innerText(),'Equipo de prueba');
+  assert.equal(await page.locator('#incCompany').inputValue(),'');
+  assert.equal(await page.locator('#incActivity').isVisible(),false);
+  await page.selectOption('#incCompany',{label:'Equipo de prueba'});
+  await page.fill('#incDescription','Incidencia sin planificación QA');
+  await page.locator('#incSave').click();
+  await page.locator('[data-incident]').filter({hasText:'Incidencia sin planificación QA'}).waitFor();
+
 
 
 
