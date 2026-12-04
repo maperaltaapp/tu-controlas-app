@@ -63,18 +63,23 @@ function weekDates(from,to){
  return Array.from({length},(_,index)=>new Date(start+index*86400000).toISOString().slice(0,10));
 }
 function openDailyBatch(){
- if(original||busy||!draft?.work_id||!draft.activities.length)return;
+ if(busy||!draft?.work_id||!draft.activities.length)return;
+ const editing=!!original?.batch_id;
+ if(original&&!editing)return;
+ const batchReports=editing?DAILY_REPORTS.filter(report=>report.batch_id===original.batch_id&&report.work_id===original.work_id):[];
+ if(editing&&batchReports.length<2){$('dailyError').textContent='El lote tiene una sola jornada disponible. Puedes editarla en este parte.';return}
  collect();
  if(draft.activities.some(entry=>!entry.activity_name.trim())){$('dailyError').textContent='Escribe el nombre de cada actividad antes de repetir el parte.';return}
  const owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,work=draft.work_id,initialDate=draft.report_date;
  const start=new Date(Math.max(dateMs('2000-01-01'),dateMs(initialDate)-6*86400000)).toISOString().slice(0,10);
  const occupied=new Set(DAILY_REPORTS.filter(report=>report.work_id===work).map(report=>report.report_date));
- const selected=new Set(occupied.has(initialDate)?[]:[initialDate]),entries=new Map(),batchId=crypto.randomUUID();
+ const selected=new Set(!editing&&occupied.has(initialDate)?[]:[initialDate]),batchId=original?.batch_id||crypto.randomUUID();
+ const entries=new Map(batchReports.map(report=>[report.report_date,{id:report.id,date:report.report_date,updated_at:report.updated_at,activities:structuredClone(report.id===original.id?draft.activities:report.activities)}]));
  const calendar=root.tcCalendarForWork?.(work);
- const dialog=dialogForm(`<form id="dailyBatchForm"><div class="top"><h2>Partes para varios días</h2><button id="closeTask" aria-label="Volver al parte" class="light" type="button">✕</button></div>
- <div class="form-pair"><label>Desde<input id="dailyBatchFrom" type="date" min="2000-01-01" max="${planningToday()}" value="${start}" required></label><label>Hasta<input id="dailyBatchTo" type="date" min="2000-01-01" max="${planningToday()}" value="${initialDate}" required></label></div>
+ const dialog=dialogForm(`<form id="dailyBatchForm"><div class="top"><h2>${editing?'Editar jornadas del lote':'Partes para varios días'}</h2><button id="closeTask" aria-label="Volver al parte" class="light" type="button">✕</button></div>
+ ${editing?'':`<div class="form-pair"><label>Desde<input id="dailyBatchFrom" type="date" min="2000-01-01" max="${planningToday()}" value="${start}" required></label><label>Hasta<input id="dailyBatchTo" type="date" min="2000-01-01" max="${planningToday()}" value="${initialDate}" required></label></div>`}
  <div id="dailyBatchDates" class="tc-daily-batch-dates" aria-label="Días del lote"></div><div id="dailyBatchDays"></div><div id="dailyBatchError" class="status err" role="status"></div>
- <button id="dailyBatchSave" type="submit" class="dark">Guardar lote</button></form>`);
+ <button id="dailyBatchSave" type="submit" class="dark">${editing?'Guardar jornadas elegidas':'Guardar lote'}</button></form>`);
  const form=$('dailyBatchForm'),save=$('dailyBatchSave'),error=$('dailyBatchError'),close=$('closeTask');
  const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&$('dailyBatchForm')===form;
  close.onclick=()=>{if(current()&&!busy)renderFollowEditor()};
@@ -87,19 +92,21 @@ function openDailyBatch(){
   }
  }
  function renderDays(){
-  const dates=weekDates($('dailyBatchFrom').value,$('dailyBatchTo').value).filter(date=>date<=planningToday());
+  const dates=editing?[...entries.keys()].sort():weekDates($('dailyBatchFrom').value,$('dailyBatchTo').value).filter(date=>date<=planningToday());
   for(const date of selected)if(!dates.includes(date))selected.delete(date);
   const label=date=>new Intl.DateTimeFormat('es-ES',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(dateMs(date)));
   $('dailyBatchDates').innerHTML=dates.map(date=>{
    const working=calendar?TCWorkCalendar.working(date,calendar):true;
-   return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${occupied.has(date)?'disabled':''}>${esc(label(date))}${occupied.has(date)?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
+   const unavailable=!editing&&occupied.has(date);
+   return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${unavailable?'disabled':''}>${esc(label(date))}${unavailable?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
   }).join('');
   $('dailyBatchDays').innerHTML=[...selected].sort().map(date=>{
    if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(row=>({...row,progress_pct:''}))});
    const fields=entries.get(date).activities.map((row,index)=>{
     const field=key=>`data-batch-date="${date}" data-batch-index="${index}" data-batch-field="${key}"`;
+    const locked=editing&&row.activity_id&&!leaves(plan).some(item=>item.id===row.activity_id);
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
-    return `<fieldset><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div><label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
+    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div><label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
    }).join('');
    return `<details class="tc-daily-batch-day" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
@@ -107,10 +114,10 @@ function openDailyBatch(){
   if(!dates.length)error.textContent='Elige un intervalo de hasta siete días.';
  }
  function pickDates(){collectDays();error.textContent='';renderDays()}
- $('dailyBatchFrom').onchange=pickDates;$('dailyBatchTo').onchange=pickDates;
+ if(!editing){$('dailyBatchFrom').onchange=pickDates;$('dailyBatchTo').onchange=pickDates}
  $('dailyBatchDates').onclick=event=>{
   const date=event.target.closest('[data-batch-date-button]')?.dataset.batchDateButton;
-  if(!date||occupied.has(date)||busy)return;
+  if(!date||!editing&&occupied.has(date)||busy)return;
   collectDays();error.textContent='';
   if(selected.has(date))selected.delete(date);else selected.add(date);
   renderDays();
@@ -127,7 +134,8 @@ function openDailyBatch(){
   const controls=[...form.querySelectorAll('button,input,textarea')].filter(el=>!el.disabled);
   controls.forEach(el=>el.disabled=true);
   try{
-   const result=await eliteRequest('/rest/v1/rpc/tc_create_daily_report_batch',{method:'POST',body:JSON.stringify({target_work:work,target_batch:batchId,days,expected_plan_revision:plan?.revision||0})});
+   const endpoint=editing?'tc_update_daily_report_batch':'tc_create_daily_report_batch';
+   const result=await eliteRequest('/rest/v1/rpc/'+endpoint,{method:'POST',body:JSON.stringify({target_work:work,target_batch:batchId,days,expected_plan_revision:plan?.revision||0})});
    if(!current())return;
    const [actual,plans,tasks]=await Promise.all([Promise.all(days.map(day=>readAll('elite_daily_reports','id=eq.'+day.id))),readAll('elite_work_plans','work_id=eq.'+work),readAll('elite_tasks','work_id=eq.'+work)]);
    if(!current())return;
@@ -136,7 +144,7 @@ function openDailyBatch(){
    WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat(plans);
    OWN_TASKS=OWN_TASKS.filter(row=>row.work_id!==work).concat(tasks);
    closeTaskDialog();await openFollowup();
-   if(epoch===sessionEpoch&&session?.user?.id===owner)statusMessage(`${days.length} partes guardados en el mismo lote.`);
+   if(epoch===sessionEpoch&&session?.user?.id===owner)statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
   }catch(failure){if(current())error.textContent=failure.message}
   finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current())controls.forEach(el=>el.disabled=false)}}
  };
@@ -155,7 +163,7 @@ renderFollowEditor=function(){
  ${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}
  <div id="dailyActivities">${draft.activities.map(entryEditor).join('')}</div>${picker}
  ${draft.work_id?'<button id="dailyManual" type="button" class="light">Añadir trabajo manual</button>':''}
- <div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button>${!original&&draft.activities.length&&draft.work_id?'<button id="dailyBatch" type="button" class="light">Repetir en otros días</button>':''}<button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
+ <div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button>${!original&&draft.activities.length&&draft.work_id?'<button id="dailyBatch" type="button" class="light">Repetir en otros días</button>':''}${original?.batch_id&&DAILY_REPORTS.filter(report=>report.batch_id===original.batch_id&&report.work_id===original.work_id).length>1?'<button id="dailyBatch" type="button" class="light">Editar jornadas del lote</button>':''}<button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
  const form=$('dailyForm');
  if(NATIVE_WORKS.find(w=>w.id===draft.work_id)?.archived_at){form.querySelectorAll('input,select,textarea,button:not(#closeTask):not(#dailyHistory)').forEach(el=>el.disabled=true);$('dailyError').textContent='Obra archivada: parte disponible para consulta.';}
  form.onsubmit=saveDailyReport;
