@@ -235,6 +235,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await page.locator('[data-report-id]').count(),1);
   assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
+  const pendingCsv=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Descargar CSV',exact:true}).click();
+  const csvDownload=await pendingCsv;
+  assert.match(csvDownload.suggestedFilename(),/^TU-CONTROLAS-partes-.*\.csv$/);
+  assert(fs.readFileSync(await csvDownload.path(),'utf8').includes('Aridos QA'));
+
   await page.selectOption('#reportCompany','');
   await page.setViewportSize({width:1366,height:900});
   const bulk=await page.evaluate(async importedCompany=>{
