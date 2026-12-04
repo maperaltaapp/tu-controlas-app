@@ -34,3 +34,6 @@
  .tc-parts-history .tc-filter-bar:has(#reportCompany) .tc-search{flex:1 0 100%;width:100%}
  .tc-parts-history .tc-filter-bar:has(#reportCompany)>select{min-width:0;max-width:48%}
 }
+
+.tc-report-export-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tc-report-export-row .status{margin:0}

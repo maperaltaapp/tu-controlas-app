@@ -11,6 +11,15 @@ assert.deepEqual(ids(filter(records,'a',{kind:'all'})),['2','4','1']);assert.dee
 assert.deepEqual(ids(filter(records,'a',{kind:'all',company:'a-id'})),['2','1']);
 assert.deepEqual(ids(filter(records,'',{kind:'day',day:'2026-11-19',company:'b-id'})),['3']);
 assert.deepEqual(JSON.parse(JSON.stringify(context.TCReportHistory.companies(records))),[['a-id','Áridos'],['b-id','Hormigón']]);
+const csv=context.TCReportHistory.csv([{work_id:'a',report_date:'2026-11-18',activities:[
+ {contractor_id:'a-id',contractor_name:'Áridos',activity_name:'Montaje; "A"',progress_pct:12.5,workers:2,machines:0,observations:' =1+1'},
+ {contractor_id:'b-id',contractor_name:'Otra',activity_name:'Otro trabajo'}
+]}],[{id:'a',name:'Obra A'}],'a-id');
+assert(csv.startsWith('\ufeff'));
+assert(csv.includes('"Montaje; ""A""";"Áridos";"12,5";"2";"0"'));
+assert(csv.includes("' =1+1"));
+assert(!csv.includes('Otro trabajo'));
+assert(context.TCReportHistory.csv(records,[{id:'a',name:'Obra A'}]).includes('Intermedia'));
 (async()=>{
 let pending=context.openFollowup();context.selectSection('tasks');context.mode='tasks';node('content').innerHTML='Tareas';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Tareas');assert.equal(context.DAILY_REPORTS.length,0);
 pending=context.openFollowup();const obsolete=resolveRead;let latest=context.openFollowup();resolveRead(records);await latest;obsolete([]);await pending;assert.equal(context.DAILY_REPORTS.length,4);
