@@ -433,6 +433,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
   const fromProgress=await page.evaluate(async ({work,company})=>(await readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company))[0],{work:noGanttWork,company:companyId});
   assert.equal(fromProgress.notes,'Anotado desde Control de Avance');
+  await page.locator('#ecCompanyNew').click();
+  await page.fill('#controlNotes','Borrador de asignación QA');
+  await page.fill('#controlEntry','2026-12-18');
+  await page.locator('#controlNewCompany').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Borrador de asignación QA');
+  await page.locator('#controlNewCompany').click();
+  await page.fill('#contractorName','Proveedor contextual QA');
+  await page.getByRole('button',{name:'Guardar contacto',exact:true}).click();
+  await page.locator('#controlProvider').waitFor();
+  assert.equal(await page.locator('#controlProvider option:checked').innerText(),'Proveedor contextual QA');
+  assert.equal(await page.locator('#controlRowWork').inputValue(),noGanttWork);
+  assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-18');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Borrador de asignación QA');
+  const contextualCompany=await page.locator('#controlProvider').inputValue();
+  const contextualAssignments=()=>page.evaluate(async ({work,company})=>readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company),{work:noGanttWork,company:contextualCompany});
+  assert.equal((await contextualAssignments()).length,0);
+  await page.locator('#controlSave').click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Proveedor contextual QA',exact:true}).waitFor();
+  const contextualRows=await contextualAssignments();
+  assert.equal(contextualRows.length,1);
+  assert.equal(contextualRows[0].notes,'Borrador de asignación QA');
   await page.locator('#closeTask').click();
 
 

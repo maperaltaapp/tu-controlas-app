@@ -914,10 +914,15 @@ function showCapacityOverride(conflicts,review,payload,previous,active,reason=''
 }
 async function persistPlan(){document.querySelectorAll('#taskDialog button').forEach(b=>b.disabled=true);try{const removing=!!planPayload.remove_activity;const payload=removing?{...planPayload,new_phases:gHydrate(planPayload.new_phases)}:planPayload;await eliteRequest('/rest/v1/rpc/'+(removing?'elite_remove_gantt_activity':'elite_save_plan'),{method:'POST',body:JSON.stringify(payload)});closeTaskDialog();await load();openPlanning(planningWork);statusMessage('Planificación guardada.')}finally{document.querySelectorAll('#taskDialog button').forEach(b=>b.disabled=false)}}
 function openContractorDirectory(workId=null){if(workId)checkWorkId=workId;return tcSupplierTab('registry')}
-function editContractor(id){const c=CONTRACTORS.find(c=>c.id===id)||{name:'',kind:'subcontractor',trade:'',email:'',phone:'',capacity:'',notes:''};dialogForm(`<form id="contractorForm"><div class="top"><h2>${id?'Editar empresa':'Nueva empresa'}</h2><button id="closeTask" type="button" class="light">✕</button></div><label>Nombre<input id="contractorName" required maxlength="160" value="${esc(c.name)}"></label><label>Tipo<select id="contractorKind">${fieldOptions({subcontractor:'Subcontrata',supplier:'Proveedor'},c.kind)}</select></label><label>Actividad / suministro<input id="contractorTrade" value="${esc(c.trade)}"></label><label>Correo<input id="contractorEmail" type="email" value="${esc(c.email)}"></label><label>Teléfono<input id="contractorPhone" type="tel" value="${esc(c.phone)}"></label><label>Notas<textarea id="contractorNotes">${esc(c.notes)}</textarea></label><div id="planningError" class="status err" role="status"></div><div class="form-actions"><button class="dark">Guardar contacto</button>${id?`<button type="button" class="light" id="companyIncidents">Incidencias</button><button type="button" class="light" id="companyCatalog">Catálogo</button><button type="button" class="light" id="companyArchive">${c.archived_at?'Restaurar empresa':'Retirar empresa'}</button>`:''}</div></form>`);
+function editContractor(id,{onSaved=null,onCancel=null}={}){const c=CONTRACTORS.find(c=>c.id===id)||{name:'',kind:'subcontractor',trade:'',email:'',phone:'',capacity:'',notes:''};const dialog=dialogForm(`<form id="contractorForm"><div class="top"><h2>${id?'Editar empresa':'Nueva empresa'}</h2><button id="closeTask" type="button" class="light">✕</button></div><label>Nombre<input id="contractorName" required maxlength="160" value="${esc(c.name)}"></label><label>Tipo<select id="contractorKind">${fieldOptions({subcontractor:'Subcontrata',supplier:'Proveedor'},c.kind)}</select></label><label>Actividad / suministro<input id="contractorTrade" value="${esc(c.trade)}"></label><label>Correo<input id="contractorEmail" type="email" value="${esc(c.email)}"></label><label>Teléfono<input id="contractorPhone" type="tel" value="${esc(c.phone)}"></label><label>Notas<textarea id="contractorNotes">${esc(c.notes)}</textarea></label><div id="planningError" class="status err" role="status"></div><div class="form-actions"><button class="dark">Guardar contacto</button>${id?`<button type="button" class="light" id="companyIncidents">Incidencias</button><button type="button" class="light" id="companyCatalog">Catálogo</button><button type="button" class="light" id="companyArchive">${c.archived_at?'Restaurar empresa':'Retirar empresa'}</button>`:''}</div></form>`);
  if(id){
   $('companyIncidents').onclick=()=>tcOpenCompanyIncidents(id);
   $('companyCatalog').onclick=()=>tcOpenCompanyCatalog(id);
+ }
+ if(onCancel){
+  const cancel=()=>{if(!$('contractorForm').querySelector('button.dark').disabled)onCancel()};
+  $('closeTask').onclick=cancel;
+  dialog.addEventListener('cancel',event=>{event.preventDefault();event.stopImmediatePropagation();cancel()},{capture:true});
  }
  if(!id&&typeof tcCompanyContact==='function')tcCompanyContact($('contractorForm'));
  const newId=id||crypto.randomUUID();
@@ -934,7 +939,7 @@ function editContractor(id){const c=CONTRACTORS.find(c=>c.id===id)||{name:'',kin
    if(!current())return;
    if(rows?.length!==1||rows[0].id!==newId)throw Error('No se pudo confirmar el guardado. Actualiza el registro.');
    CONTRACTORS=CONTRACTORS.filter(row=>row.id!==newId).concat(rows[0]);
-   closeTaskDialog();openContractorDirectory(planningWork);statusMessage('Empresa guardada.');
+   closeTaskDialog();if(onSaved)onSaved(rows[0]);else openContractorDirectory(planningWork);statusMessage('Empresa guardada.');
   }catch(e){if(current())planningError(e.message)}finally{if(current()){button.disabled=false;if(archive)archive.disabled=false}}
  };
 
@@ -1047,7 +1052,7 @@ openFollowup=function(...args){selectSection('followup');return navFollowup(...a
 function openTaskForDay(date){openTaskForm();$('ownDue').value=date+'T09:00';refreshReminderSummary();$('ownTitle').focus()}
 function calendarDayTap(event,date){if(event.target.closest('button,a,input,summary,details'))return;openTaskForDay(date)}
 
-editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activityId='',onSaved=null,onBack=null,allowDelete=true}={}){const c=WORK_CONTRACTORS.find(c=>c.id===id)||{work_id:workId,contractor_id:companyId||'',entry_date:'',notes:''},newId=crypto.randomUUID();dialogForm(`<form id="controlRowForm"><div class="top"><h2>${id?'Editar selección':'Añadir al control'}</h2><button id="closeTask" type="button" class="light">✕</button></div>${!id?`<label>Obra<select id="controlRowWork" required><option value="">Elige obra</option>${NATIVE_WORKS.filter(w=>!w.archived_at).map(w=>`<option value="${w.id}" ${w.id===c.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>`:''}<label>Proveedor / subcontrata<select id="controlProvider" required><option value="">Selecciona del registro</option>${CONTRACTORS.filter(p=>!p.archived_at||p.id===c.contractor_id).map(p=>`<option value="${p.id}" ${p.id===c.contractor_id?'selected':''}>${esc(p.name)}${p.trade?' · '+esc(p.trade):''}</option>`).join('')}</select></label><button type="button" class="light" onclick="editContractor()">+ Crear en el registro</button><label id="controlActivityLabel" hidden>Actividad del Gantt<select id="controlActivity"></select></label><label id="controlConceptLabel" hidden>Concepto<select id="controlConcept"></select></label><div class="form-pair"><label>Entrada prevista<input id="controlEntry" type="date" value="${esc(String(c.entry_date||'').slice(0,10))}"></label><label id="controlEndLabel" hidden>Fin previsto<input id="controlEnd" type="date" max="2100-12-31"></label></div><label id="controlQuantityLabel" hidden><span id="controlQuantityText">Cantidad prevista</span><input id="controlQuantity" type="number" min="0.001" max="999999999.999" step="0.001"></label><label>Observaciones<textarea id="controlNotes" maxlength="5000">${esc(c.notes||'')}</textarea></label><div id="controlFormError" class="status err" role="status"></div><div class="form-actions"><button class="dark" id="controlSave">Guardar</button>${id&&allowDelete?'<button type="button" class="light" id="controlDelete">Eliminar fila</button>':''}</div></form>`);
+editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activityId='',onSaved=null,onBack=null,allowDelete=true,draft=null}={}){const c=WORK_CONTRACTORS.find(c=>c.id===id)||{work_id:workId,contractor_id:companyId||'',entry_date:'',notes:''},newId=crypto.randomUUID();dialogForm(`<form id="controlRowForm"><div class="top"><h2>${id?'Editar selección':'Añadir al control'}</h2><button id="closeTask" type="button" class="light">✕</button></div>${!id?`<label>Obra<select id="controlRowWork" required><option value="">Elige obra</option>${NATIVE_WORKS.filter(w=>!w.archived_at).map(w=>`<option value="${w.id}" ${w.id===c.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>`:''}<label>Proveedor / subcontrata<select id="controlProvider" required><option value="">Selecciona del registro</option>${CONTRACTORS.filter(p=>!p.archived_at||p.id===c.contractor_id).map(p=>`<option value="${p.id}" ${p.id===c.contractor_id?'selected':''}>${esc(p.name)}${p.trade?' · '+esc(p.trade):''}</option>`).join('')}</select></label><button type="button" class="light" id="controlNewCompany">+ Crear en el registro</button><label id="controlActivityLabel" hidden>Actividad del Gantt<select id="controlActivity"></select></label><label id="controlConceptLabel" hidden>Concepto<select id="controlConcept"></select></label><div class="form-pair"><label>Entrada prevista<input id="controlEntry" type="date" value="${esc(String(c.entry_date||'').slice(0,10))}"></label><label id="controlEndLabel" hidden>Fin previsto<input id="controlEnd" type="date" max="2100-12-31"></label></div><label id="controlQuantityLabel" hidden><span id="controlQuantityText">Cantidad prevista</span><input id="controlQuantity" type="number" min="0.001" max="999999999.999" step="0.001"></label><label>Observaciones<textarea id="controlNotes" maxlength="5000">${esc(c.notes||'')}</textarea></label><div id="controlFormError" class="status err" role="status"></div><div class="form-actions"><button class="dark" id="controlSave">Guardar</button>${id&&allowDelete?'<button type="button" class="light" id="controlDelete">Eliminar fila</button>':''}</div></form>`);
  const form=$('controlRowForm'),button=$('controlSave'),epoch=sessionEpoch,owner=session?.user?.id;
  const live=()=>!!owner&&session?.user?.id===owner&&sessionEpoch===epoch&&$('controlRowForm')===form;
  if(onBack)$('closeTask').onclick=()=>{if(live()&&!button.disabled)onBack()};
@@ -1055,7 +1060,13 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
  const activity=$('controlActivity');
  const provider=$('controlProvider'),concept=$('controlConcept'),entry=$('controlEntry'),end=$('controlEnd'),quantity=$('controlQuantity');
  const originalEntry=String(c.entry_date||'').slice(0,10),originalEnd=String(c.planned_end||'').slice(0,10);
- end.value=originalEnd;quantity.value=c.planned_quantity??'';
+ if(draft){
+  if(workField)workField.value=draft.workId;
+  provider.value=draft.companyId;
+  entry.value=draft.entry;
+  $('controlNotes').value=draft.notes;
+ }
+ end.value=draft?.end??originalEnd;quantity.value=draft?.quantity??c.planned_quantity??'';
  function selectedConcept(){
   if(!concept.value)return null;
   if(provider.value===c.contractor_id&&concept.value===c.concept_id)return {name:c.concept_name,unit:c.concept_unit};
@@ -1084,9 +1095,15 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
   activity.value=choices.some(item=>item.id===selected)?selected:'';
   $('controlActivityLabel').hidden=!choices.length;activity.disabled=!choices.length;
  }
- loadActivities(activityId||c.activity_id||'');
+ loadActivities(draft?.activityId??(activityId||c.activity_id||''));
  workField?.addEventListener('change',()=>loadActivities());
- loadConcepts(c.concept_id||'');
+ loadConcepts(draft?.conceptId??c.concept_id??'');
+ $('controlNewCompany').onclick=()=>{
+  if(!live()||button.disabled)return;
+  const fields={workId:workField?.value??c.work_id,companyId:provider.value,activityId:activity.value,entry:entry.value,end:end.value,quantity:quantity.value,conceptId:concept.value,notes:$('controlNotes').value};
+  const restore=values=>{if(session?.user?.id===owner&&sessionEpoch===epoch)editWorkContractor(id,companyId,{workId,activityId,onSaved,onBack,allowDelete,draft:values})};
+  editContractor(null,{onCancel:()=>restore(fields),onSaved:company=>restore({...fields,companyId:company.id,conceptId:'',quantity:'',end:''})});
+ };
  provider.addEventListener('change',()=>{quantity.value='';end.value='';loadConcepts()});
  concept.addEventListener('change',()=>{quantity.value='';end.value='';updateResourceFields()});
  entry.addEventListener('change',updateResourceFields);
