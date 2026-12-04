@@ -139,6 +139,7 @@ function entryPage(data){
  const rows=f.rows.map(r=>`<tr><th scope="row">${escape(r.name)}</th><td>${inputCell(data,'budget',r.id,r.budget,r.name)}</td><td>${inputCell(data,'actual',r.id,r.actual,r.name)}</td></tr>`).join('');
  const report=data.work.execution_state==='execution'&&!data.work.archived_at?'<button type="button" id="ecReport" class="light">Registrar parte de avance</button>':'';
  return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle"><h2 id="ecEntryTitle">Ingreso de datos</h2>
+  ${data.demo?'':'<div class="ec-entry-actions"><button type="button" id="ecCompanies" class="light">Empresas asignadas</button></div>'}
   <fieldset id="ecEntryFields"${data.demo||data.entriesError||data.forecastError?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
   <div class="ec-entry-actions">${report}<button type="button" id="ecMarginEdit" class="light">Costes directos</button>
   <button type="button" id="ecKEdit" class="light">Configurar K</button><button type="button" id="ecWeightsEdit" class="light"${f.rows.length?'':' disabled'}>Ajustar pesos</button>
@@ -149,6 +150,30 @@ function entryPage(data){
   <h3>Contrato y certificación</h3><div class="ec-contract-fields"><label>Importe contratado (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div>
   </fieldset><p id="ecCellStatus" role="status" aria-live="polite"></p></section>`;
 }
+async function openWorkCompanies(view){
+ if(!validView(view)||view.data.demo)return;
+ const work=view.data.work;
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Empresas asignadas</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><p class="small">${escape(work.name)}</p><div id="ecCompanyList" role="status">Cargando empresas…</div>${work.archived_at?'':'<button id="ecCompanyNew" type="button" class="dark" disabled>+ Asignar empresa</button>'}</div>`);
+ const current=()=>dialog.isConnected&&validView(view);
+ const list=dialog.querySelector('#ecCompanyList'),add=dialog.querySelector('#ecCompanyNew');
+ const reopen=()=>openWorkCompanies(view);
+ const edit=id=>{if(current())editWorkContractor(id,null,{workId:view.id,onSaved:reopen,onBack:reopen,allowDelete:false})};
+ try{
+  const rows=await readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(view.id)+'&order=created_at.asc,id.asc');
+  if(!current())return;
+  WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==view.id).concat(rows);
+  const groups=new Map();
+  for(const row of rows){
+   const key=row.contractor_id||row.id;
+   if(!groups.has(key))groups.set(key,{name:row.name,rows:[]});
+   groups.get(key).rows.push(row);
+  }
+  const summary=row=>[row.concept_name,row.activity_name,row.planned_quantity!=null?row.planned_quantity+' '+row.concept_unit:''].filter(Boolean).join(' · ')||'Asignación general a obra';
+  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>work.archived_at?`<p>${escape(summary(row))}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${escape(summary(row))}</button>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
+  list.querySelectorAll('[data-ec-assignment]').forEach(button=>button.onclick=()=>edit(button.dataset.ecAssignment));
+  if(add){add.disabled=false;add.onclick=()=>edit(null)}
+ }catch(error){if(current())list.textContent='No se pudieron cargar las empresas de la obra. '+error.message}
+}
 function showPage(view,page,focus=false){
  if(!validView(view))return;
  view.page=page;
@@ -157,6 +182,7 @@ function showPage(view,page,focus=false){
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
  if(entry)body.innerHTML=entryPage(data);else renderSummary(body,data);
  if(focus){const title=body.querySelector('h2');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
+ if(entry&&$('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
  if(!entry||data.demo||data.entriesError||data.forecastError)return;
  $('ecMarginEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts);
  $('ecKEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts,'k_setting');

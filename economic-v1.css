@@ -102,3 +102,6 @@
 .ec-weight-legacy-toolbar button {font-size:12px;padding:8px 10px;width:auto;min-width:0}
 .ec-weight-legacy-toolbar small {color:#526879;font-size:12px;font-variant-numeric:tabular-nums}
 @media(max-width:600px){.ec-weight-legacy-toolbar button{width:100%}.ec-weight-legacy-toolbar small{width:100%}}
+
+.ec-company-group h3{margin:8px 0 0;font-size:15px;overflow-wrap:anywhere;}
+.ec-company-group .tc-catalog-list button{text-align:start;overflow-wrap:anywhere;}
