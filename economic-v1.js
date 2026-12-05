@@ -13,12 +13,18 @@ function scheduleFraction(calendar,rows){
  if(calendar&&root.TCWorkCalendar&&end-start<=3660){
   for(let n=start;n<=end;n++)counts.push(counts.at(-1)+Number(root.TCWorkCalendar.working(iso(n),calendar)));
  }
- const index=n=>counts.length>1?counts[n-start]:n;
+ const index=n=>counts.length>1?counts[n-start]:n,bounds=new Map(),datesIndex=new Map();
  return (row,date)=>{
   if(date<row.start)return 0;
-  const first=index(day(row.start)),duration=index(day(row.end)+1)-first;
+  if(!bounds.has(row)){
+   const first=index(day(row.start));
+   bounds.set(row,{first,duration:index(day(row.end)+1)-first});
+  }
+  const {first,duration}=bounds.get(row);
   if(!duration)return NaN;
-  return date>=row.end?1:(index(day(date)+1)-first)/duration;
+  if(date>=row.end)return 1;
+  if(!datesIndex.has(date))datesIndex.set(date,index(day(date)+1));
+  return (datesIndex.get(date)-first)/duration;
  };
 }
 function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
