@@ -31,6 +31,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('.gv-planned').count(),0);
   await plannedToggle.click();
   assert(await page.locator('.gv-planned').count()>0);
+  await plannedToggle.click();
+  await page.locator('#gvCloseCompare').click();
+  assert.equal(await page.locator('.gv-reference-menu').getAttribute('open'),null);
+  assert(await page.locator('.gv-planned').count()>0,'Leaving comparison restores the previous reference visibility');
   assert.equal(await page.locator('.g-grid-row .g-name b').first().evaluate(el=>getComputedStyle(el).userSelect),'none');
   await page.setViewportSize({width:390,height:900});
   const headerHeight=await page.locator('.elite-header').evaluate(el=>el.offsetHeight);

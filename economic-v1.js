@@ -59,6 +59,21 @@ const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(n);
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
+function approximatePlan(points){
+ const values=points.filter(p=>Number.isFinite(p.planned));
+ if(values.length<3)return values;
+ const radius=Math.min(30,Math.max(2,Math.round(values.length/10)));
+ const smoothed=values.map((p,i)=>{
+  let sum=0,weight=0;
+  for(let offset=-radius;offset<=radius;offset++){
+   const k=radius+1-Math.abs(offset);
+   sum+=values[Math.max(0,Math.min(values.length-1,i+offset))].planned*k;weight+=k;
+  }
+  return {...p,planned:sum/weight};
+ });
+ const first=values[0].planned,last=values.at(-1).planned,lo=smoothed[0].planned,span=smoothed.at(-1).planned-lo;
+ return smoothed.map(p=>({...p,planned:span>0?first+(p.planned-lo)/span*(last-first):p.planned}));
+}
 function graph(data,amountScale=null){
  const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
@@ -93,7 +108,7 @@ function graph(data,amountScale=null){
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
  for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
   if(kind==='real'&&amountScale===null)continue;
-  svg+=`<path d="${path(kind)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  svg+=`<path d="${path(kind,kind==='planned'&&amountScale!==null?approximatePlan(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
  if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
  svg+='</svg>';
@@ -105,7 +120,7 @@ function graph(data,amountScale=null){
  }
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph};
+if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib)throw Error('Falta el módulo de previsiones económicas o pesos');
@@ -148,7 +163,7 @@ function costCard(data,margin){
  const chart=hasPlan||actual.size||final!==null?graph({points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),trend:[]},max):'';
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
  <dl class="ec-lead-values"><div><dt>Real registrado</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
- ${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
+ ${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
  <p class="ec-source">${final!==null?'Previsión a '+workDateLabel(end)+' · '+euro(final)+' · Sin reparto intermedio':'Sin previsión de coste con fecha de fin'}</p></section>`;
 }
 function comparison(title,values,format){
@@ -491,5 +506,5 @@ function importDialog(info,plan){
 detail=function(id){show(id)};
 root.tcEconomyPrueba=()=>show(DEMO);root.tcOpenEconomy=(id,page)=>show(id||NATIVE_WORKS.find(w=>!w.archived_at&&w.execution_state==='execution')?.id||NATIVE_WORKS.find(w=>!w.archived_at)?.id||DEMO,page);
 const menu=document.getElementById('eliteMenu');if(menu&&!menu.querySelector('#ecPrueba')){const button=document.createElement('button');button.id='ecPrueba';button.textContent='Control de Avance · Prueba';button.type='button';button.onclick=()=>{menu.hidden=true;show(DEMO)};menu.append(button)}
-return {DEMO,physical,planned,curve,finance,example,graph};
+return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan};
 });
