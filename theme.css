@@ -275,3 +275,5 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 #app .ec-card :is(span,strong,summary){font-size:var(--tc-text)}
 #app .ec-card :is(.ec-source,.ec-source span,.ec-legend span){font-size:var(--tc-caption)}
 #app .calendar-panel :is(.day-more summary,.day-more span,.milestone-more summary,.milestone-more span,.task-date){font-size:var(--tc-caption)}
+#app .home-group h2 span{font-size:var(--tc-caption)}
+#app .ec-card dd{font-size:var(--tc-text)}
