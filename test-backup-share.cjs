@@ -1,0 +1,22 @@
+const assert=require('node:assert/strict'),{parseHTML}=require('linkedom'),S=require('./backup-share.js');
+(async()=>{
+ const {document}=parseHTML('<html><body><div id="host"></div></body></html>'),host=document.getElementById('host');
+ const json='{"owner_id":"A","tables":{"elite_works":[{"name":"Datos privados 🔒 Ñ"}]}}',blob=new Blob([json],{type:'application/json'});
+ let shared=[],current=true;
+ const nav={canShare:({files})=>files[0].name.endsWith('.json'),share:async data=>shared.push(data)};
+ const guard=()=>{if(!current)throw Error('Stale account')};
+ assert(S.mount(host,{blob,filename:'backup.json'},{guard,nav}));assert.equal(shared.length,0,'Rendering never transmits the copy');
+ await host.querySelector('button').onclick();
+ assert.equal(shared.length,1);assert.equal(shared[0].files[0].name,'backup.json');assert.equal(await shared[0].files[0].text(),json,'The verified bytes are preserved');
+ current=false;await host.querySelector('button').onclick();assert.equal(shared.length,1,'A previous account cannot share after switching');
+ current=true;
+ assert.equal(S.mount(host,{blob,filename:'backup.json'},{guard,nav:{canShare:()=>false,share(){throw Error('Unexpected')}}}),false);
+ assert.equal(host.querySelector('button'),null,'Unsupported file sharing keeps download as the available route');
+ assert(S.mount(host,{blob,filename:'backup.json'},{guard,nav:{canShare:()=>true,share:async()=>{const e=new Error();e.name='AbortError';throw e}}}));
+ await host.querySelector('button').onclick();assert.match(host.querySelector('p').textContent,/cancelado/);
+ let resolve,calls=0;
+ S.mount(host,{blob,filename:'backup.json'},{guard,nav:{canShare:()=>true,share:()=>{calls++;return new Promise(r=>resolve=r)}}});
+ const first=host.querySelector('button').onclick();await host.querySelector('button').onclick();assert.equal(calls,1);
+ current=false;resolve();await first;assert(!host.querySelector('p').textContent.includes('Se abrió'),'A late response does not update another account view');
+ console.log('PASS: user-initiated file sharing preserves backup bytes, respects account changes, cancellation and unsupported browsers, and prevents duplicate sharing.');
+})().catch(error=>{console.error(error);process.exitCode=1});
