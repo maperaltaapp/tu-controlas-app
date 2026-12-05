@@ -253,3 +253,9 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 #app .tc-nav button span{font-size:12px}
 #app .tc-work-progress{white-space:normal}
 #app .tc-work-price:has([data-price]:empty){display:none}
+
+#gWorkCalendar svg{display:none;width:18px;height:18px}
+@media(max-width:380px){#app #gWorkCalendar{display:inline-flex;align-items:center}#gWorkCalendar svg{display:block}#gWorkCalendar span{display:none}}
+#app .tc-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+#app .tc-nav button{width:100%;max-width:none;min-width:0;padding-inline:1px;font-weight:500}
+#app .tc-nav button span{overflow-wrap:normal;word-break:normal;white-space:normal}
