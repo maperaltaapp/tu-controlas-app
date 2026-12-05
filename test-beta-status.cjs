@@ -1,0 +1,23 @@
+const assert=require('node:assert/strict'),{parseHTML}=require('linkedom'),{webcrypto}=require('node:crypto'),B=require('./beta-status.js');
+(async()=>{
+ const {document}=parseHTML('<html><head><style>body{color:black}</style><script src="app.js?v=1"></script></head><body><p>Datos privados de una obra</p><input value="password"><section id="host"></section></body></html>');
+ const before=await B.interfaceReference(document,webcrypto);
+ document.querySelector('p').textContent='Otra cuenta y otra obra';
+ assert.equal(await B.interfaceReference(document,webcrypto),before,'Work content and typed input do not change the report reference');
+ document.querySelector('script').setAttribute('src','app.js?v=2');
+ assert.notEqual(await B.interfaceReference(document,webcrypto),before,'A loaded code reference change is visible');
+ const host=document.getElementById('host');let copied='';
+ await B.mount(host,{doc:document,cryptoApi:webcrypto,nav:{userAgent:'Test Browser',clipboard:{writeText:async text=>copied=text}},guard:()=>true});
+ await host.querySelector('button').onclick();
+ assert.match(copied,/TU CONTROLAS · Beta/);assert.match(copied,/Test Browser/);
+ assert(!/password|Datos privados|Otra cuenta|app\.js/.test(copied),'Report excludes form values, works and source URLs');
+ await B.mount(host,{doc:document,cryptoApi:webcrypto,nav:{},guard:()=>true});
+ await host.querySelector('button').onclick();
+ assert.equal(host.querySelector('textarea').hidden,false,'Denied clipboard access gives a manual copy fallback');
+ assert.match(host.querySelector('textarea').value,/TU CONTROLAS · Beta/);
+ let release;const cryptoDelayed={subtle:{digest:()=>new Promise(resolve=>release=resolve)}};
+ let valid=true;const delayed=B.mount(host,{doc:document,cryptoApi:cryptoDelayed,guard:()=>valid});valid=false;
+ release(new Uint8Array(32));await delayed;
+ assert.equal(host.querySelector('button').disabled,true,'An old settings view receives no late update');
+ console.log('PASS: beta reference follows loaded source, excludes private data, supports clipboard fallback and ignores stale views.');
+})().catch(error=>{console.error(error);process.exitCode=1});
