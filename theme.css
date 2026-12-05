@@ -259,3 +259,19 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 #app .tc-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 #app .tc-nav button{width:100%;max-width:none;min-width:0;padding-inline:1px;font-weight:500}
 #app .tc-nav button span{overflow-wrap:normal;word-break:normal;white-space:normal}
+/* Complete the common type scale in the legacy component captions. */
+#app .home-count span,#app .home-count strong{font-size:var(--tc-text)}
+#app .home-work{font-size:var(--tc-caption)}
+#app .g-table-head span,#app .g-axis span,#app .tc-row-progress span{font-size:var(--tc-caption)}
+#app .ec-card h2{font-size:var(--tc-heading)}
+#app .ec-cutoff,#app .ec-cutoff time,#app .ec-demo-label{font-size:var(--tc-caption)}
+#app .ec-panel summary,#app .ec-card summary,#app .ec-more summary{font-size:var(--tc-text)}
+#app .ec-metric strong,#app .ec-lead-values dd{font-size:var(--tc-text)}
+#app .compare-bars b{font-size:var(--tc-caption)}
+#app .ec-entry legend{font-size:var(--tc-text)}
+#app .calendar-panel :is(.calhead b,.event span,.event b,.task-board,.calendar-overflow summary,.calendar-key span,.milestone){font-size:var(--tc-caption)}
+#app .calendar-panel .calendar-caption>span{font-size:var(--tc-caption)}
+#app .home-date span{font-size:var(--tc-caption)}
+#app .ec-card :is(span,strong,summary){font-size:var(--tc-text)}
+#app .ec-card :is(.ec-source,.ec-source span,.ec-legend span){font-size:var(--tc-caption)}
+#app .calendar-panel :is(.day-more summary,.day-more span,.milestone-more summary,.milestone-more span,.task-date){font-size:var(--tc-caption)}
