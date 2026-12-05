@@ -12,6 +12,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const page=await browser.newPage({viewport:{width:1366,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
+  const menus=await page.evaluate(()=>{
+   const fire=el=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});el.dispatchEvent(e);return e.defaultPrevented};
+   const board=document.querySelector('.g-board'),name=board.querySelector('.g-name b'),bar=board.querySelector('.g-bar');
+   const result={name:fire(name),bar:fire(bar),outside:fire(document.querySelector('.elite-header'))};
+   for(const [key,tag,type] of [['date','input','date'],['text','input','text'],['range','input','range'],['textarea','textarea'],['editable','span']]){const el=document.createElement(tag);if(type)el.type=type;if(key==='editable')el.contentEditable='true';board.append(el);result[key]=fire(el);el.remove()}
+   return result;
+  });
+  assert.deepEqual(menus,{name:true,bar:true,outside:false,date:false,text:false,range:true,textarea:false,editable:false},'Board suppresses native search without blocking text/date editing or other tools');
+
   await page.evaluate(async()=>{const rows=gHydrate(gRows());for(const row of rows)row.contractor_id=null;await gCommit(rows,{reschedule:false,reason:'QA: prueba aislada sin asignaciones'})});
   const operational=await page.evaluate(()=>JSON.stringify(planOf(G2.work).phases));
   async function approve(){await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Sin costes vinculados');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));}
