@@ -499,14 +499,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();
   await page.locator('#ecWorkEdit').click();
   await page.locator('#workName').fill('Obra editada desde ingreso QA');
+  await page.locator('#workNumber').fill('02608');
+  await page.locator('#workLocation').fill('Museros, Valencia');
+  await page.locator('#workAddress').fill('Calle de prueba 1, Museros');
+  const mapHref=await page.locator('#workMap').getAttribute('href');
+  assert.equal(new URL(mapHref).searchParams.get('query'),'Calle de prueba 1, Museros');
+
   await page.locator('#workForm button.dark').click();
   await page.waitForFunction(()=>!document.querySelector('#workForm'));
+  await page.locator('#portfolioQuery').fill('02608');
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('#portfolioQuery').fill('museros');
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.locator('#portfolioQuery').fill('editada desde ingreso');
   assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.locator('.tc-work-name:visible').click();
   await page.locator('#ecEntryToggle').click();
   await page.locator('#ecWorkEdit').click();
   assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');
+  assert.equal(await page.locator('#workNumber').inputValue(),'02608');
+  assert.equal(await page.locator('#workLocation').inputValue(),'Museros, Valencia');
+  assert.equal(await page.locator('#workAddress').inputValue(),'Calle de prueba 1, Museros');
+
   await page.locator('#closeTask').click();
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}

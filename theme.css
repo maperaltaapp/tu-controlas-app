@@ -277,3 +277,7 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 #app .calendar-panel :is(.day-more summary,.day-more span,.milestone-more summary,.milestone-more span,.task-date){font-size:var(--tc-caption)}
 #app .home-group h2 span{font-size:var(--tc-caption)}
 #app .ec-card dd{font-size:var(--tc-text)}
+
+#app .tc-work-location{display:block;color:var(--tc-muted);font-size:var(--tc-caption);overflow-wrap:anywhere}
+.work-map-link{display:inline-block;margin:4px 0 10px;color:#19567f;font-size:14px;min-height:32px}
+.work-map-link[hidden]{display:none}

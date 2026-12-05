@@ -229,6 +229,12 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  // Work exceptions are chosen visually, while the proposal remains uncommitted.
  run(`tcEditWorkCalendar('${id}')`);assert(document.getElementById('wcExceptions').querySelector('[data-wc-day="2026-11-07"]'));assert(document.getElementById('wcDayEditor').hidden);document.querySelector('[data-wc-day="2026-11-07"]').onclick();assert.equal(document.getElementById('wcDate').value,'2026-11-07');assert.equal(document.getElementById('wcWorking').value,'true');document.getElementById('wcAdd').onclick();assert(document.querySelector('[data-wc-day="2026-11-07"]').classList.contains('is-exception'));assert.equal(document.querySelector('[data-wc-day="2026-11-07"]').dataset.working,'true');document.getElementById('wcPreview').onclick();assert.equal(document.getElementById('wcSave').disabled,false);assert(document.getElementById('wcReasonRow').hidden);assert.equal(run('WORK_PLANS[0].revision'),1);
  run('closeTaskDialog()');
+ // Optional details preserve other work settings, including when a stale revision is rejected.
+ run("NATIVE_WORKS[0].workspace_layout={...(NATIVE_WORKS[0].workspace_layout||{}),qa_marker:'conservar'};refreshWorkFiles=()=>{}");
+ run(`openWorkForm('${id}')`);el('workNumber').value='02608';el('workLocation').value='Museros';el('workAddress').value='Calle de prueba 1';
+ ctx.eliteRequest=async(path,opts)=>{assert(path.includes('updated_at=eq.'));const body=JSON.parse(opts.body);assert.equal(body.workspace_layout.qa_marker,'conservar');assert.deepEqual(body.workspace_layout.work_details,{number:'02608',location:'Museros',address:'Calle de prueba 1'});return []};
+ await el('workForm').onsubmit({preventDefault(){},submitter:el('workForm').querySelector('button.dark')});
+ assert.match(el('ownFormStatus').textContent,/La obra cambió/);assert(el('workForm'));run('closeTaskDialog()');
  // A detached work form cannot create or edit a work under another account.
  ctx.eliteRequest=async()=>[];run("refreshWorkFiles=()=>{};openWorkForm()");const oldWorkForm=el('workForm');
  run("sessionEpoch++;session={access_token:'B',user:{id:'B'}}");let staleWorkWrites=0;ctx.eliteRequest=async()=>{staleWorkWrites++;return []};
