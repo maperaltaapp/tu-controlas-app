@@ -281,3 +281,8 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 #app .tc-work-location{display:block;color:var(--tc-muted);font-size:var(--tc-caption);overflow-wrap:anywhere}
 .work-map-link{display:inline-block;margin:4px 0 10px;color:#19567f;font-size:14px;min-height:32px}
 .work-map-link[hidden]{display:none}
+
+.work-document-editor{margin:12px 0;padding:10px;border:1px solid var(--line);border-radius:6px}
+.work-document-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:7px 0}
+.work-document-row a,.work-document-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.work-document-row button{flex:none}
