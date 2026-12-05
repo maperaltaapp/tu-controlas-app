@@ -7,9 +7,44 @@ const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString()
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
 const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
 function physical(plan,date){const rows=leaves(plan.phases||[]),weight=rows.reduce((a,b)=>a+b.weight,0);if(!rows.length||Math.abs(weight-100)>.01)return null;const measured=rows.map(r=>observed(r,date));if(measured.some(v=>v===null))return null;return measured.reduce((n,v,i)=>n+rows[i].weight*v/100,0)}
-function planned(plan,date){if(!plan.baseline_at)return null;const rows=leaves(plan.baseline||[]),weight=rows.reduce((a,b)=>a+b.weight,0);if(!rows.length||Math.abs(weight-100)>.01)return null;return rows.reduce((n,r)=>n+r.weight*Math.max(0,Math.min(1,(day(date)-day(r.start)+1)/(day(r.end)-day(r.start)+1))),0)}
-function curve(plan,asOf){const rows=[...leaves(plan.phases||[]),...leaves(plan.baseline||[])];if(!rows.length)return {points:[],trend:[]};const from=Math.min(...rows.map(r=>day(r.start))),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));if(!Number.isFinite(from)||!Number.isFinite(to)||to-from>3660)return {points:[],trend:[]};const dates=new Set([iso(from),iso(to),asOf]);const step=Math.max(1,Math.ceil((to-from)/80));for(let n=from;n<=to;n+=step)dates.add(iso(n));for(const r of plan.phases||[])for(const o of r.observations||[])if(o.date<=asOf)dates.add(o.date);
- const points=[...dates].sort().filter(d=>d>=iso(from)&&d<=iso(to)).map(date=>({date,planned:planned(plan,date),real:date<=asOf?physical(plan,date):null}));const measured=points.filter(p=>p.real!==null),last=measured.at(-1),previous=last?measured.findLast(p=>day(last.date)-day(p.date)>=7):null;let trend=[];if(previous&&last.real>=previous.real){const slope=(last.real-previous.real)/(day(last.date)-day(previous.date));const end=Math.min(to,day(last.date)+21);if(end>day(last.date)&&slope>0)trend=[{date:last.date,real:last.real},{date:iso(end),real:Math.min(100,last.real+slope*(end-day(last.date)))}]}return {points,trend};}
+function scheduleFraction(calendar,rows){
+ const dates=rows.flatMap(row=>[day(row.start),day(row.end)]),start=Math.min(...dates),end=Math.max(...dates);
+ const counts=[0];
+ if(calendar&&root.TCWorkCalendar&&end-start<=3660){
+  for(let n=start;n<=end;n++)counts.push(counts.at(-1)+Number(root.TCWorkCalendar.working(iso(n),calendar)));
+ }
+ const index=n=>counts.length>1?counts[n-start]:n;
+ return (row,date)=>{
+  if(date<row.start)return 0;
+  const first=index(day(row.start)),duration=index(day(row.end)+1)-first;
+  if(!duration)return NaN;
+  return date>=row.end?1:(index(day(date)+1)-first)/duration;
+ };
+}
+function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
+ if(!plan.baseline_at||!rows.length||Math.abs(rows.reduce((n,r)=>n+r.weight,0)-100)>.01)return null;
+ fraction=fraction||scheduleFraction(plan.working_calendar,rows);
+ const total=rows.reduce((n,r)=>n+r.weight*fraction(r,date),0);
+ return Number.isFinite(total)?total:null;
+}
+function curve(plan,asOf){
+ const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline];
+ const measured=new Set(actual.flatMap(r=>(r.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100).map(o=>o.date)));
+ const from=Math.min(...rows.map(r=>day(r.start)-1),...Array.from(measured,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
+ const fraction=scheduleFraction(plan.working_calendar,baseline),points=[];
+ if(to-from<=3660)for(let n=from;n<=to;n++){
+  const date=iso(n);
+  points.push({date,planned:planned(plan,date,fraction,baseline),real:measured.has(date)?physical(plan,date):null});
+ }
+ const samples=points.filter(p=>p.real!==null);
+ // Smooth each interior observation towards the local slope, respecting unequal intervals.
+ const trend=samples.length<3?[]:samples.map((p,i)=>{
+  if(!i||i===samples.length-1)return p;
+  const a=samples[i-1],b=samples[i+1],t=(day(p.date)-day(a.date))/(day(b.date)-day(a.date));
+  return {date:p.date,real:(p.real+a.real+(b.real-a.real)*t)/2};
+ });
+ return {points,trend};
+}
 function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entries.filter(e=>e.entry_date<=date&&VALID(Number(e.amount))),sums=(kind,id)=>past.filter(e=>e.kind===kind&&e.activity_id===id),total=a=>a.reduce((s,e)=>s+Number(e.amount),0);const b=rows.map(p=>sums('budget',p.id)),a=rows.map(p=>sums('actual',p.id)),completeB=rows.length>0&&b.every(x=>x.length>0),completeA=rows.length>0&&a.every(x=>x.length>0),baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));const bac=completeB?b.reduce((n,x)=>n+total(x),0):null,ac=completeA?a.reduce((n,x)=>n+total(x),0):null,ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+total(b[i])*measured[i]/100,0):null;let pv=null;if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{const original=baseline.get(p.id);return n+total(b[i])*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)))},0);
  const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;const extra=k=>past.some(e=>e.kind===k)?total(past.filter(e=>e.kind===k)):null;return {bac,ac,ev,pv,cpi,spi,eac,contract:extra('contract'),certified:extra('certified'),rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i].length?total(b[i]):null,actual:a[i].length?total(a[i]):null}))};}
 function example(){
@@ -25,10 +60,24 @@ const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{sty
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
 function graph(data,amountScale=null){
- const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
+ const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
  const x=date=>Number(((day(date)-lo)/Math.max(1,hi-lo)*100).toFixed(3)),y=value=>Number((100-value).toFixed(3));
- const path=kind=>{let result='',connected=false;for(const p of points){if(p[kind]===null){connected=false;continue}result+=(connected?' L':' M')+x(p.date)+' '+y(p[kind]);connected=true}return result.trim()};
+ const path=(kind,source=points)=>{
+  const pts=source.filter(p=>Number.isFinite(p[kind])).map(p=>[x(p.date),y(p[kind])]);
+  if(!pts.length)return '';
+  const slopes=pts.slice(1).map(([u,v],i)=>(v-pts[i][1])/(u-pts[i][0]));
+  const tangent=i=>{
+   const l=slopes[i-1]??slopes[i],r=slopes[i]??l;
+   return l*r>0?2*l*r/(l+r):0;
+  };
+  let line='M'+pts[0].join(' ');
+  for(let i=1;i<pts.length;i++){
+   const [a,b]=pts[i-1],[u,v]=pts[i],h=(u-a)/3;
+   line+=' C'+[a+h,b+tangent(i-1)*h,u-h,v-tangent(i)*h,u,v].map(n=>+n.toFixed(4)).join(' ');
+  }
+  return line;
+ };
  const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curva S de coste planificado y coste real acumulado';
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of [0,25,50,75,100]){
@@ -43,13 +92,16 @@ function graph(data,amountScale=null){
  // Only the line geometry scales. Axis labels keep the same readable size at every width.
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
  for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
+  if(kind==='real'&&amountScale===null)continue;
   svg+=`<path d="${path(kind)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
- if(data.trend.length===2){const [a,b]=data.trend;svg+=`<path d="M${x(a.date)} ${y(a.real)} L${x(b.date)} ${y(b.real)}" stroke="#b9781e" fill="none" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`}
+ if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
  svg+='</svg>';
- for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
-  const last=points.filter(p=>p[kind]!==null).at(-1);
-  if(last)svg+=`<circle cx="${x(last.date)}%" cy="${y(last[kind])}%" r="2.6" fill="${color}"/>`;
+ for(const p of points){
+  for(const [key,color] of [['real','#16835d'],['forecast','#bf610f']]){
+   if(!Number.isFinite(p[key]))continue;
+   svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${color}"><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}</title></circle>`;
+  }
  }
  return svg+'</svg></div>';
 }
@@ -66,13 +118,43 @@ function inputCell(data,kind,activity,value,name='obra'){
  const sources=data.entries.filter(e=>e.kind===kind&&(e.activity_id||null)===(activity||null)),locked=data.demo||sources.some(e=>e.source_name!=='Entrada manual'||e.entry_date>data.date);
  return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
 }
-function moneyCurve(plan,entries,date,baseline){
- if(!baseline)return '<div class="ec-no-graph">Para ver la curva de costes, registra los costes planificados de referencia.</div>';
- const c=curve(plan,date),points=c.points.map(p=>{const f=marginLib.evm(plan,entries,p.date,baseline);return {date:p.date,planned:f.pv,real:p.date<=date?f.ac:null}});
- const available=points.flatMap(p=>[p.planned,p.real]).filter(v=>v!==null),max=Math.max(1,...available);
- return graph({points:points.map(p=>({...p,planned:p.planned===null?null:p.planned/max*100,real:p.real===null?null:p.real/max*100})),trend:[]},max);
+function costCard(data,margin){
+ const {entries,date,plan,forecasts}=data;
+ const original=data.originalPlan||plan;
+ const v0=(original.reference_versions||[]).find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved'&&v.approved_date<=date);
+ const rows=leaves(v0?.phases||original.baseline||[]);
+ const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):marginLib.first(forecasts,'baseline',date);
+ const costs=new Map((initial?.activity_costs||[]).map(c=>[c.activity_id,Number(c.amount)]));
+ const hasPlan=(v0||original.baseline_at)&&rows.length&&costs.size===rows.length&&rows.every(row=>VALID(costs.get(row.id)));
+ const fraction=scheduleFraction(plan.working_calendar,rows);
+ const actual=new Map();
+ for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
+ const end=leaves(plan.phases||[]).map(row=>row.end).sort().at(-1);
+ const final=end>date&&margin.forecast?Number(margin.forecast.total_cost):null;
+ const dates=new Set([...actual.keys(),date]);
+ if(final!==null)dates.add(end);
+ if(hasPlan){
+  const a=Math.min(...rows.map(row=>day(row.start)))-1,b=Math.max(...rows.map(row=>day(row.end)));
+  if(b-a<=3660)for(let d=a;d<=b;d++)dates.add(iso(d));
+ }
+ let sum=0;
+ const points=[...dates].sort().map(d=>{
+  sum+=actual.get(d)||0;
+  return {date:d,planned:hasPlan?rows.reduce((n,row)=>n+costs.get(row.id)*fraction(row,d),0):null,
+   real:actual.has(d)||d===date&&actual.size?sum:null,forecast:d===end?final:null};
+ });
+ const max=Math.max(1,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite));
+ const scale=n=>Number.isFinite(n)?n/max*100:null;
+ const chart=hasPlan||actual.size||final!==null?graph({points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),trend:[]},max):'';
+ return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
+ <dl class="ec-lead-values"><div><dt>Real registrado</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
+ ${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
+ <p class="ec-source">${final!==null?'Previsión a '+workDateLabel(end)+' · '+euro(final)+' · Sin reparto intermedio':'Sin previsión de coste con fecha de fin'}</p></section>`;
 }
-
+function comparison(title,values,format){
+ const min=Math.min(0,...values.filter(Number.isFinite)),max=Math.max(0,...values.filter(Number.isFinite)),span=max-min||1,base=-min/span*100;
+ return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div><b>${v===null?'—':format(v)}</b><div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan','Cierre'][i]}</small></div>`).join('')}</div></section>`;
+}
 function progressCard(data){
  const {plan,date}=data,actual=physical(plan,date),target=planned(plan,date),delta=actual===null||target===null?null:actual-target;
  const rows=leaves(plan.phases||[]),chart=curve(plan,date),measured=rows.filter(r=>observed(r,date)!==null).length;
@@ -82,11 +164,11 @@ function progressCard(data){
  const milestone=(plan.phases||[]).filter(p=>p.milestone&&p.end>=date&&p.activity_status!=='done').sort((a,b)=>a.end.localeCompare(b.end))[0];
  const hasCurve=chart.points.some(p=>p.planned!==null||p.real!==null);
  return `<section class="ec-card ec-progress" aria-labelledby="ecProgressTitle">
-  <h2 id="ecProgressTitle">Avance físico</h2>
+  <h2 id="ecProgressTitle">Avance físico</h2><small class="ec-source">${plan.baseline_at?'Planificación V'+(Number(plan.reference_version)||0):'Sin planificación aprobada'}</small>
   <dl class="ec-lead-values"><div><dt>Real medido</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
   ${gap?`<p class="ec-difference">${gap}</p>`:''}
   ${graph(chart)}
-  ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Previsto</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia estimada</span>':''}</div>`:''}
+  ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Previsto</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia del real</span>':''}</div>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
   ${milestone?`<p class="ec-source">Próximo hito · ${escape(milestone.name)} · ${escape(workDateLabel(milestone.end))}</p>`:''}
  </section>`;
@@ -106,9 +188,7 @@ function partsDetail(data,f){
 }
 function indicators(data,f,margin){
  const {plan,entries,date}=data,pmi=marginLib.evm(plan,entries,date,margin.baseline);
- return '<h3>Curvas S de costes acumulados</h3>'+moneyCurve(plan,entries,date,margin.baseline)+
-   (pmi.validBaseline?'<div class="ec-legend"><span><i class="ec-color-blue"></i>Planificado (PV)</span><span><i class="ec-color-green"></i>Real (AC)</span></div>':'')+
-   '<div class="ec-stats">'+metric('SPI · Plazo',decimal(pmi.spi),'Valor ganado / planificado')+metric('CPI · Coste',decimal(pmi.cpi),'Valor ganado / coste real')+
+ return (pmi.validBaseline?'':'<p>Indicadores pendientes de costes planificados de referencia.</p>')+'<div class="ec-stats">'+metric('SPI · Plazo',decimal(pmi.spi),'Valor ganado / planificado')+metric('CPI · Coste',decimal(pmi.cpi),'Valor ganado / coste real')+
    metric('Valor planificado (PV)',euro(pmi.pv))+metric('Valor ganado (EV)',euro(pmi.ev))+metric('Coste real acumulado',euro(f.ac))+
    metric('Coste planificado de referencia (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+metric('Coste final por tendencia',euro(pmi.eacTrend),'BAC / CPI')+
    metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified))+'</div>';
@@ -116,6 +196,7 @@ function indicators(data,f,margin){
 function renderSummary(body,data){
  const f=finance(data.plan,data.entries,data.date);
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
+ const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline);
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
  const sections=[
@@ -127,7 +208,12 @@ function renderSummary(body,data){
   data.progressPlan=data.plan;
   data.progressHtml=progressCard(data);
  }
- body.innerHTML='<div class="ec-overview">'+data.progressHtml+closing+'</div>'+
+ body.innerHTML='<div class="ec-overview">'+data.progressHtml+costCard(data,margin)+'</div>'+
+  '<section class="ec-card comparison"><h2>Previsión de cierre</h2><div class="compare-pair">'+
+  comparison('Márgenes',[margin.offerMargin,margin.initialMargin,margin.forecast?margin.currentMargin:null],percent)+
+  comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div><details><summary>Referencias e indirectos</summary>'+closing+'</details></section>'+
+  '<section class="ec-card"><h2>Plazo y coste</h2><div class="brief-values">'+metric('Plazo · SPI',decimal(pmi.spi))+metric('Coste · CPI',decimal(pmi.cpi))+'</div></section>'+
+  '<section class="ec-card"><h2>Certificación y contrato</h2><div class="brief-values">'+metric('Precio de venta',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),f.contract>0&&f.certified!=null?percent(f.certified/f.contract*100):'')+'</div></section>'+
   sections.map(([id,title])=>`<details id="${id}" class="ec-card ec-fold"><summary>${title}</summary><div></div></details>`).join('');
  for(const [id,,renderDetail] of sections){
   const fold=$(id);
@@ -137,11 +223,10 @@ function renderSummary(body,data){
 function entryPage(data){
  const f=finance(data.plan,data.entries,data.date);
  const rows=f.rows.map(r=>`<tr><th scope="row">${escape(r.name)}</th><td>${inputCell(data,'budget',r.id,r.budget,r.name)}</td><td>${inputCell(data,'actual',r.id,r.actual,r.name)}</td></tr>`).join('');
- const report=data.work.execution_state==='execution'&&!data.work.archived_at?'<button type="button" id="ecReport" class="light">Registrar parte de avance</button>':'';
  return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle"><h2 id="ecEntryTitle">Ingreso de datos</h2>
   ${data.demo?'':'<div class="ec-entry-actions"><button type="button" id="ecCompanies" class="light">Empresas asignadas</button></div>'}
   <fieldset id="ecEntryFields"${data.demo||data.entriesError||data.forecastError?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
-  <div class="ec-entry-actions">${report}<button type="button" id="ecMarginEdit" class="light">Costes directos</button>
+  <div class="ec-entry-actions"><button type="button" id="ecMarginEdit" class="light">Costes directos</button>
   <button type="button" id="ecKEdit" class="light">Configurar K</button><button type="button" id="ecWeightsEdit" class="light"${f.rows.length?'':' disabled'}>Ajustar pesos</button>
   <button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}>Importar PDF o planilla</button></div>
   <h3>Costes por partida</h3>
@@ -188,7 +273,6 @@ function showPage(view,page,focus=false){
  $('ecKEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts,'k_setting');
  $('ecWeightsEdit').onclick=()=>openWeightsForm(view,data.plan,data.entries,data.forecasts);
  $('ecImport').onclick=()=>importDialog(view,data.plan);
- if($('ecReport'))$('ecReport').onclick=()=>editDailyReport(null,view.id,planningToday());
  body.querySelectorAll('[data-cost-kind]:not([readonly])').forEach(input=>input.onchange=()=>saveCell(view,input));
 }
 async function saveCell(view,input){
@@ -228,6 +312,8 @@ async function show(id=DEMO,page='summary'){
  $('tcAdvanceTab').onclick=()=>{if(view.data&&!view.saving)showPage(view,'summary')};
  $('ecRetry').onclick=()=>show(id,view.page);
  const data={work,date,demo,plan:sample?.plan||(root.TCGanttVersions?.activePlan(planOf(id),date)||planOf(id)),entries:[],forecasts:[],entriesError:false,forecastError:false};
+ data.originalPlan=demo?data.plan:planOf(id);
+ if(!demo&&root.tcCalendarForWork)data.plan={...data.plan,working_calendar:root.tcCalendarForWork(id)};
  data.progressPlan=data.plan;data.progressHtml=progressCard(data);
  if(!demo){
   $('ecBody').innerHTML='<div class="ec-overview">'+data.progressHtml+'<section class="ec-card"><p role="status">Cargando costes y previsiones…</p></section></div>';

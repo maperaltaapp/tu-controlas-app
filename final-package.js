@@ -29,6 +29,10 @@ root.TCFinal={layout,saveLayout};
 function sameOwner(c){return c.owner&&c.owner===session?.user?.id&&c.epoch===sessionEpoch}
 function lockSheet(value){document.querySelectorAll('.tc-sheet input,.tc-sheet select,.tc-sheet button').forEach(e=>e.disabled=value);const panel=document.querySelector('.tc-sheet');if(panel)panel.setAttribute('aria-busy',String(value));const status=$('sheetSaveStatus');if(status&&value){status.classList.remove('err');status.textContent='Guardando…'}else if(status&&status.textContent==='Guardando…')status.textContent=''}
 function sheetError(message){const status=$('sheetSaveStatus');if(status){status.textContent=message;status.classList.add('err')}statusMessage(message,true)}
+root.addEventListener?.('online',()=>{
+ checklistSnapshot=null;
+ if(session?.user?.id&&mode==='checklist'&&!busy&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,textarea,select'))void root.tcSheetRefresh();
+});
 root.tcSheetRefresh=()=>{if(busy)return;checklistSnapshot=null;return openChecklist(checkSection,checkWorkId,mode==='supplierChecklist')};
 async function changeConfig(edit, repaint=renderChecklist){
  if(busy||!work())return false;
@@ -190,7 +194,7 @@ const previousRender=render;render=function(...args){
  return previousRender(...args);
 };
 
-function header(){return `<div class="tc-filter-bar"><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="sheetSearch" type="search" aria-label="Buscar tarea u obra" placeholder="Buscar tarea u obra…" value="${E(query)}"></label><select id="sheetWork" aria-label="Obra del checklist">${NATIVE_WORKS.filter(w=>!w.archived_at).map(w=>`<option value="${w.id}" ${w.id===checkWorkId?'selected':''}>${E(w.name)}</option>`).join('')}</select><button type="button" class="light tc-sheet-refresh" id="sheetRefresh" aria-label="Actualizar planilla" title="Actualizar planilla"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>${templateSelector()}`}
+function header(){return `<div class="tc-filter-bar"><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="sheetSearch" type="search" aria-label="Buscar tarea u obra" placeholder="Buscar tarea u obra…" value="${E(query)}"></label><select id="sheetWork" aria-label="Obra del checklist">${NATIVE_WORKS.filter(w=>!w.archived_at).map(w=>`<option value="${w.id}" ${w.id===checkWorkId?'selected':''}>${E(w.name)}</option>`).join('')}</select></div>${templateSelector()}`}
 openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=false){
  // Keep an in-flight write on its originating view until its confirmed response.
  if(busy)return;
@@ -247,7 +251,7 @@ renderChecklist=function(){
  <div class="tc-sheet-tools"><button class="dark" id="sheetAddRow">+ Fila</button><button class="light" onclick="tcSheetAddColumn()">+ Columna</button>${supplier?'':`<button class="light" onclick="tcSheetAddType()">+ Plantilla</button><button type="button" class="light" onclick="tcSheetEditType()">Editar plantilla</button>${Object.keys(layout(w).archived_checklist_types||{}).length?'<button class="light" onclick="tcSheetRestoreTypes()">Recuperar plantillas</button>':''}` }${recover?'<button class="light" onclick="tcSheetRestoreColumns()">Recuperar columnas</button>':''}</div>
  <p class="tc-sheet-save-status" id="sheetSaveStatus" role="status" aria-live="polite"></p>${sheetMatrix(rows,cfg,providers)}
 </section>`;
- $('sheetRefresh').onclick=()=>tcSheetRefresh();
+
  $('tcTemplateSelect').onchange=e=>applyTemplate(e.target.value);
  $('sheetWork').onchange=e=>{query='';openChecklist(null,e.target.value,supplier)};
  $('sheetSearch').oninput=e=>{const pos=e.target.selectionStart;query=e.target.value;renderChecklist();$('sheetSearch').focus();$('sheetSearch').setSelectionRange(pos,pos)};
