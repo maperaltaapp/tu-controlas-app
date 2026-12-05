@@ -232,3 +232,14 @@ body:has(#login:not(.hidden))>.wrap{display:grid;place-items:center}
 #app .tc-nav button{border-radius:18px!important}
 .ec-entry h2:focus:not(:focus-visible){outline:none}
 @media(max-width:600px){#app .compare-pair{gap:10px}.compare-pair>section{flex:1 1 135px;min-width:0}.compare-bars b{font-size:11px}.compare-bars{gap:1px}.compare-bars>div{min-width:0;overflow-wrap:anywhere}}
+#portfolioRows .tc-work-table{table-layout:fixed}
+#portfolioRows .tc-work-table td.portfolio-price{text-align:right;padding-right:6px}
+.portfolio-columns{padding-right:46px}
+#app .calendar-panel .tc-calendar-grid:has(.month){overflow:visible}
+#app .month .day{border:0;border-top:1px solid var(--line);border-radius:0;padding:3px 1px}
+#app .month .day.today{box-shadow:none;background:#fff6ea;border-color:#d57224}
+#app .month .today .day-create{background:#162f49;color:white;border-radius:18px}
+#app .month .event,#app .month .milestone{padding:2px;min-height:19px;font-size:11px}
+#app .month :is(.event span,.milestone){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#app .ec-entry-actions svg{width:19px;height:19px;vertical-align:middle;margin-right:11px}
+#ecEntryTitle:focus{outline:none}

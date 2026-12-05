@@ -224,11 +224,11 @@ function entryPage(data){
  const f=finance(data.plan,data.entries,data.date);
  const rows=f.rows.map(r=>`<tr><th scope="row">${escape(r.name)}</th><td>${inputCell(data,'budget',r.id,r.budget,r.name)}</td><td>${inputCell(data,'actual',r.id,r.actual,r.name)}</td></tr>`).join('');
  return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle"><h2 id="ecEntryTitle">Ingreso de datos</h2>
-  ${data.demo?'':'<div class="ec-entry-actions"><button type="button" id="ecCompanies" class="light">Empresas asignadas</button></div>'}
+  ${data.demo?'':'<div class="ec-entry-actions"><button type="button" id="ecCompanies" class="light"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V6l10-3v17m0-11h6v11M2 20h20M8 8h2m-2 4h2"/></svg>Empresas asignadas</button></div>'}
   <fieldset id="ecEntryFields"${data.demo||data.entriesError||data.forecastError?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
-  <div class="ec-entry-actions"><button type="button" id="ecMarginEdit" class="light">Costes directos</button>
-  <button type="button" id="ecKEdit" class="light">Configurar K</button><button type="button" id="ecWeightsEdit" class="light"${f.rows.length?'':' disabled'}>Ajustar pesos</button>
-  <button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}>Importar PDF o planilla</button></div>
+  <div class="ec-entry-actions"><button type="button" id="ecMarginEdit" class="light"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10"/></svg>Costes directos</button>
+  <button type="button" id="ecKEdit" class="light"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h8m4 0h6M3 17h3m4 0h11M11 4h4v6h-4zM6 14h4v6H6z"/></svg>Configurar K</button><button type="button" id="ecWeightsEdit" class="light"${f.rows.length?'':' disabled'}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19h18M6 15V9m6 6V4m6 11v-4"/></svg>Ajustar pesos</button>
+  <button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15v6h18v-6M12 2v13m-5-5 5 5 5-5"/></svg>Importar PDF o planilla</button></div>
   <h3>Costes por partida</h3>
   ${rows?`<p>Introduce el importe acumulado. Cada cambio se guarda al salir de la celda. Los importes importados son de solo lectura.</p>
    <div class="ec-table-scroll" tabindex="0" aria-label="Editar costes por partida"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste de oferta (€)</th><th>Coste real acumulado (€)</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Las partidas aparecen al crearlas en el Gantt.</p>'}
