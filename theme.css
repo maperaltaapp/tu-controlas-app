@@ -128,3 +128,118 @@ body>.elite-header{background:var(--navy);border-bottom:1px solid #324861}
 .tc-resolution-icon svg {width:17px;height:17px;}
 .tc-resolution-comment {white-space:pre-wrap;overflow-wrap:anywhere;}
 .tc-resolution-modal textarea {width:100%;margin-top:5px;}
+
+/* Shared work surfaces */
+:root{--page:#fff;--navy:#162f49;--accent:#d57224;--selected:#fff0df;--line:#dfe6ec}
+body:has(#app:not(.hidden)),#app,#content{background:white}
+#app .panel,#app .home-group,#app .work-state-section,#app .g-clean,#app .ec-card,#app .tc-portfolio{border:0;border-radius:0;box-shadow:none;background:white}
+#app .panel{padding-inline:4px}
+#app button:is(.dark,.light),.task-dialog button:is(.dark,.light){border-radius:22px;box-shadow:none}
+#app input[type=search],#app .tc-search,#app select,.task-dialog :is(input:not([type=checkbox]),select,textarea){border-radius:12px}
+#app :is(.tc-work-name,.home-open){box-shadow:none}
+body>.elite-header .tc-create-actions button{background:transparent;border:0;border-radius:24px;box-shadow:none}
+body>.elite-header .tc-create-actions{border-top:1px solid #ffffff22}
+body .tc-nav button{border-radius:18px;box-shadow:none}
+#app .tc-panel-tabs{border-bottom:1px solid var(--line);background:#fff}
+#app .tc-panel-tabs button{background:transparent!important;border:0;border-radius:0}
+#app .home-counts{gap:0;border-bottom:1px solid var(--line)}
+#app .home-counts .home-count{border:0;background:white;box-shadow:none;border-radius:0;padding:3px;min-height:38px}
+#app .home-group h2{background:white;color:var(--navy);padding:10px 4px;border-bottom:2px solid #dbe4ed}
+#app .home-group.overdue h2{color:#a54c20}
+#app .home-row{border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none}
+#app .home-group:not(:has(.home-row)){margin-bottom:0}
+#app .home-row input[type=checkbox]:not(:checked){appearance:none;border:1.5px solid #758da1;border-radius:50%}
+#app .tc-settings-actions,#app .ec-entry-actions{display:flex;flex-direction:column;gap:0;margin:0}
+#app :is(.tc-settings-actions,.ec-entry-actions) button.light{border:0;border-bottom:1px solid var(--line);background:white;text-align:left;border-radius:0;padding:10px 2px;min-height:44px;width:100%;font-size:14px}
+#app .ec-entry-actions button:after{content:'';float:right;border-top:1.5px solid #577087;border-right:1.5px solid #577087;width:6px;height:6px;transform:rotate(45deg);margin:5px 8px}
+.task-dialog{border-radius:20px}
+.portfolio-heading,.portfolio-columns,.portfolio-search{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.portfolio-heading{margin:12px 0 6px}
+.portfolio-heading h2,#app .ec-card h2{font-weight:650;letter-spacing:-.03em}
+.portfolio-heading h2{margin:0;font-size:23px}
+#app .portfolio-heading button{border:none;background:transparent}
+#app .portfolio-search{flex-wrap:nowrap;justify-content:flex-start}
+#portfolioQuery{min-width:0;max-width:420px;flex:1;padding:9px 13px}
+.portfolio-search button{min-width:92px}
+.portfolio-columns{font-size:12px;color:#53677a;margin:12px 0 4px;padding-right:40px}
+#portfolioRows .work-state-section{margin:0 0 9px;border:0}
+#portfolioRows [hidden]{display:none}
+#portfolioRows .tc-state-row th{background:#f2f5f8;color:#334d64;border:0;padding:7px 10px}
+#portfolioRows .tc-state-row th:before,#portfolioRows .tc-phase-heading span:before{display:none}
+#portfolioRows .tc-work-table{width:100%;min-width:0;table-layout:auto}
+#portfolioRows .tc-work-table td{background:white;border:none;border-bottom:1px solid var(--line)}
+#portfolioRows .tc-work-table td:first-child{width:auto}
+#portfolioRows .tc-work-table td:last-child{width:36px}
+#portfolioRows .tc-work-name{width:100%;text-align:left;font-size:15px;overflow-wrap:anywhere;min-height:38px}
+.portfolio-price{text-align:right;font-variant-numeric:tabular-nums}
+#portfolioRows .portfolio-details{background:transparent;border:0;min-width:32px;color:var(--navy);font-size:19px}
+#portfolioRows .tc-phase-actions{display:none}
+.tc-portfolio:has(#portfolioOrder:checked) #portfolioRows .tc-phase-actions{display:flex}
+#app .g-clean .gv-controls{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px}
+#app #gvKind{flex:1 1 130px;width:auto}
+.gv-reference-menu summary{cursor:pointer;padding:8px 12px;color:#264d6c;border-radius:22px;background:#f0f5f9;font-size:13px}
+.gv-reference-menu[open]{flex:1 1 100%}
+.gv-reference-menu span{font-size:12px;margin-right:8px}
+.gv-reference-menu .gv-compare{margin:5px 0}
+#app .g-tools{gap:3px}
+#app .g-tools button.light{background:transparent;padding-inline:7px;border:0}
+#app .gv-history:disabled{display:none}
+#app .g-clean .g-bar{border-radius:99px;box-shadow:none}
+#app .gv-reference:before,#app .gv-reference:after{display:none}
+#app .gv-reference{height:2px;opacity:.8}
+#app .g-link-line{stroke:#859bb0;stroke-width:1.2}
+#app .ec-overview{display:block}
+#app .ec-card{border-top:1px solid var(--line);padding:18px 6px;margin:0}
+#app .ec-card h2{font-size:19px}
+#app .ec-lead-values dd{font-size:22px;letter-spacing:-.03em}
+#app .ec-cost .ec-lead-values>div:first-child dd{color:#17684f}
+#app .ec-plot{margin-top:14px}
+#app .ec-chart{height:145px}
+.compare-pair,.brief-values{display:flex;gap:18px;flex-wrap:wrap}
+.compare-pair>section{flex:1 1 200px}
+.compare-bars{display:flex;justify-content:space-around;gap:5px;text-align:center;font-size:13px;font-variant-numeric:tabular-nums}
+.compare-bars>div{flex:1}
+.bar-space{position:relative;height:68px;margin:6px 0}
+.bar-space:after{content:'';background:#8997a3;position:absolute;bottom:var(--zero);left:0;right:0;height:1px}
+.bar-space i{position:absolute;left:30%;width:40%;border-radius:5px}
+.comparison details{margin-top:14px;font-size:13px}
+#app .ec-metric{border:0;background:white;padding:6px 0;box-shadow:none}
+@media(min-width:820px){#app :is(.ec-progress,.ec-cost){display:grid;grid-template-columns:minmax(240px,1fr) 3fr;column-gap:30px}#app :is(.ec-progress,.ec-cost)>*{grid-column:1}#app :is(.ec-progress,.ec-cost) .ec-plot{grid-column:2;grid-row:1 / span 6}}
+body:has(#login:not(.hidden)):before{display:none}
+body:has(#login:not(.hidden))>.wrap{display:grid;place-items:center}
+#login.panel:not(.hidden){display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:0;width:100%;gap:26px}
+#login .login-visual{display:flex;align-items:center;justify-content:center;gap:12px;width:auto;height:auto;margin:0;mask-image:none;mix-blend-mode:normal}
+#login .login-visual img{width:64px;height:64px;border-radius:17px}
+#login .login-visual strong{color:white;font:750 24px system-ui;letter-spacing:-.04em}
+#login .login-visual span{color:#ffaf44}
+#login .login-form{padding:20px 0 0;max-width:355px;border-top:1px solid #ffffff34}
+#loginTitle{font-size:21px;text-align:left}
+#login .dark{border-radius:24px;box-shadow:none;background:#ffb04b}
+#app .tc-tool-sticky{background:#fff;box-shadow:none}
+#app:has(#content .tc-settings-actions) #logout{display:block}
+#app:not(:has(.tc-settings-actions)) #logout{width:auto!important;margin:12px auto;color:#566777}
+#portfolioRows .tc-phase-heading>span:before{content:none!important}
+#app .tc-work-scroll{border:none;box-shadow:none}
+#app .g-clean .gv-number{width:auto;min-width:16px;margin-right:5px}
+#app .g-clean .g-name{flex:1;padding-right:0}
+#app .g-clean .g-name b{font-size:12px;line-height:14px}
+#app .g-tools select{min-width:0;width:auto;max-width:85px}
+#app .g-tools button.light{padding-inline:4px;min-width:0}
+#app .g-clean .g-drag-handle{font-size:0}
+#app .g-clean .g-drag-handle:after{content:'⋮';font:14px system-ui}
+#app .home-count strong{background:transparent;border:0}
+#app .home-counts .home-count{border:0!important;box-shadow:none!important}
+#app .tc-nav button{border-radius:18px!important}
+.ec-entry h2:focus:not(:focus-visible){outline:none}
+@media(max-width:600px){#app .compare-pair{gap:10px}.compare-pair>section{flex:1 1 135px;min-width:0}.compare-bars b{font-size:11px}.compare-bars{gap:1px}.compare-bars>div{min-width:0;overflow-wrap:anywhere}}
+#portfolioRows .tc-work-table{table-layout:fixed}
+#portfolioRows .tc-work-table td.portfolio-price{text-align:right;padding-right:6px}
+.portfolio-columns{padding-right:46px}
+#app .calendar-panel .tc-calendar-grid:has(.month){overflow:visible}
+#app .month .day{border:0;border-top:1px solid var(--line);border-radius:0;padding:3px 1px}
+#app .month .day.today{box-shadow:none;background:#fff6ea;border-color:#d57224}
+#app .month .today .day-create{background:#162f49;color:white;border-radius:18px}
+#app .month .event,#app .month .milestone{padding:2px;min-height:19px;font-size:11px}
+#app .month :is(.event span,.milestone){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#app .ec-entry-actions svg{width:19px;height:19px;vertical-align:middle;margin-right:11px}
+#ecEntryTitle:focus{outline:none}
