@@ -206,7 +206,7 @@ function resourceOverlaps(rows,{id,concept,from,to}={}){
 root.tcResourceOverlaps=resourceOverlaps;
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
- const rows=await readAll('elite_work_contractors','contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_name,concept_id,entry_date,planned_end');
+ const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_name,concept_id,entry_date,planned_end');
  const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id));
  return resourceOverlaps(rows.filter(row=>active.has(row.work_id)),resource);
 }
