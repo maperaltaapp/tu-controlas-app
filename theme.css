@@ -249,3 +249,7 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
  #app .tc-work-table th{font-size:12px}
  #app .tc-work-progress{white-space:normal;font-size:14px}
 }
+#app .tc-nav button{font-size:12px;line-height:1.15;word-break:normal;overflow-wrap:normal}
+#app .tc-nav button span{font-size:12px}
+#app .tc-work-progress{white-space:normal}
+#app .tc-work-price:has([data-price]:empty){display:none}
