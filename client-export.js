@@ -106,6 +106,7 @@ function download(result,{doc=root.document,webUrl=root.URL,BlobType=root.Blob}=
  const url=webUrl.createObjectURL(blob),link=doc.createElement('a');
  try{link.href=url;link.download=result.filename;link.style.display='none';doc.body.appendChild(link);link.click();}
  finally{link.remove();setTimeout(()=>webUrl.revokeObjectURL(url),1000);}
+ return blob;
 }
 root.TCExport={sources:SOURCES,build,check,verify,download};
 if(typeof module!=='undefined')module.exports=root.TCExport;
