@@ -495,6 +495,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
 
 
+  await page.evaluate(()=>tcOpenEconomy(G2.work));
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecWorkEdit').click();
+  await page.locator('#workName').fill('Obra editada desde ingreso QA');
+  await page.locator('#workForm button.dark').click();
+  await page.waitForFunction(()=>!document.querySelector('#workForm'));
+  await page.locator('#portfolioQuery').fill('editada desde ingreso');
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('.tc-work-name:visible').click();
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecWorkEdit').click();
+  assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');
+  await page.locator('#closeTask').click();
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

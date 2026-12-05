@@ -199,6 +199,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  el('ecParts').open=true;el('ecParts').ontoggle();assert.match(el('ecParts').textContent,/Partida/);
  toggle();assert.equal(costWrites,0);assert(!el('ecRecord'));assert(!el('ecGantt'));
  assert(el('ecImport')&&el('ecKEdit')&&el('ecMarginEdit')&&el('ecWeightsEdit')&&!el('ecReport'));
+ run('const originalRefreshWorkFiles=refreshWorkFiles;refreshWorkFiles=()=>{}');el('ecWorkEdit').onclick();assert(el('workForm'));assert.equal(el('workName').value,'Obra de prueba');run('closeTaskDialog();refreshWorkFiles=originalRefreshWorkFiles');
  assert.equal(el('ecEntryMenu').hidden,false);assert.equal(document.querySelector('[data-entry-section="costs"]').hidden,true);
  el('ecDirects').onclick();assert.equal(el('ecEntryTitle').textContent,'Costes directos');assert.equal(el('ecEntryMenu').hidden,true);
  assert.equal(document.querySelector('[data-entry-section="costs"]').hidden,false);assert.equal(document.querySelector('[data-entry-section="contract"]').hidden,true);
@@ -228,6 +229,11 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  // Work exceptions are chosen visually, while the proposal remains uncommitted.
  run(`tcEditWorkCalendar('${id}')`);assert(document.getElementById('wcExceptions').querySelector('[data-wc-day="2026-11-07"]'));assert(document.getElementById('wcDayEditor').hidden);document.querySelector('[data-wc-day="2026-11-07"]').onclick();assert.equal(document.getElementById('wcDate').value,'2026-11-07');assert.equal(document.getElementById('wcWorking').value,'true');document.getElementById('wcAdd').onclick();assert(document.querySelector('[data-wc-day="2026-11-07"]').classList.contains('is-exception'));assert.equal(document.querySelector('[data-wc-day="2026-11-07"]').dataset.working,'true');document.getElementById('wcPreview').onclick();assert.equal(document.getElementById('wcSave').disabled,false);assert(document.getElementById('wcReasonRow').hidden);assert.equal(run('WORK_PLANS[0].revision'),1);
  run('closeTaskDialog()');
+ // A detached work form cannot create or edit a work under another account.
+ ctx.eliteRequest=async()=>[];run("refreshWorkFiles=()=>{};openWorkForm()");const oldWorkForm=el('workForm');
+ run("sessionEpoch++;session={access_token:'B',user:{id:'B'}}");let staleWorkWrites=0;ctx.eliteRequest=async()=>{staleWorkWrites++;return []};
+ await oldWorkForm.onsubmit({preventDefault(){},submitter:oldWorkForm.querySelector('button.dark')});assert.equal(staleWorkWrites,0);
+ run("closeTaskDialog();sessionEpoch++;session={access_token:'fixture',user:{id:'A'}}");
  // No late account A write response may enter the account B cache.
  run('renderChecklist()');let resolve;ctx.eliteRequest=()=>new Promise(r=>resolve=r);const pending=ctx.tcSheetCell(item,'notes','No debe aparecer en B');run("sessionEpoch++;session={access_token:'B',user:{id:'B'}};CHECKLIST_ITEMS=[]");resolve([{id:item,title:'A'}]);await pending;assert.equal(run('CHECKLIST_ITEMS.length'),0);
  console.log('PASS: full script startup, compact task controls, editable checklist columns, hidden-column recovery, preserved values, settings move, state tables and stale-account write rejection');
