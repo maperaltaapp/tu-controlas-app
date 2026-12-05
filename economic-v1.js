@@ -235,20 +235,38 @@ function renderSummary(body,data){
   fold.ontoggle=()=>{if(fold.open){fold.lastElementChild.innerHTML=renderDetail();fold.ontoggle=null}};
  }
 }
+function entryIcon(path){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>'}
 function entryPage(data){
- const f=finance(data.plan,data.entries,data.date);
+ const f=finance(data.plan,data.entries,data.date),locked=data.demo||data.entriesError||data.forecastError;
  const rows=f.rows.map(r=>`<tr><th scope="row">${escape(r.name)}</th><td>${inputCell(data,'budget',r.id,r.budget,r.name)}</td><td>${inputCell(data,'actual',r.id,r.actual,r.name)}</td></tr>`).join('');
- return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle"><h2 id="ecEntryTitle">Ingreso de datos</h2>
-  ${data.demo?'':'<div class="ec-entry-actions"><button type="button" id="ecCompanies" class="light"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V6l10-3v17m0-11h6v11M2 20h20M8 8h2m-2 4h2"/></svg>Empresas asignadas</button></div>'}
-  <fieldset id="ecEntryFields"${data.demo||data.entriesError||data.forecastError?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
-  <div class="ec-entry-actions"><button type="button" id="ecMarginEdit" class="light"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10"/></svg>Costes directos</button>
-  <button type="button" id="ecKEdit" class="light"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h8m4 0h6M3 17h3m4 0h11M11 4h4v6h-4zM6 14h4v6H6z"/></svg>Configurar K</button><button type="button" id="ecWeightsEdit" class="light"${f.rows.length?'':' disabled'}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19h18M6 15V9m6 6V4m6 11v-4"/></svg>Ajustar pesos</button>
-  <button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15v6h18v-6M12 2v13m-5-5 5 5 5-5"/></svg>Importar PDF o planilla</button></div>
-  <h3>Costes por partida</h3>
-  ${rows?`<p>Introduce el importe acumulado. Cada cambio se guarda al salir de la celda. Los importes importados son de solo lectura.</p>
-   <div class="ec-table-scroll" tabindex="0" aria-label="Editar costes por partida"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste de oferta (€)</th><th>Coste real acumulado (€)</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Las partidas aparecen al crearlas en el Gantt.</p>'}
-  <h3>Contrato y certificación</h3><div class="ec-contract-fields"><label>Importe contratado (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div>
+ return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle">
+  <button type="button" class="light ec-entry-back" id="ecEntryBack" hidden>← Ingreso de datos</button><h2 id="ecEntryTitle" tabindex="-1">Ingreso de datos</h2>
+  <div id="ecEntryMenu" class="ec-entry-actions">
+   ${data.demo?'':`<button type="button" id="ecCompanies" class="light">${entryIcon('M4 20V6l10-3v17m0-11h6v11M2 20h20M8 8h2m-2 4h2')}Empresas asignadas</button>`}
+   <button type="button" id="ecDirects" class="light" data-entry-page="costs">${entryIcon('M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10')}Costes directos</button>
+   <button type="button" id="ecKEdit" class="light"${locked?' disabled':''}>${entryIcon('M3 7h8m4 0h6M3 17h3m4 0h11M11 4h4v6h-4zM6 14h4v6H6z')}Costes indirectos · factor K</button>
+   <button type="button" id="ecWeightsEdit" class="light"${locked||!f.rows.length?' disabled':''}>${entryIcon('M3 19h18M6 15V9m6 6V4m6 11v-4')}Ponderación de partidas</button>
+   <button type="button" id="ecContractValues" class="light" data-entry-page="contract">${entryIcon('M5 3h14v18H5zM8 7h8M8 11h8M8 15h5')}Certificación y contrato</button>
+  </div>
+  <fieldset id="ecEntryFields"${locked?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
+   <div data-entry-section="costs" hidden>
+    <div class="ec-cost-tools"><button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}>Importar Excel o PDF</button><button type="button" id="ecMarginEdit" class="light">Versiones y previsiones</button></div>
+    ${rows?`<p class="small">Importes acumulados. Los cambios se guardan al salir de la celda.</p>
+    <div class="ec-table-scroll" tabindex="0" aria-label="Editar costes por partida"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste de oferta (€)</th><th>Coste real acumulado (€)</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Las partidas aparecen al crearlas en el Gantt.</p>'}
+   </div>
+   <div data-entry-section="contract" hidden>
+    <div class="ec-contract-fields"><label>Precio de venta (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div>
+   </div>
   </fieldset><p id="ecCellStatus" role="status" aria-live="polite"></p></section>`;
+}
+function entrySection(view,section=null,focus=false,render=false){
+ if(!validView(view)||(view.saving&&!render))return;
+ view.entrySection=section;
+ const titles={costs:'Costes directos',contract:'Certificación y contrato'};
+ $('ecEntryTitle').textContent=titles[section]||'Ingreso de datos';
+ $('ecEntryMenu').hidden=!!section;$('ecEntryBack').hidden=!section;
+ document.querySelectorAll('[data-entry-section]').forEach(el=>el.hidden=el.dataset.entrySection!==section);
+ if(focus)$('ecEntryTitle').focus({preventScroll:true});
 }
 async function openWorkCompanies(view){
  if(!validView(view)||view.data.demo)return;
@@ -287,7 +305,12 @@ function showPage(view,page,focus=false){
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
  if(entry)body.innerHTML=entryPage(data);else renderSummary(body,data);
  if(focus){const title=body.querySelector('h2');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
- if(entry&&$('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
+ if(entry){
+  if($('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
+  $('ecEntryBack').onclick=()=>entrySection(view,null,true);
+  body.querySelectorAll('[data-entry-page]').forEach(button=>button.onclick=()=>entrySection(view,button.dataset.entryPage,true));
+  entrySection(view,view.entrySection||null,false,true);
+ }else view.entrySection=null;
  if(!entry||data.demo||data.entriesError||data.forecastError)return;
  $('ecMarginEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts);
  $('ecKEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts,'k_setting');

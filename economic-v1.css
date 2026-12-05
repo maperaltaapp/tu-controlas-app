@@ -105,3 +105,8 @@
 
 .ec-company-group h3{margin:8px 0 0;font-size:15px;overflow-wrap:anywhere;}
 .ec-company-group .tc-catalog-list button{text-align:start;overflow-wrap:anywhere;}
+
+.ec-entry [hidden]{display:none!important}
+.ec-entry-back{margin-bottom:8px}
+.ec-cost-tools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.ec-entry #ecEntryFields:has([data-entry-section][hidden]):not(:has([data-entry-section]:not([hidden]))){margin:0;padding:0;border:0}
