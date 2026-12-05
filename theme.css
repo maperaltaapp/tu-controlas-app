@@ -286,3 +286,6 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 .work-document-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:7px 0}
 .work-document-row a,.work-document-row span{flex:1;min-width:0;overflow-wrap:anywhere}
 .work-document-row button{flex:none}
+
+.tc-beta-version{margin-top:20px;padding-top:12px;border-top:1px solid var(--line)}
+#app #tcBetaDetails{width:100%;min-height:110px;margin-top:8px;font-size:12px}
