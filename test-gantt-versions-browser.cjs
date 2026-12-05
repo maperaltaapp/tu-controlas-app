@@ -499,6 +499,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();
   await page.locator('#ecWorkEdit').click();
   await page.locator('#workName').fill('Obra editada desde ingreso QA');
+  assert.equal(await page.locator('#workForm input[type=file]').count(),0);
+  await page.locator('.work-document-editor summary').click();
+  await page.locator('#workDocumentName').fill('Planos QA');
+  await page.locator('#workDocumentURL').fill('https://drive.google.com/file/d/example/view');
+  await page.locator('#workDocumentAdd').click();
+
   await page.locator('#workNumber').fill('02608');
   await page.locator('#workLocation').fill('Museros, Valencia');
   await page.locator('#workAddress').fill('Calle de prueba 1, Museros');
@@ -518,6 +524,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecWorkEdit').click();
   assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');
   assert.equal(await page.locator('#workNumber').inputValue(),'02608');
+  assert.equal(await page.locator('#workDocumentList a').innerText(),'Planos QA');
+  assert.equal(await page.locator('#workDocumentList a').getAttribute('href'),'https://drive.google.com/file/d/example/view');
+
   assert.equal(await page.locator('#workLocation').inputValue(),'Museros, Valencia');
   assert.equal(await page.locator('#workAddress').inputValue(),'Calle de prueba 1, Museros');
 

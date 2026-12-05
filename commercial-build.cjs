@@ -28,7 +28,7 @@ function commercialConfig(env){
 function stripLaborFiles(source){
  const from=source.indexOf(LEGACY_FILES_START),to=source.indexOf('\nfunction workHeader(w)',from);
  if(from<0||to<=from)throw Error('El código de archivos antiguos cambió; revisa la eliminación antes de preparar el paquete comercial.');
- const safe="// Commercial mode: documents remain in each client's own Drive/PC/mobile.\nconst workFileBusy=new Set();\nfunction workFilesPanel(){\n return '<section class=\"work-files\"><h4>Documentos del cliente</h4><p class=\"small\">Conserva los archivos en tu Drive, PC o móvil. No se suben fotos ni PDF a TU CONTROLAS. La vinculación privada de referencias requiere revisión independiente.</p></section>';\n}\nasync function refreshWorkFiles(){return}\nasync function removeWorkFiles(){return}\n";
+ const safe="// Commercial documents use references in the work metadata.\nconst workFileBusy=new Set();\nfunction workFilesPanel(){return ''}\nasync function refreshWorkFiles(){return}\nasync function removeWorkFiles(){return}\n" ;
  return source.slice(0,from)+safe+source.slice(to);
 }
 function commercialIndex(html,config){

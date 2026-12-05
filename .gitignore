@@ -3,3 +3,5 @@ node_modules
 .gantt-qa-public/
 integration-qa/
 dist-commercial*/
+
+supabase/.temp/

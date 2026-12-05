@@ -23,7 +23,7 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec(fs.readFileSync('tc-cost-forecast-schema.sql','utf8'));
   await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WA,A,WB,B]);
   await db.exec('alter table elite_works add column workspace_layout jsonb;alter table elite_work_contractors add column unlinked_at timestamptz;');
-  const layoutA={work_details:{number:'02608',location:'Museros, Valencia',address:'Calle de prueba 1'},checklist_types:{prep:'Planificación'}};
+  const layoutA={work_details:{number:'02608',location:'Museros, Valencia',address:'Calle de prueba 1',documents:[{id:'doc-1',name:'Planos',url:'https://drive.google.com/file/d/example/view'}]},checklist_types:{prep:'Planificación'}};
   const layoutB={work_details:{number:'B-02',location:'Castellón'}};
   await db.query('update elite_works set workspace_layout=$2::jsonb where id=$1',[WA,JSON.stringify(layoutA)]);
   await db.query('update elite_works set workspace_layout=$2::jsonb where id=$1',[WB,JSON.stringify(layoutB)]);
