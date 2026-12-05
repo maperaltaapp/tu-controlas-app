@@ -199,6 +199,12 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  el('ecParts').open=true;el('ecParts').ontoggle();assert.match(el('ecParts').textContent,/Partida/);
  toggle();assert.equal(costWrites,0);assert(!el('ecRecord'));assert(!el('ecGantt'));
  assert(el('ecImport')&&el('ecKEdit')&&el('ecMarginEdit')&&el('ecWeightsEdit')&&!el('ecReport'));
+ assert.equal(el('ecEntryMenu').hidden,false);assert.equal(document.querySelector('[data-entry-section="costs"]').hidden,true);
+ el('ecDirects').onclick();assert.equal(el('ecEntryTitle').textContent,'Costes directos');assert.equal(el('ecEntryMenu').hidden,true);
+ assert.equal(document.querySelector('[data-entry-section="costs"]').hidden,false);assert.equal(document.querySelector('[data-entry-section="contract"]').hidden,true);
+ el('ecEntryBack').onclick();assert.equal(el('ecEntryMenu').hidden,false);
+ el('ecContractValues').onclick();assert.equal(el('ecEntryTitle').textContent,'Certificación y contrato');
+ el('ecEntryBack').onclick();el('ecDirects').onclick();
  assert(document.querySelector('[data-cost-kind="actual"]').hasAttribute('readonly'));
  const costInput=document.querySelector('[data-cost-kind="budget"]');costInput.value='1250';await costInput.onchange();
  assert.equal(el('ecCellStatus').textContent,'Importe guardado.');assert.equal(costWrites,1);
