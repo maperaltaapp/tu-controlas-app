@@ -110,7 +110,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  const refreshed=[];
  const freshRow={...run('CHECKLIST_ITEMS[0]'),notes:'Dato de otro dispositivo',updated_at:'r-refresh'};
  ctx.readAll=async table=>{refreshed.push(table);return table==='elite_work_checklist_items'?[freshRow]:[]};
- await document.getElementById('sheetRefresh').onclick();
+ assert(!document.getElementById('sheetRefresh'));await ctx.tcSheetRefresh();
  assert.deepEqual(refreshed.sort(),checklistTables);
  assert.equal(run('CHECKLIST_ITEMS[0].notes'),'Dato de otro dispositivo');
  assert.equal(document.getElementById('sheetSaveStatus').textContent,'');
@@ -198,7 +198,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.match(el('ecIndicators').textContent,/costes planificados de referencia/);
  el('ecParts').open=true;el('ecParts').ontoggle();assert.match(el('ecParts').textContent,/Partida/);
  toggle();assert.equal(costWrites,0);assert(!el('ecRecord'));assert(!el('ecGantt'));
- assert(el('ecImport')&&el('ecKEdit')&&el('ecMarginEdit')&&el('ecWeightsEdit')&&el('ecReport'));
+ assert(el('ecImport')&&el('ecKEdit')&&el('ecMarginEdit')&&el('ecWeightsEdit')&&!el('ecReport'));
  assert(document.querySelector('[data-cost-kind="actual"]').hasAttribute('readonly'));
  const costInput=document.querySelector('[data-cost-kind="budget"]');costInput.value='1250';await costInput.onchange();
  assert.equal(el('ecCellStatus').textContent,'Importe guardado.');assert.equal(costWrites,1);
