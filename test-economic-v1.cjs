@@ -53,3 +53,21 @@ assert.match(fs.readFileSync('economic-v1.js','utf8'),/confirmed|Confirmar impor
 assert.match(fs.readFileSync('economic-v1.js','utf8'),/if\(pdf&&!consent\)return/);
 assert.doesNotMatch(fs.readFileSync('economic-v1.js','utf8'),/localStorage\.setItem|service_role|https:\/\/api\.openai\.com/);
 console.log('PASS: isolated Prueba sample, 57 vs 68.125 physical curve, weighted cost EVM, missing-data guards, source preview/CSV and no live file storage');
+
+// A dense calendar must not reparse each date separately for every activity.
+const longRows=Array.from({length:100},(_,i)=>({id:String(i),start:'2026-01-01',end:'2026-12-31',weight:1,observations:[]}));
+const longPlan={baseline_at:'2026-01-01',baseline:longRows,phases:longRows},parseDate=Date.parse;let parses=0,longCurve;
+try{Date.parse=s=>{parses++;return parseDate(s)};longCurve=E.curve(longPlan,'2026-06-30')}finally{Date.parse=parseDate}
+assert(parses<5000,'Calendar dates should be parsed once per day/row, rather than for every pair');
+for(const point of longCurve.points){
+ const elapsed=Math.max(0,Math.min(365,(parseDate(point.date+'T00:00:00Z')-parseDate('2026-01-01T00:00:00Z'))/86400000+1));
+ assert(Math.abs(point.planned-elapsed/365*100)<1e-10);
+}
+global.TCWorkCalendar={working:(date,calendar)=>calendar.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay())};
+try{
+ const rows=[{id:'one',start:'2026-11-02',end:'2026-11-06',weight:100,observations:[]}];
+ const plan={baseline_at:'2026-11-01',baseline:rows,phases:rows,working_calendar:{weekdays:[1,2,3,4,5]}};
+ const curve=E.curve(plan,'2026-11-08');
+ assert.equal(curve.points.find(p=>p.date==='2026-11-03').planned,40);
+ assert.equal(curve.points.find(p=>p.date==='2026-11-07').planned,100);
+}finally{delete global.TCWorkCalendar}
