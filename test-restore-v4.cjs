@@ -22,6 +22,13 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   }
   await db.exec(fs.readFileSync('tc-cost-forecast-schema.sql','utf8'));
   await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WA,A,WB,B]);
+  await db.exec('alter table elite_works add column workspace_layout jsonb;alter table elite_work_contractors add column unlinked_at timestamptz;');
+  const layoutA={work_details:{number:'02608',location:'Museros, Valencia',address:'Calle de prueba 1'},checklist_types:{prep:'Planificación'}};
+  const layoutB={work_details:{number:'B-02',location:'Castellón'}};
+  await db.query('update elite_works set workspace_layout=$2::jsonb where id=$1',[WA,JSON.stringify(layoutA)]);
+  await db.query('update elite_works set workspace_layout=$2::jsonb where id=$1',[WB,JSON.stringify(layoutB)]);
+  await db.query("insert into elite_work_contractors(id,user_id,work_id,name,unlinked_at) values('assignment-A-retired',$1,$2,'Empresa retirada','2026-12-01T10:00:00Z'),('assignment-A-active',$1,$2,'Empresa activa',null),('assignment-B',$3,$4,'Empresa B','2026-11-01T08:00:00Z')",[A,WA,B,WB]);
+
   const start=[{id:'p1',start:'2026-11-01',end:'2026-11-10',weight:40},{id:'p2',start:'2026-11-01',end:'2026-11-10',weight:60}];
   await db.query("insert into elite_work_plans(work_id,user_id,phases,baseline,baseline_at) values($1,$2,$3::jsonb,$3::jsonb,now()),($4,$5,$3::jsonb,$3::jsonb,now())",[WA,A,JSON.stringify(start),WB,B]);
   const add=async(work,owner,kind,amount,revenue,actual,remaining,lines,reference)=>db.query(
@@ -38,7 +45,13 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.query("insert into elite_tasks(id,user_id,work_id,name) values('task-A',$1,$2,'Tarea A'),('task-B',$3,$4,'Tarea B')",[A,WA,B,WB]);
   const snapshot={format:'tu-controlas-structured-export',version:4,owner_id:A,counts:{},tables:{}};
   for(const [table] of V4.sources){const rows=(await db.query('select coalesce(jsonb_agg(to_jsonb(t)),\'[]\'::jsonb) items from public."'+table+'" t where t.user_id=$1',[A])).rows[0].items;snapshot.tables[table]=rows;snapshot.counts[table]=rows.length}
-  assert.equal(V4.check(snapshot,A),7,'work+plan+task+4 economic versions');
+  assert.equal(V4.check(snapshot,A),9,'work+plan+task+2 assignments+4 economic versions');
+  const readOwner=async owner=>{
+   const tables={};
+   for(const [table] of V4.sources)tables[table]=(await db.query(`select coalesce(jsonb_agg(to_jsonb(t)),'[]'::jsonb) items from public."${table}" t where t.user_id=$1`,[owner])).rows[0].items;
+   return tables;
+  };
+  const bBefore=await readOwner(B);
   // Empty only customer A; keep B to prove isolation.
   for(const [table] of [...V4.sources].reverse())await db.query('delete from public."'+table+'" where user_id=$1',[A]);
   const otherBefore=(await db.query('select count(*)::int n from tc_cost_forecast_snapshots where user_id=$1',[B])).rows[0].n;
@@ -49,12 +62,20 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const recover=data=>db.query('select public.tc_restore_empty_owner_v4($1::jsonb) result',[JSON.stringify(data)]);
   const result=(await recover(snapshot)).rows[0].result;
-  assert.equal(result.restored,true);assert.equal(result.records,7);assert.equal(result.tables,23);
+  assert.equal(result.restored,true);assert.equal(result.records,9);assert.equal(result.tables,23);
   const aRows=(await db.query("select snapshot_type,total_cost from tc_cost_forecast_snapshots where user_id=$1 order by snapshot_type",[A])).rows;
   assert.equal(aRows.length,4);assert.equal(aRows.find(r=>r.snapshot_type==='forecast').total_cost,'127000.00');
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int n from tc_cost_forecast_snapshots where user_id=$1',[B])).rows[0].n,otherBefore,'Other client survives recovery');
   assert.equal((await db.query('select count(*)::int n from elite_private.tc_restore_context_v3')).rows[0].n,0,'Restore context was removed');
+  const recovered=await readOwner(A);
+  const ordered=rows=>rows.slice().sort((a,b)=>String(a.id||a.work_id||a.user_id).localeCompare(String(b.id||b.work_id||b.user_id)));
+  for(const [table] of V4.sources)assert.deepEqual(ordered(recovered[table]),ordered(snapshot.tables[table]),'Exact restored records in '+table);
+  assert.deepEqual(recovered.elite_works[0].workspace_layout,layoutA);
+  assert.equal(recovered.elite_work_contractors.filter(row=>row.unlinked_at).length,1);
+  assert.equal(recovered.elite_work_contractors.filter(row=>!row.unlinked_at).length,1);
+  assert.deepEqual(await readOwner(B),bBefore,'Every table of B stays intact');
+
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   await assert.rejects(recover(snapshot),/ya tiene información/i,'Nonempty owners must not be overwritten');
   await db.exec("set request.jwt.claim.sub='"+B+"';");
