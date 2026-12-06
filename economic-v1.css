@@ -116,3 +116,8 @@
 
 .ec-assignment-actions{display:grid;gap:0;}
 .ec-company-group .ec-assignment-actions [data-ec-terms]{justify-self:start;background:transparent;border:0;text-decoration:underline;padding:4px 0;font-size:12px;min-height:32px;}
+
+.tc-report-cost-row{padding:10px 0;border-top:1px solid #dce5ed;}
+.tc-report-cost-row h3{font-size:18px;margin:0 0 6px;}
+.tc-report-cost-row p{margin:4px 0 8px;}
+.tc-report-cost-row button{margin-right:5px;}
