@@ -63,7 +63,7 @@ function curve(plan,asOf){
  }
  return {points,trend,projection};
 }
-function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entries.filter(e=>e.entry_date<=date&&VALID(Number(e.amount))),sums=(kind,id)=>past.filter(e=>e.kind===kind&&e.activity_id===id),total=a=>a.reduce((s,e)=>s+Number(e.amount),0);const b=rows.map(p=>sums('budget',p.id)),a=rows.map(p=>sums('actual',p.id)),completeB=rows.length>0&&b.every(x=>x.length>0),completeA=rows.length>0&&a.every(x=>x.length>0),baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));const bac=completeB?b.reduce((n,x)=>n+total(x),0):null,ac=completeA?a.reduce((n,x)=>n+total(x),0):null,ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+total(b[i])*measured[i]/100,0):null;let pv=null;if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{const original=baseline.get(p.id);return n+total(b[i])*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)))},0);
+function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entries.filter(e=>e.entry_date<=date&&VALID(Number(e.amount))),sums=(kind,id)=>past.filter(e=>e.kind===kind&&e.activity_id===id),total=a=>a.reduce((s,e)=>s+Number(e.amount),0);const b=rows.map(p=>sums('budget',p.id)),a=rows.map(p=>sums('actual',p.id)),completeB=rows.length>0&&b.every(x=>x.length>0),completeA=rows.length>0&&a.every(x=>x.length>0),baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));const bac=completeB?b.reduce((n,x)=>n+total(x),0):null,actualRows=past.filter(e=>e.kind==='actual'),ac=completeA||!rows.length&&actualRows.length?total(actualRows):null,ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+total(b[i])*measured[i]/100,0):null;let pv=null;if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{const original=baseline.get(p.id);return n+total(b[i])*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)))},0);
  const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;const extra=k=>past.some(e=>e.kind===k)?total(past.filter(e=>e.kind===k)):null;return {bac,ac,ev,pv,cpi,spi,eac,contract:extra('contract'),certified:extra('certified'),rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i].length?total(b[i]):null,actual:a[i].length?total(a[i]):null}))};}
 function example(){
  const parts=[['Preparación',20,'2026-11-01','2026-11-08',100,12000,10500],['Cimentación',35,'2026-11-07','2026-11-20',80,36000,32000],['Estructura',30,'2026-11-18','2026-12-03',30,30000,18000],['Remates',15,'2026-12-04','2026-12-20',0,12000,3000]];
@@ -140,15 +140,15 @@ function graph(data,amountScale=null){
 if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
-if(!marginLib||!weightLib)throw Error('Falta el módulo de previsiones económicas o pesos');
+if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o pesos');
 const validView=view=>view.host===$('ecPanel')&&view.epoch===sessionEpoch&&view.owner===session?.user?.id
  &&mode==='works'&&workDetailId===(view.id===DEMO?null:view.id);
-const readEntries=id=>readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');
+const readEntries=async id=>root.TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc'));
 const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(id)+'&order=as_of.asc,created_at.asc');
 const metric=(name,value,description)=>'<article class="ec-metric"><span>'+escape(name)+'</span><strong>'+escape(value)+'</strong>'+(description?'<small>'+escape(description)+'</small>':'')+'</article>';
 function inputCell(data,kind,activity,value,name='obra'){
- const sources=data.entries.filter(e=>e.kind===kind&&(e.activity_id||null)===(activity||null)),locked=data.demo||sources.some(e=>e.source_name!=='Entrada manual'||e.entry_date>data.date);
- return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
+ const sources=data.entries.filter(e=>e.kind===kind&&(e.activity_id||null)===(activity||null)),locked=data.demo||sources.some(e=>e._covered||e.source_name!=='Entrada manual'||e.entry_date>data.date);
+ return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':sources.some(e=>e._derived||e._covered)?'Modifica la valoración de origen en Costes de partes':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
 }
 function costCard(data,margin){
  const {entries,date,plan,forecasts}=data;
@@ -180,7 +180,7 @@ function costCard(data,margin){
  const chart=hasPlan||actual.size||final!==null?graph({points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),trend:[]},max):'';
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
  <dl class="ec-lead-values"><div><dt>Real registrado</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
- ${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
+ ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
  <p class="ec-source">${final!==null?'Previsión a '+workDateLabel(end)+' · '+euro(final)+' · Sin reparto intermedio':'Sin previsión de coste con fecha de fin'}</p></section>`;
 }
 function comparison(title,values,format){
@@ -263,6 +263,7 @@ function entryPage(data){
    ${data.demo?'':`<button type="button" id="ecWorkEdit" class="light">${entryIcon('M4 20h4L20 8l-4-4L4 16zM13 7l4 4')}Datos de la obra</button>`}
    ${data.demo?'':`<button type="button" id="ecCompanies" class="light">${entryIcon('M4 20V6l10-3v17m0-11h6v11M2 20h20M8 8h2m-2 4h2')}Empresas asignadas</button>`}
    <button type="button" id="ecDirects" class="light" data-entry-page="costs">${entryIcon('M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10')}Costes directos</button>
+   ${data.demo?'':`<button type="button" id="ecReportCosts" class="light"${locked?' disabled':''}>${entryIcon('M5 3h14v18H5zM8 7h8M8 11h8M8 15h5')}Costes de partes</button>`}
    <button type="button" id="ecKEdit" class="light"${locked?' disabled':''}>${entryIcon('M3 7h8m4 0h6M3 17h3m4 0h11M11 4h4v6h-4zM6 14h4v6H6z')}Costes indirectos · factor K</button>
    <button type="button" id="ecWeightsEdit" class="light"${locked||!f.rows.length?' disabled':''}>${entryIcon('M3 19h18M6 15V9m6 6V4m6 11v-4')}Ponderación de partidas</button>
    <button type="button" id="ecContractValues" class="light" data-entry-page="contract">${entryIcon('M5 3h14v18H5zM8 7h8M8 11h8M8 15h5')}Certificación y contrato</button>
@@ -335,6 +336,8 @@ function showPage(view,page,focus=false){
  if(focus){const title=body.querySelector('h2');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
  if(entry){
   if($('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
+  if($('ecReportCosts'))$('ecReportCosts').onclick=()=>root.TCExecutionCosts.open(view.id,{guard:()=>validView(view),onSaved:async()=>{if(!validView(view))return;try{const entries=await readEntries(view.id);if(validView(view)){view.data.entries=entries;showPage(view,view.page)}}catch(e){if(validView(view)){$('ecLoadStatus').textContent='No se pudo actualizar el resumen. Actualiza antes de continuar.';$('ecRetry').hidden=false;view.data.entriesError=true}}}});
+
   if($('ecWorkEdit'))$('ecWorkEdit').onclick=()=>{if(validView(view)&&!view.saving)openWorkForm(view.id)};
   $('ecEntryBack').onclick=()=>entrySection(view,null,true);
   body.querySelectorAll('[data-entry-page]').forEach(button=>button.onclick=()=>entrySection(view,button.dataset.entryPage,true));
@@ -526,7 +529,7 @@ function manual(info,plan){
  rows.forEach((p,i)=>{body+='<section class="ec-entry-row"><b>'+escape(p.name)+'</b> · '+percent(p.weight)+'<div class="form-pair"><label>Nuevo coste de oferta (€)<input id="ecB'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label><label>Nuevo coste real €<input id="ecA'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label></div></section>'});
  body+='<p id="ecError" class="status err"></p><button id="ecSave" class="dark">Confirmar importes</button></form>';dialogForm(body);
  $('ecManualForm').onsubmit=async e=>{e.preventDefault();if(!validView(info)||info.saving)return;const payload=[];for(let i=0;i<rows.length;i++)for(const kind of ['budget','actual']){const raw=$(kind==='budget'?'ecB'+i:'ecA'+i).value.trim();if(!raw)continue;const n=Number(raw);if(!VALID(n)||n>1e10){$('ecError').textContent='Revisa el importe.';return}payload.push(row(info,rows[i].id,kind,n,'Entrada manual',crypto.randomUUID()))}
- if(!payload.length){$('ecError').textContent='Introduce al menos un importe.';return}if(!confirm('¿Incorporar '+payload.length+' nuevos importes? Se sumarán a los anteriores. Revisa posibles duplicados.'))return;
+ if(!payload.length){$('ecError').textContent='Introduce al menos un importe.';return}if(!confirm('¿Incorporar '+payload.length+' nuevos importes? Se sumarán a los anteriores. Revisa posibles duplicados.'+(info.data.entries.some(e=>e._derived)?' Ya hay costes valorados de partes. Confirma solo importes adicionales que no los incluyan.':'')))return;
  $('ecSave').disabled=true;try{await save(info,payload)}catch(err){if(validView(info)){$('ecError').textContent=err.message;$('ecSave')?.removeAttribute('disabled')}}};
 }
 function importDialog(info,plan){
@@ -556,7 +559,7 @@ function importDialog(info,plan){
    const n=Number(value);if(!id||!phases.some(p=>p.id===id)||!value.trim()||!VALID(n)||n>1e10){$('ecImportError').textContent='Asigna todas las partidas y revisa sus importes.';return}
    records.push(row(info,id,original.kind,n,proposal.filename,String(original.line)));
   }
-  if(!confirm('¿Añadir '+records.length+' importes de '+proposal.filename+'? La aplicación no conoce de forma fiable IVA, descuentos ni duplicados de archivos con otro nombre.'))return;
+  if(!confirm('¿Añadir '+records.length+' importes de '+proposal.filename+'? La aplicación no conoce de forma fiable IVA, descuentos ni duplicados de archivos con otro nombre.'+(records.some(r=>r.kind==='actual')&&info.data.entries.some(e=>e._derived)?' Ya hay costes de partes: confirma solo costes adicionales que no los incluyan.':'')))return;
   $('ecAccept').disabled=true;try{await save(info,records)}catch(err){if(validView(info)){$('ecImportError').textContent=err.message;$('ecAccept').disabled=false}}
  };
 }

@@ -61,7 +61,7 @@ function evm(plan,entries,date,approved){
  const bac=now.reduce((n,p)=>n+byId.get(p.id),0);
  if(!positive(bac)||Math.abs(bac-Number(approved.total_cost))>.01)return empty;
  const amounts=now.map(p=>(entries||[]).filter(e=>e.kind==='actual'&&e.activity_id===p.id&&e.entry_date<=date&&valid(Number(e.amount))));
- const ac=amounts.every(v=>v.length)?amounts.reduce((n,rows)=>n+rows.reduce((s,e)=>s+Number(e.amount),0),0):null;
+ const ac=amounts.every(v=>v.length)?(entries||[]).filter(e=>e.kind==='actual'&&e.entry_date<=date&&valid(Number(e.amount))).reduce((n,e)=>n+Number(e.amount),0):null;
  const values=now.map(p=>measured(p,date));
  const ev=values.every(v=>v!==null)?now.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
  const pv=plan?.baseline_at&&original.every(p=>Number.isFinite(day(p.start))&&Number.isFinite(day(p.end))&&day(p.end)>=day(p.start))

@@ -489,6 +489,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(termRows[0].economic_terms.length,2);
   assert.equal(termRows[0].economic_terms[0].price,40.125);
   assert.equal(termRows[0].economic_terms[1].mode,'fixed');
+  // Price actual quantities on a work without Gantt, using a dated unit revision.
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.fill('#tcTermsPrice','40.125');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Tarifa para partes QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (3)',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  const costReport=editedLot.at(-1);
+  await page.evaluate(id=>editDailyReport(id),costReport.id);
+  await page.selectOption('#daCompany0',companyId);await page.selectOption('#daConcept0',{label:'Bomba estacionaria QA · h'});await page.fill('#daQuantity0','2.5');await page.locator('#dailySave').click();await page.locator('#dailyForm').waitFor({state:'detached'});
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecReportCosts').click();
+  await page.getByRole('button',{name:'Valorar',exact:true}).first().click();
+  assert((await page.locator('#costValueTotal').innerText()).includes('100,31'));
+  await page.selectOption('#costValueCovered','false');await page.locator('#costValueSave').click();
+  await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
+  const valued=await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)),noGanttWork);
+  assert.equal(valued.filter(row=>row._derived).length,1);assert.equal(Number(valued.find(row=>row._derived).amount),100.31);
+  await page.setViewportSize({width:390,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));await page.screenshot({path:path.join(dir,'costes-partes-390.png')});await page.setViewportSize({width:1366,height:900});
+  await page.getByRole('button',{name:'Anular valoración',exact:true}).click();await page.fill('#costValueNote','Anulación de ensayo');await page.locator('#costValueSave').click();
+  await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
+  assert.equal(await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r._derived).length,noGanttWork),0);
+  await page.locator('#closeTask').click();await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await page.locator('#ecCompanyNew').waitFor();
+
 
   await page.locator('#ecCompanyNew').click();
   await page.fill('#controlNotes','Borrador de asignación QA');
