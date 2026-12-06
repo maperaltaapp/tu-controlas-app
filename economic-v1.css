@@ -36,6 +36,11 @@
 .ec-amounts>div {display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #e1e8ed}
 .ec-amounts dt,.ec-metric>span {font-size:.875rem;color:#40596b}
 .ec-amounts dd {margin:0;font-weight:650;text-align:right}
+.ec-forecast-detail dt,.ec-forecast-note {overflow-wrap:anywhere;min-width:0}
+.ec-forecast-detail dd {flex-shrink:0}
+.ec-forecast-revision {border-top:1px solid #e1e8ed;margin-top:12px;padding-top:8px}
+.ec-forecast-revision>summary {cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;list-style:none}
+.ec-forecast-revision>summary::-webkit-details-marker {display:none}
 .ec-fold {margin-top:8px;padding:0 14px}
 .ec-fold[open] {padding-bottom:12px}
 .ec-fold>summary {cursor:pointer;display:flex;align-items:center;gap:8px;min-height:45px;list-style:none;font:600 .9375rem/1.3 system-ui;color:#29475c}

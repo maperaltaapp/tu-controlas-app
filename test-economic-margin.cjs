@@ -68,3 +68,29 @@ assert.match(loss,/Alcance sin confirmar/);
 const initialOnly=M.render({records:records.slice(0,2),date});
 assert.match(initialOnly,/Margen actualizado<\/span><strong class="ec-margin-missing">Sin datos/);
 assert.match(initialOnly,/Coste planificado inicial/);
+
+const forecast={snapshot_type:'forecast',as_of:'2026-11-26',total_cost:'105000',actual_cost:'40000',remaining_cost:'65000',forecast_revenue:150000,source_note:'Revisión <aprobada> & pendiente'};
+assert.deepEqual(M.forecastBreakdown(forecast,10),{actual:40000,remaining:65000,total:105000,consistent:true,final:115500,indirect:10500});
+assert.equal(M.forecastBreakdown({...forecast,cost_includes_indirect:true},10).final,105000,'Do not add indirects twice');
+assert.equal(M.forecastBreakdown({...forecast,actual_cost:0,remaining_cost:105000}).consistent,true,'Explicit zero is valid');
+for(const absent of [null,undefined,'',' ',false]){
+ const b=M.forecastBreakdown({...forecast,actual_cost:absent});
+ assert.equal(b.actual,null,'Missing cost is not zero');assert.equal(b.consistent,false);
+ const history=M.marginHistory([ {...forecast,actual_cost:absent} ],date,M.summary({records:[{...forecast,actual_cost:absent}],date}));
+ assert.match(history,/Coste real acumulado<\/dt><dd>Sin datos/);
+}
+assert.equal(M.forecastBreakdown({...forecast,total_cost:106000}).consistent,false,'Report inconsistent saved totals without rewriting them');
+assert.equal(M.forecastBreakdown({...forecast,total_cost:105000.01}).consistent,false,'Even a one-cent difference is visible');
+assert.equal(M.forecastBreakdown({...forecast,actual_cost:.1,remaining_cost:.2,total_cost:.3}).consistent,true);
+assert.match(M.forecastDetail({...forecast,actual_cost:.1,remaining_cost:.2,total_cost:.3}),/0,30/,'The breakdown preserves visible cents');
+const frozen=JSON.stringify(forecast),detail=M.forecastDetail(forecast,10);
+assert.match(detail,/Previsión al 26\/11\/2026/);assert.match(detail,/105\.000/);assert.match(detail,/115\.500/);
+assert.match(detail,/Revisión &lt;aprobada&gt; &amp; pendiente/);assert.doesNotMatch(detail,/<aprobada>/);
+assert.match(detail,/no se suma al coste real/);assert.equal(JSON.stringify(forecast),frozen);
+assert.match(M.forecastDetail(null),/Sin previsión actualizada guardada/);
+const archived=[forecast,{...forecast,as_of:'2026-11-20',source_note:'Anterior'},{...forecast,as_of:'2026-12-01',source_note:'Futuro'}];
+const history=M.marginHistory(archived,date,M.summary({records:archived,date}));
+assert.equal((history.match(/class="ec-forecast-revision"/g)||[]).length,2);
+assert(history.indexOf('Previsión · 26/11/2026')<history.indexOf('Previsión · 20/11/2026'));
+assert.doesNotMatch(history,/Futuro/);
+console.log('PASS: dated saved forecast breakdown, 40k + 65k = 105k, separate K, missing/zero, immutable revisions and escaped notes.');
