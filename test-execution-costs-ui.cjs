@@ -24,5 +24,6 @@ async function reset(){run("sessionEpoch++;session={access_token:'A',user:{id:'"
  await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(fixedCalls,0,'Fixed price needs an approval reference');
  get('costValueNote').value='Hito aprobado en acta QA';await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(fixedCalls,1);assert.equal(fixedPayload.fixed_percent,40);assert.equal(fixedPayload.reason,'Hito aprobado en acta QA');
  get('costFixedPercent').value='100.001';await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(fixedCalls,1,'Out of range approval never reaches API');
+ assignment.economic_terms[0].mode='unit';assignment.economic_terms[0].unit='h';report.activities[0].actual_quantity=2.5;await reset();get('costFixedPercent').value='100.001';ctx.eliteRequest=async()=>{throw Error('Sin conexión')};await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(get('costFixedPercent').disabled,true,'An inactive fixed-price field stays disabled after a unit-rate retry');
  console.log('PASS: report-cost UI preserves price precision and retry IDs, requires an explicit coverage choice/source, rejects duplicates and ignores stale-account callbacks.');
 })().catch(e=>{console.error(e);process.exit(1)});
