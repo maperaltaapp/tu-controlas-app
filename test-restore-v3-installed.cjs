@@ -56,6 +56,18 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  await db.exec(fs.readFileSync('company-contract-terms.sql','utf8'));
  const restore=async snap=>db.query('select public.tc_restore_empty_owner_v3($1::jsonb) as result',[JSON.stringify(snap)]);
  await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
+ await db.exec('reset role');
+ await db.exec(fs.readFileSync('restore-empty-owner-v4-scoped.sql','utf8'));
+ await db.exec(fs.readFileSync('restore-required-headers.sql','utf8'));
+ await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
+ for(const field of ['format','version','owner_id'])for(const replacement of [undefined,null,'wrong']){
+  const invalid=structuredClone(archive);if(replacement===undefined)delete invalid[field];else invalid[field]=replacement;
+  await assert.rejects(restore(invalid),/incompatible|otra cuenta/i,'Invalid '+field+' must be denied before restoring');
+ }
+ for(const field of ['tables','counts'])for(const replacement of [undefined,null,[]]){
+  const invalid=structuredClone(archive);if(replacement===undefined)delete invalid[field];else invalid[field]=replacement;
+  await assert.rejects(restore(invalid),/tablas|copia/i,'Invalid '+field+' must be denied');
+ }
  const result=(await restore(archive)).rows[0].result;
  assert.equal((await db.query('select economic_terms from elite_work_contractors')).rows[0].economic_terms,null,'Older V3 archives remain recoverable after adding contract terms');
  assert.equal(result.restored,true);assert.equal(result.records,Object.values(archive.counts).reduce((s,n)=>s+n,0));assert.equal(result.tables,22);
