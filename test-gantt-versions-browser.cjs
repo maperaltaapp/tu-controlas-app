@@ -422,6 +422,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(editedLot.length,2);
   assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
   assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
+  const copyDay=new Date(Date.parse(editedLot[0].report_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:copyDay});
+  await page.locator('#dailyCopyLast').click();
+  assert.equal(await page.locator('#daName0').inputValue(),'Trabajo manual en lote QA');
+  assert.equal(await page.locator('#daPercent0').inputValue(),'');
+  assert.equal(await page.locator('#daWorkers0').inputValue(),'0');
+  await page.setViewportSize({width:390,height:844});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:path.join(dir,'reutilizar-parte-390.png'),fullPage:true});
+  const unchangedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+  assert.deepEqual(unchangedLot,editedLot,'Reusing a report changes only the draft');
+  await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
   await page.evaluate(id=>editWorkContractor(null,id),companyId);
   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
