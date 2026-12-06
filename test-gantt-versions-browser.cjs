@@ -650,10 +650,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const cutoffWork=await page.evaluate(()=>G2.work);
   await page.evaluate(async work=>{
    const phases=TCCostMargin.leaves(planOf(work).phases);
-   await eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify([
+   const entries=[
     ...phases.map((row,i)=>({work_id:work,kind:'actual',activity_id:row.id,entry_date:'2026-11-20',amount:i?0:40000,source_name:'Corte QA',source_line:row.id})),
     {work_id:work,kind:'actual',activity_id:phases[0].id,entry_date:'2026-12-01',amount:5000,source_name:'Corte QA',source_line:'posterior'}
-   ])});
+   ];
+   for(const entry of entries)await eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(entry)});
   },cutoffWork);
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
   await page.locator('#ecDirects').click();await page.locator('#ecMarginEdit').click();
