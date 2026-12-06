@@ -646,6 +646,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.setViewportSize({width:390,height:900});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.locator('.ec-progress').screenshot({path:path.join(dir,'avance-fisico-tendencia-390.png')});
+  // A past economic cutoff excludes later costs; registration time is independent.
+  const cutoffWork=await page.evaluate(()=>G2.work);
+  await page.evaluate(async work=>{
+   const phases=TCCostMargin.leaves(planOf(work).phases);
+   const entries=[
+    ...phases.map((row,i)=>({work_id:work,kind:'actual',activity_id:row.id,entry_date:'2026-11-20',amount:i?0:40000,source_name:'Corte QA',source_line:row.id})),
+    {work_id:work,kind:'actual',activity_id:phases[0].id,entry_date:'2026-12-01',amount:5000,source_name:'Corte QA',source_line:'posterior'}
+   ];
+   for(const entry of entries)await eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(entry)});
+  },cutoffWork);
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
+  await page.locator('#ecDirects').click();await page.locator('#ecMarginEdit').click();
+  await page.fill('#ecMarginDate','2026-11-26');await page.fill('#ecMarginRemaining','65000');await page.fill('#ecMarginRevenue','150000');
+  assert.equal(await page.locator('#ecMarginActual').inputValue(),'40000');
+  assert((await page.locator('#ecMarginPreview').innerText()).includes('105.000,00'));
+  await page.fill('#ecMarginDate','2099-01-01');await page.selectOption('#ecMarginKind','k_setting');
+  assert(await page.locator('#ecMarginDate').isDisabled());assert(await page.locator('#ecMarginForm').evaluate(form=>form.checkValidity()),'An inactive cutoff must not block other economic forms');
+  await page.selectOption('#ecMarginKind','forecast');await page.fill('#ecMarginDate','2026-11-26');
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.locator('#ecMarginForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cutoff form fits at '+width);
+  }
+  await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  const savedForecast=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='forecast'),cutoffWork);
+  assert.equal(savedForecast.as_of,'2026-11-26');assert.equal(Number(savedForecast.actual_cost),40000);assert.equal(Number(savedForecast.total_cost),105000);assert(savedForecast.created_at);
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();
+  await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
+  assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

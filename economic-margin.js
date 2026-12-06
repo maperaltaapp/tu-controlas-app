@@ -148,7 +148,9 @@ function forecastDetail(record,k=null){
  const exactMoney=value=>Number.isFinite(value)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(value):'Sin datos';
  const rows=[['Coste real acumulado',b.actual],['Coste pendiente estimado',b.remaining],['Coste previsto actualizado registrado',b.total]];
  if(validK(k)&&!isIncluded(record))rows.push(['Indirectos añadidos · K '+pct(k),b.indirect],['Coste previsto actualizado con K',b.final]);
- return `<div class="ec-forecast-detail"><p class="ec-source">Previsión al ${esc(dateLabel)} · Importes guardados a esa fecha.</p>
+ const registered=record.created_at&&Number.isFinite(Date.parse(record.created_at))?new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',dateStyle:'short',timeStyle:'short'}).format(new Date(record.created_at)):null;
+ return `<div class="ec-forecast-detail"><p class="ec-source">Previsión al ${esc(dateLabel)} · Fecha de corte económica.</p>
+ <p class="ec-source">${registered?'Registrada el '+esc(registered)+'.':'Fecha de registro no disponible.'} Importes conservados con los datos disponibles al guardar.</p>
  <dl class="ec-amounts">${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${exactMoney(value)}</dd></div>`).join('')}</dl>
  <p class="ec-source">${b.consistent?'Acumulado + pendiente = previsión registrada.':'Desglose incompleto o distinto del total registrado. Revisa esta previsión antes de usarla.'}</p>
  <p class="ec-source">${isIncluded(record)?'Los importes registrados ya incluyen indirectos.':validK(k)?'K vigente al corte, aplicado una sola vez sobre el total registrado.':'Sin factor K. No se han añadido costes indirectos.'} El pendiente es una estimación; no se suma al coste real ni modifica la planificación inicial.</p>
@@ -180,8 +182,9 @@ function formHTML({plan,finance,records,date}){
  '<p class="small">Cada guardado añade una versión fechada y conserva las referencias anteriores.</p>'+
  '<label>Tipo de registro<select id="ecMarginKind">'+types+'</select></label>'+
  '<div class="ec-margin-field ec-m-offer ec-m-initial"><label>Coste estimado (€)<input id="ecMarginTotal" type="number" step=".01" min="0" max="10000000000" data-offer-default="'+(valid(s.offer?.total_cost)?s.offer.total_cost:valid(finance.bac)?finance.bac:'')+'" data-pm-default="'+(valid(s.initial?.total_cost)?s.initial.total_cost:valid(finance.bac)?finance.bac:'')+'"></label></div>'+
- '<div class="ec-margin-field ec-m-forecast"><label>Coste real acumulado al corte (AC)<input id="ecMarginActual" type="number" readonly value="'+(valid(finance.ac)?finance.ac:'')+'" placeholder="Faltan costes por registrar"></label>'+
- '<label>Coste pendiente estimado<input id="ecMarginRemaining" type="number" step=".01" min="0" max="10000000000" placeholder="Pendiente de ejecutar"></label></div>'+
+ '<div class="ec-margin-field ec-m-forecast"><label>Fecha de corte económica<input id="ecMarginDate" type="date" min="0001-01-01" max="'+esc(date)+'" value="'+esc(date)+'"></label><p class="small">El acumulado incluye costes con fecha hasta el corte, según los datos disponibles ahora. La fecha de registro se conserva por separado.</p>'+
+ '<label>Coste real acumulado al corte (AC)<input id="ecMarginActual" type="number" readonly value="'+(valid(finance.ac)?finance.ac:'')+'" placeholder="Faltan costes por registrar"></label>'+
+ '<label>Coste pendiente estimado<input id="ecMarginRemaining" type="number" step=".01" min="0" max="10000000000" placeholder="Pendiente de ejecutar"></label><output id="ecMarginPreview" class="small" aria-live="polite"></output></div>'+
  '<div class="ec-margin-field ec-m-baseline"><p class="small">Distribuye el coste planificado de referencia entre las actividades.</p>'+rows+
  '<label>Referencia de aprobación de la dirección<input id="ecMarginApproval" maxlength="160" placeholder="Acta, correo o autorización"></label></div>'+
  '<div class="ec-margin-field ec-m-k"><p class="small">K es un porcentaje sobre costes directos. Dejalo vacío para desactivar K y mostrar margen sin indirectos añadidos.</p><label>Factor K de costes indirectos (%)<input id="ecMarginK" type="number" step=".001" min="0" max="100" placeholder="Ej. 5" value="'+(s.kPercent===null?'':s.kPercent)+'"></label></div>'+
@@ -190,10 +193,31 @@ function formHTML({plan,finance,records,date}){
  '<label>Nota / justificación<input id="ecMarginNote" maxlength="300" placeholder="Motivo de la previsión o revisión"></label>'+
  '<p class="status err" id="ecMarginError" role="alert"></p><button id="ecMarginSave" class="dark" type="submit">Guardar revisión</button></form>';
 }
-function configureForm(form){
+function forecastDate(form,info){
+ const value=form.querySelector('#ecMarginDate')?.value??info.date;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value||'')||value<'0001-01-01'||!Number.isFinite(day(value))||new Date(value+'T00:00:00Z').toISOString().slice(0,10)!==value||value>info.date)throw Error('Indica una fecha de corte válida, hasta el día de hoy.');
+ return value;
+}
+function forecastFinance(form,info){
+ const date=forecastDate(form,info);
+ if(date!==info.date&&typeof info.financeAt!=='function')throw Error('Actualiza los costes antes de calcular una fecha de corte anterior.');
+ return {date,finance:typeof info.financeAt==='function'?info.financeAt(date):info.finance};
+}
+function configureForm(form,info={}){
  const totalInput=form.querySelector('#ecMarginTotal');
  const kToggle=form.querySelector('#ecMarginK');
  const costs={offer:totalInput.dataset.offerDefault||'',pm_initial:totalInput.dataset.pmDefault||''};
+ const cutoff=form.querySelector('#ecMarginDate'),remainingInput=form.querySelector('#ecMarginRemaining'),preview=form.querySelector('#ecMarginPreview');
+ const updatePreview=()=>{
+  if(!cutoff||!preview)return;
+  try{
+   const context=forecastFinance(form,{...info,date:info.date||cutoff.max}),ac=context.finance?.ac;
+   form.querySelector('#ecMarginActual').value=valid(ac)?Math.round(ac*100)/100:'';
+   const raw=remainingInput.value.trim(),remaining=Number(raw),total=valid(ac)&&raw&&valid(remaining)?Math.round((ac+Math.round(remaining*100)/100)*100)/100:null;
+   preview.textContent=!valid(ac)?'Faltan costes reales al corte; no se asumen importes cero.':total===null?'Indica el coste pendiente para revisar la previsión.':!valid(total)?'El total supera el importe permitido.':'Previsión calculada: '+new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(total)+' (acumulado + pendiente).';
+  }catch(error){form.querySelector('#ecMarginActual').value='';preview.textContent=error.message}
+ };
+ cutoff?.addEventListener('input',updatePreview);remainingInput?.addEventListener('input',updatePreview);
  let previousKind=null;
  const choose=()=>{const kind=form.querySelector('#ecMarginKind').value;
  if(previousKind==='offer'||previousKind==='pm_initial')costs[previousKind]=totalInput.value;
@@ -207,19 +231,25 @@ function configureForm(form){
  kToggle.required=false;
  form.querySelector('#ecMarginApproval').required=baseline;
  for(const el of form.querySelectorAll('[data-ec-baseline]'))el.required=baseline;
+ if(cutoff){cutoff.required=kind==='forecast';cutoff.disabled=kind!=='forecast'}
+ if(remainingInput)remainingInput.disabled=kind!=='forecast';
+ if(kind==='forecast')updatePreview();
  };
  form.querySelector('#ecMarginKind').addEventListener('change',choose);choose();
 }
 function parseForm(form,info){
  const kind=form.querySelector('#ecMarginKind').value,amount=id=>{const s=form.querySelector('#'+id).value.trim(),v=Number(s);if(!s||!valid(v))throw Error('Indica un importe válido en los campos necesarios.');return Math.round(v*100)/100};
  let total=null,actual=null,remaining=null,activity_costs=[],approval_reference=null,k_indirect_pct=null,cost_includes_indirect=null;
+ let asOf=info.date;
  const revenue=kind==='baseline'||kind==='k_setting'?null:amount('ecMarginRevenue');
  if(kind!=='baseline'&&kind!=='k_setting'&&!positive(revenue))throw Error('Indica una venta prevista mayor que cero.');
  if(kind==='offer'||kind==='pm_initial'||kind==='forecast')cost_includes_indirect=!!form.querySelector('#ecCostIncludesIndirect')?.checked;
  if(kind==='offer'||kind==='pm_initial')total=amount('ecMarginTotal');
  else if(kind==='forecast'){
-  if(!valid(info.finance.ac))throw Error('Completa los costes reales de todas las partidas antes de cerrar una previsión. No asumimos ceros sin confirmar.');
-  actual=amount('ecMarginActual');remaining=amount('ecMarginRemaining');total=Math.round((actual+remaining)*100)/100;
+  const context=forecastFinance(form,info);asOf=context.date;
+  if(!valid(context.finance?.ac))throw Error('Completa los costes reales de todas las partidas al corte antes de cerrar una previsión. No asumimos ceros sin confirmar.');
+  actual=Math.round(context.finance.ac*100)/100;remaining=amount('ecMarginRemaining');total=Math.round((actual+remaining)*100)/100;
+  if(!valid(total))throw Error('El total supera el importe permitido.');
  } else if(kind==='k_setting'){
   total=0;
   const raw=form.querySelector('#ecMarginK').value.trim();
@@ -234,7 +264,7 @@ function parseForm(form,info){
   if(!approval_reference)throw Error('Indica la referencia de aprobación por la dirección.');
  } else throw Error('Tipo de registro desconocido.');
  const note=form.querySelector('#ecMarginNote').value.trim();
- return {work_id:info.id,snapshot_type:kind,as_of:info.date,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
+ return {work_id:info.id,snapshot_type:kind,as_of:asOf,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
 return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,forecastBreakdown,forecastDetail,marginHistory,formHTML,configureForm,parseForm};
 });
