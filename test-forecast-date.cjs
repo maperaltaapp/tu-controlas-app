@@ -22,9 +22,9 @@ input('ecMarginDate','2026-10-01');assert.match(get('ecMarginPreview').textConte
 input('ecMarginDate','2026-11-26');input('ecMarginRemaining','0');assert.equal(M.parseForm(form,info).total_cost,40000);
 input('ecMarginRemaining','');assert.throws(()=>M.parseForm(form,info),/importe válido/);
 input('ecMarginRemaining','10000000000');assert.match(get('ecMarginPreview').textContent,/supera/);assert.throws(()=>M.parseForm(form,info),/supera/);
-input('ecMarginRemaining','65000');get('ecMarginKind').value='k_setting';get('ecMarginKind').dispatchEvent(new window.Event('change'));assert.equal(get('ecMarginDate').required,false);
+input('ecMarginRemaining','65000');get('ecMarginKind').value='k_setting';get('ecMarginKind').dispatchEvent(new window.Event('change'));assert.equal(get('ecMarginDate').required,false);assert.equal(get('ecMarginDate').disabled,true);assert.equal(get('ecMarginRemaining').disabled,true);
 get('ecMarginK').value='5';assert.equal(M.parseForm(form,info).as_of,date,'Changing the forecast cutoff cannot backdate K');
-get('ecMarginKind').value='forecast';get('ecMarginKind').dispatchEvent(new window.Event('change'));assert.equal(get('ecMarginDate').value,'2026-11-26');assert.equal(get('ecMarginRemaining').value,'65000');
+get('ecMarginKind').value='forecast';get('ecMarginKind').dispatchEvent(new window.Event('change'));assert.equal(get('ecMarginDate').value,'2026-11-26');assert.equal(get('ecMarginRemaining').value,'65000');assert.equal(get('ecMarginDate').disabled,false);
 const historical=M.forecastDetail({...saved,created_at:'2026-12-06T17:00:00Z'});
 assert.match(historical,/26\/11\/2026/);assert.match(historical,/Registrada el 6\/12\/26, 18:00/);assert.match(historical,/datos disponibles al guardar/);
 assert.throws(()=>M.parseForm(form,{...info,financeAt:undefined}),/Actualiza los costes/);

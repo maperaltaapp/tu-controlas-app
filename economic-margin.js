@@ -214,7 +214,7 @@ function configureForm(form,info={}){
    const context=forecastFinance(form,{...info,date:info.date||cutoff.max}),ac=context.finance?.ac;
    form.querySelector('#ecMarginActual').value=valid(ac)?Math.round(ac*100)/100:'';
    const raw=remainingInput.value.trim(),remaining=Number(raw),total=valid(ac)&&raw&&valid(remaining)?Math.round((ac+Math.round(remaining*100)/100)*100)/100:null;
-   preview.textContent=!valid(ac)?'Faltan costes reales al corte; no se asumen importes cero.':total===null?'Indica el coste pendiente para revisar la previsión.':!valid(total)?'El total supera el importe permitido.':'Previsión registrada: '+new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(total)+' (acumulado + pendiente).';
+   preview.textContent=!valid(ac)?'Faltan costes reales al corte; no se asumen importes cero.':total===null?'Indica el coste pendiente para revisar la previsión.':!valid(total)?'El total supera el importe permitido.':'Previsión calculada: '+new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(total)+' (acumulado + pendiente).';
   }catch(error){form.querySelector('#ecMarginActual').value='';preview.textContent=error.message}
  };
  cutoff?.addEventListener('input',updatePreview);remainingInput?.addEventListener('input',updatePreview);
@@ -231,7 +231,8 @@ function configureForm(form,info={}){
  kToggle.required=false;
  form.querySelector('#ecMarginApproval').required=baseline;
  for(const el of form.querySelectorAll('[data-ec-baseline]'))el.required=baseline;
- if(cutoff)cutoff.required=kind==='forecast';
+ if(cutoff){cutoff.required=kind==='forecast';cutoff.disabled=kind!=='forecast'}
+ if(remainingInput)remainingInput.disabled=kind!=='forecast';
  if(kind==='forecast')updatePreview();
  };
  form.querySelector('#ecMarginKind').addEventListener('change',choose);choose();

@@ -661,6 +661,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#ecMarginDate','2026-11-26');await page.fill('#ecMarginRemaining','65000');await page.fill('#ecMarginRevenue','150000');
   assert.equal(await page.locator('#ecMarginActual').inputValue(),'40000');
   assert((await page.locator('#ecMarginPreview').innerText()).includes('105.000,00'));
+  await page.fill('#ecMarginDate','2099-01-01');await page.selectOption('#ecMarginKind','k_setting');
+  assert(await page.locator('#ecMarginDate').isDisabled());assert(await page.locator('#ecMarginForm').evaluate(form=>form.checkValidity()),'An inactive cutoff must not block other economic forms');
+  await page.selectOption('#ecMarginKind','forecast');await page.fill('#ecMarginDate','2026-11-26');
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    assert(await page.locator('#ecMarginForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cutoff form fits at '+width);
