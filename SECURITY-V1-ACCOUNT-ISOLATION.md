@@ -52,6 +52,8 @@ Inventario actualizado: 25 tablas públicas con RLS, 24 con SELECT autenticado y
 
 **Pruebas:** V3 y V4 rechazan campos de cabecera ausentes, nulos o incorrectos, y tablas/conteos ausentes, nulos o con tipo incorrecto. Después recuperan la copia válida con igualdad de datos, rechazan cuenta distinta, destino no vacío y usuario anónimo; B permanece intacta. Ver `test-restore-v3-installed.cjs` y `test-restore-v4.cjs`. La reproducción y las pruebas utilizan exclusivamente cuentas y datos ficticios.
 
-**Estado:** corrección preparada, aplicación e integración por verificar en el registro del PR. No cierra AUD-01. Pendientes: terminar la revisión de las 17 funciones y sus delegadas, tablas/políticas y Storage, sesiones y funciones Edge, más autenticación A/B real y prueba de recuperación en entorno de ensayo. No se habilita la comercialización ni Play Store con este bloque.
+**Aplicación:** migración 20261206153134 aplicada. Se compararon las definiciones resultantes con las dos modificaciones esperadas: coincidencia exacta. Los cuerpos de las otras 15 funciones, y ACL, propietario, search_path y SECURITY DEFINER de las 17, permanecen idénticos. Asesor sin nuevos tipos de aviso. No se consultaron datos de clientes. Integración y CI se verifican en PR #168.
+
+**Estado:** corrección aplicada, integración del PR pendiente de comprobaciones. No cierra AUD-01. Pendientes: terminar la revisión de las 17 funciones y sus delegadas, tablas/políticas y Storage, sesiones y funciones Edge, más autenticación A/B real y prueba de recuperación en entorno de ensayo. No se habilita la comercialización ni Play Store con este bloque.
 
 Criterios consultados: https://supabase.com/docs/guides/database/functions y https://supabase.com/docs/guides/database/postgres/row-level-security .
