@@ -3,6 +3,9 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
 const term={id:T,mode:'unit',unit:'h',price:40.125,valid_from:'2026-11-01',reference:'QA',note:'Tarifa original'},key=['m','Bomba QA',CO,CON],qty=n=>({activity_id:null,activity_name:'Bomba QA',contractor_id:CO,contractor_name:'Empresa QA',concept_id:CON,concept_name:'Bomba',concept_unit:'h',actual_quantity:n});
 const E=require('./economic-v1.js');assert.equal(E.finance({phases:[]},[{kind:'actual',activity_id:null,amount:100.31,entry_date:'2026-11-10'}],'2026-11-10').ac,100.31);
 assert.equal(C.amount(2.5,40.125),100.31);assert.equal(C.amount(1.5,4.125),6.19);assert.throws(()=>C.amount(1e11,1e10));assert.throws(()=>C.amount(1.0001,1));assert.equal(C.amount(999999999.999,0.0001),100000);assert.equal(C.groups({activities:[qty(1.25),qty(1.25)]})[0].quantity,2.5);assert.equal(C.groups({activities:[qty(1),{...qty(1),actual_quantity:null}]})[0].quantity,null);
+assert.equal(C.fixedAmount(40,1000),400);assert.equal(C.fixedAmount(100,10.125),10.13);assert.equal(C.fixedAmount(.001,1000),.01);for(const n of ['',null,-1,100.001,1.0001])assert.throws(()=>C.fixedAmount(n,1000));
+const fixedAssignment={id:AS,economic_terms:[{mode:'fixed',price:1000,valid_from:'2026-11-01'},{mode:'fixed',price:1500,valid_from:'2026-12-01'}]},fixedRows=[{id:'one',kind:'accrual',amount:400,valuation:{input:{assignment_id:AS,void:false},snapshot:{mode:'fixed'}}},{id:'two',kind:'accrual',amount:300,valuation:{input:{assignment_id:AS,previous_id:'one',void:false},snapshot:{mode:'fixed'}}}];
+assert.deepEqual(C.fixedBalance(fixedAssignment,fixedRows,'2026-11-10'),{ceiling:1000,spent:300,remaining:700});assert.equal(C.fixedBalance(fixedAssignment,fixedRows,'2026-12-01','two').remaining,1500);assert.equal(C.preview({work_id:WA,report_date:'2026-11-10'},{key,quantity:null,unit:'h'},[{...fixedAssignment,work_id:WA,contractor_id:CO,concept_id:CON}])[0].error,'');
 (async()=>{const db=new PGlite();try{
 await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create schema elite_private;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;
 create table elite_private.tc_restore_context_v3(txid bigint,backend_pid int,user_id uuid,created_at timestamptz default now(),primary key(txid,backend_pid,user_id));revoke all on elite_private.tc_restore_context_v3 from public,anon,authenticated;
@@ -11,7 +14,7 @@ create table public.elite_work_plans(work_id uuid primary key references elite_w
 create table public.elite_work_contractors(id uuid primary key,user_id uuid,work_id uuid references elite_works(id) on delete cascade,contractor_id uuid,concept_id uuid,concept_name text,name text,activity_id text,unlinked_at timestamptz,economic_terms jsonb,updated_at timestamptz);
 create table public.elite_daily_reports(id uuid primary key,user_id uuid,work_id uuid references elite_works(id) on delete cascade,report_date date,activities jsonb,updated_at timestamptz);`);
 for(const table of ['elite_works','elite_work_plans','elite_work_contractors','elite_daily_reports'])await db.exec(`alter table ${table} enable row level security;grant select,insert,update,delete on ${table} to authenticated;create policy owner on ${table} to authenticated using(auth.uid()=user_id) with check(auth.uid()=user_id);`);
-await db.exec(fs.readFileSync('economic-entries-schema.sql','utf8'));await db.exec(fs.readFileSync('execution-costs.sql','utf8'));
+await db.exec(fs.readFileSync('economic-entries-schema.sql','utf8'));await db.exec(fs.readFileSync('execution-costs.sql','utf8'));await db.exec(fs.readFileSync('fixed-price-valuations.sql','utf8'));
 await db.query('insert into auth.users values($1),($2)',[A,B]);await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WA,A,WB,B]);
 await db.query("insert into elite_work_plans values($1,$2,$3::jsonb,$3::jsonb,'2026-11-01')",[WA,A,JSON.stringify([{id:'leaf',start:'2026-11-01',end:'2026-11-30',weight:100}])]);
 await db.query("insert into elite_work_contractors(id,user_id,work_id,contractor_id,concept_id,name,concept_name,economic_terms,updated_at) values($1,$2,$3,$4,$5,'Empresa QA','Bomba',$6::jsonb,'2026-11-01T10:00:00Z')",[AS,A,WA,CO,CON,JSON.stringify([term])]);
@@ -41,6 +44,25 @@ await value({id:id(5),prev:id(4),report:'2026-11-11T10:00:00Z',assignment:'2026-
 await db.query("update elite_daily_reports set activities=$2::jsonb,updated_at='2026-11-12T10:00:00Z' where id=$1",[R,JSON.stringify([{activity_id:null,activity_name:'Bomba QA',contractor_id:CO}])]);
 await assert.rejects(value({id:id(6),prev:id(5),report:'2026-11-12T10:00:00Z',assignment:'2026-12-01T10:00:00Z'}),/Anula primero/);
 await value({id:id(6),prev:id(5),cancel:true,reason:'Recurso corregido',report:'2026-11-12T10:00:00Z',assignment:'2026-12-01T10:00:00Z'});
+// Closed contract: distribute explicit approved percentages across reports; never multiply resources.
+const FAS=id(70),FT=id(71),FR1=id(72),FR2=id(73),FR3=id(74),fixedTerm={id:FT,mode:'fixed',unit:null,price:1000,valid_from:'2026-11-01',reference:'Contrato QA',note:'Precio cerrado aprobado'};
+await db.query("insert into elite_work_contractors(id,user_id,work_id,contractor_id,concept_id,name,concept_name,economic_terms,updated_at) values($1,$2,$3,$4,$5,'Empresa QA','Contrato QA',$6::jsonb,'2026-11-01T10:00:00Z')",[FAS,A,WA,CO,CON,JSON.stringify([fixedTerm])]);
+for(const [rid,label,day] of [[FR1,'Hito A','2026-11-10'],[FR2,'Hito B','2026-11-11'],[FR3,'Hito C','2026-11-20']])await db.query('insert into elite_daily_reports values($1,$2,$3,$4,$5::jsonb,$6)',[rid,A,WA,day,JSON.stringify([{...qty(null),activity_name:label}]),day+'T10:00:00Z']);
+const fixedValue=async({operation,rid=FR1,label='Hito A',day='2026-11-10',percent=40,prev=null,cancel=false,reason='Hito aprobado QA',terms=FT,assignment='2026-11-01T10:00:00Z'})=>db.query('select public.tc_value_report_resource($1,$2,$3,$4::jsonb,$5,$6,$7,$8,false,null,$9,$10,$11) result',[operation,rid,FAS,JSON.stringify(['m',label,CO,CON]),day+'T10:00:00Z',assignment,terms,prev,cancel,reason,percent]);
+await assert.rejects(fixedValue({operation:id(75),reason:''}),/porcentaje aprobado/);
+await assert.rejects(fixedValue({operation:id(75),percent:null}),/porcentaje aprobado/);
+await assert.rejects(fixedValue({operation:id(75),percent:100.001}),/porcentaje aprobado/);
+const fa=(await fixedValue({operation:id(75)})).rows[0].result;assert.equal(Number(fa.amount),400);assert.equal(fa.valuation.snapshot.mode,'fixed');assert.equal(fa.valuation.snapshot.quantity,40);
+assert.equal((await fixedValue({operation:id(75)})).rows[0].result.id,id(75),'Closed-price retries are idempotent');
+await assert.rejects(fixedValue({operation:id(76),rid:FR2,label:'Hito B',day:'2026-11-11',percent:70}),/importe pactado/);
+await fixedValue({operation:id(76),rid:FR2,label:'Hito B',day:'2026-11-11',percent:60});
+await fixedValue({operation:id(77),prev:id(75),percent:30});assert.equal(Number((await db.query('select amount from elite_work_economic_entries where id=$1',[id(75)])).rows[0].amount),400,'Previous closed valuations remain unchanged');
+await fixedValue({operation:id(78),rid:FR2,label:'Hito B',day:'2026-11-11',percent:null,prev:id(76),cancel:true,reason:'Hito anulado'});
+await fixedValue({operation:id(79),rid:FR2,label:'Hito B',day:'2026-11-11',percent:70,prev:id(78)});
+const FT2=id(80);await db.query("update elite_work_contractors set economic_terms=$2::jsonb,updated_at='2026-11-15T10:00:00Z' where id=$1",[FAS,JSON.stringify([fixedTerm,{...fixedTerm,id:FT2,price:1500,valid_from:'2026-11-15',note:'Adicional aprobado QA'}])]);
+await fixedValue({operation:id(81),rid:FR3,label:'Hito C',day:'2026-11-20',percent:20,terms:FT2,assignment:'2026-11-15T10:00:00Z'});
+assert.equal(Number((await db.query('select amount from elite_work_economic_entries where id=$1',[id(81)])).rows[0].amount),300,'New conditions value only the new approval');
+assert.equal(C.active((await db.query('select * from elite_work_economic_entries')).rows).filter(r=>r._derived&&r.valuation.snapshot.mode==='fixed').reduce((n,r)=>n+Number(r.amount),0),1300);
 await db.exec("set request.jwt.claim.sub='"+B+"'");assert.equal((await db.query('select * from elite_work_economic_entries')).rows.length,0);await assert.rejects(value({id:id(8)}),/no pertenece/);
 await db.exec('reset role;set role anon');await assert.rejects(value({id:id(8)}),/permission denied/);await db.exec('reset role');
 // All 23 existing snapshot tables include the added column; recovery keeps frozen values.
