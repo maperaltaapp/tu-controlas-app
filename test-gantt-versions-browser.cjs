@@ -463,6 +463,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
   const fromProgress=await page.evaluate(async ({work,company})=>(await readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company))[0],{work:noGanttWork,company:companyId});
   assert.equal(fromProgress.notes,'Anotado desde Control de Avance');
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.fill('#tcTermsPrice','40.125');
+  await page.fill('#tcTermsDate','2026-11-01');
+  await page.fill('#tcTermsReference','Contrato QA');
+  await page.fill('#tcTermsNote','Condiciones originales');
+  await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (1)',{exact:true}).waitFor();
+  await page.selectOption('#tcTermsMode','fixed');
+  await page.fill('#tcTermsPrice','1000');
+  await page.fill('#tcTermsDate','2026-12-01');
+  await page.fill('#tcTermsNote','Acuerdo de precio cerrado QA');
+  await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (2)',{exact:true}).waitFor();
+  await page.getByText('Revisiones (2)',{exact:true}).click();
+  assert((await page.locator('#taskDialog').innerText()).includes('40,125'));
+  assert((await page.locator('#taskDialog').innerText()).includes('Precio cerrado'));
+  await page.setViewportSize({width:390,height:900});
+  assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.screenshot({path:path.join(dir,'contrato-tarifas-390.png')});
+  await page.setViewportSize({width:1366,height:900});
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
+  const termRows=await page.evaluate(async id=>readAll('elite_work_contractors','id=eq.'+id),fromProgress.id);
+  assert.equal(termRows[0].economic_terms.length,2);
+  assert.equal(termRows[0].economic_terms[0].price,40.125);
+  assert.equal(termRows[0].economic_terms[1].mode,'fixed');
+
   await page.locator('#ecCompanyNew').click();
   await page.fill('#controlNotes','Borrador de asignación QA');
   await page.fill('#controlEntry','2026-12-18');
@@ -486,12 +513,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(contextualRows.length,1);
   assert.equal(contextualRows[0].notes,'Borrador de asignación QA');
   const contextualRow=contextualRows[0];
+  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','123');await page.fill('#tcTermsNote','Contrato conservado tras retirar');await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (1)',{exact:true}).waitFor();await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+
   const crossOwner=await page.evaluate(async row=>{
    const response=await fetch('/rest/v1/rpc/tc_unlink_work_assignment',{method:'POST',headers:{Authorization:'Bearer qa-b','Content-Type':'application/json'},body:JSON.stringify({target_assignment:row.id,target_work:row.work_id,expected_updated_at:row.updated_at})});
    return response.json();
   },contextualRow);
   assert.equal(crossOwner,null);
-  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).getByRole('button').click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).locator('[data-ec-assignment]').click();
   await page.getByRole('button',{name:'Retirar asignación',exact:true}).click();
   const withdrawn=page.locator('#ecCompanyList details');
   await withdrawn.locator('summary').click();
@@ -502,6 +533,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(keptRows.length,1);
   assert.equal(keptRows[0].notes,contextualRow.notes);
   assert(keptRows[0].unlinked_at);
+  assert.equal(keptRows[0].economic_terms[0].price,123);
+  await page.locator('#ecCompanyList details').getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  assert.equal(await page.locator('#tcTermsForm').count(),0,'Retired assignments expose economic history as read only');
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+
   assert.equal(await page.evaluate(id=>WORK_CONTRACTORS.some(row=>row.id===id),contextualRow.id),false);
   await page.locator('#closeTask').click();
   await page.evaluate(row=>{

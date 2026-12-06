@@ -113,3 +113,6 @@
 
 .ec-company-group .tc-catalog-list button{display:grid;gap:3px;}
 .ec-company-group .tc-catalog-list .small{font-weight:400;}
+
+.ec-assignment-actions{display:grid;gap:0;}
+.ec-company-group .ec-assignment-actions [data-ec-terms]{justify-self:start;background:transparent;border:0;text-decoration:underline;padding:4px 0;font-size:12px;min-height:32px;}

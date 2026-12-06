@@ -315,12 +315,13 @@ async function openWorkCompanies(view){
    return {title:row.concept_name||row.activity_name||'Asignación general a obra',details:[row.concept_name?row.activity_name:'',quantity,period].filter(Boolean).join(' · ')};
   };
   const label=row=>{const item=summary(row);return `<b>${escape(item.title)}</b>${item.details?`<span class="small">${escape(item.details)}</span>`:''}`};
-  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>work.archived_at?`<p>${label(row)}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${label(row)}</button>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
+  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>`<div class="ec-assignment-actions">${work.archived_at?`<p>${label(row)}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${label(row)}</button>`}<button type="button" class="light" data-ec-terms="${escape(row.id)}">Contrato y tarifas</button></div>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
   if(history.length){
    const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'});
-   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape([summary(row).title,summary(row).details].filter(Boolean).join(' · '))} · ${date.format(new Date(row.unlinked_at))}</li>`).join('')}</ul></details>`);
+   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape([summary(row).title,summary(row).details].filter(Boolean).join(' · '))} · ${date.format(new Date(row.unlinked_at))} <button type="button" class="light" data-ec-terms="${escape(row.id)}">Contrato y tarifas</button></li>`).join('')}</ul></details>`);
   }
   list.querySelectorAll('[data-ec-assignment]').forEach(button=>button.onclick=()=>edit(button.dataset.ecAssignment));
+  list.querySelectorAll('[data-ec-terms]').forEach(button=>button.onclick=()=>{if(current())root.TCCompanyTerms.open(rows.find(row=>row.id===button.dataset.ecTerms),{guard:()=>validView(view),onBack:reopen})});
   if(add){add.disabled=false;add.onclick=()=>edit(null)}
  }catch(error){if(current()){list.textContent='No se pudieron cargar las empresas de la obra. '+error.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(current())reopen()};list.append(retry)}}
 }

@@ -22,13 +22,16 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   }
   await db.exec(fs.readFileSync('tc-cost-forecast-schema.sql','utf8'));
   await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WA,A,WB,B]);
-  await db.exec('alter table elite_works add column workspace_layout jsonb;alter table elite_work_contractors add column unlinked_at timestamptz;');
+  await db.exec('alter table elite_works add column workspace_layout jsonb;alter table elite_works add column archived_at timestamptz;alter table elite_work_contractors add column unlinked_at timestamptz;alter table elite_work_contractors add column contractor_id uuid;alter table elite_work_contractors add column concept_id uuid;alter table elite_work_contractors add column economic_terms jsonb;');
   const layoutA={work_details:{number:'02608',location:'Museros, Valencia',address:'Calle de prueba 1',documents:[{id:'doc-1',name:'Planos',url:'https://drive.google.com/file/d/example/view'}]},checklist_types:{prep:'Planificación'}};
   const layoutB={work_details:{number:'B-02',location:'Castellón'}};
   await db.query('update elite_works set workspace_layout=$2::jsonb where id=$1',[WA,JSON.stringify(layoutA)]);
   await db.query('update elite_works set workspace_layout=$2::jsonb where id=$1',[WB,JSON.stringify(layoutB)]);
   await db.query("insert into elite_work_contractors(id,user_id,work_id,name,unlinked_at) values('assignment-A-retired',$1,$2,'Empresa retirada','2026-12-01T10:00:00Z'),('assignment-A-active',$1,$2,'Empresa activa',null),('assignment-B',$3,$4,'Empresa B','2026-11-01T08:00:00Z')",[A,WA,B,WB]);
 
+  const terms=[{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',mode:'unit',unit:'h',price:40.125,valid_from:'2026-11-01',reference:'Contrato QA',note:'Condiciones originales'},{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',mode:'unit',unit:'h',price:45,valid_from:'2026-12-01',reference:'Revisión QA',note:'Nueva tarifa'}];
+  await db.query("update elite_work_contractors set economic_terms=$1::jsonb where id='assignment-A-active'",[JSON.stringify(terms)]);
+  await db.exec(fs.readFileSync('company-contract-terms.sql','utf8'));
   const start=[{id:'p1',start:'2026-11-01',end:'2026-11-10',weight:40},{id:'p2',start:'2026-11-01',end:'2026-11-10',weight:60}];
   await db.query("insert into elite_work_plans(work_id,user_id,phases,baseline,baseline_at) values($1,$2,$3::jsonb,$3::jsonb,now()),($4,$5,$3::jsonb,$3::jsonb,now())",[WA,A,JSON.stringify(start),WB,B]);
   const add=async(work,owner,kind,amount,revenue,actual,remaining,lines,reference)=>db.query(
@@ -72,6 +75,7 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   const ordered=rows=>rows.slice().sort((a,b)=>String(a.id||a.work_id||a.user_id).localeCompare(String(b.id||b.work_id||b.user_id)));
   for(const [table] of V4.sources)assert.deepEqual(ordered(recovered[table]),ordered(snapshot.tables[table]),'Exact restored records in '+table);
   assert.deepEqual(recovered.elite_works[0].workspace_layout,layoutA);
+  assert.deepEqual(recovered.elite_work_contractors.find(row=>row.id==='assignment-A-active').economic_terms,terms);
   assert.equal(recovered.elite_work_contractors.filter(row=>row.unlinked_at).length,1);
   assert.equal(recovered.elite_work_contractors.filter(row=>!row.unlinked_at).length,1);
   assert.deepEqual(await readOwner(B),bBefore,'Every table of B stays intact');
@@ -83,6 +87,12 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec('reset role;set role anon');
   await assert.rejects(recover(snapshot),/permission denied/i,'Anonymous role cannot invoke restore');
   await db.exec('reset role');
+  // A file exported before the additive column still recovers without fabricating terms.
+  for(const [table] of [...V4.sources].reverse())await db.query('delete from public."'+table+'" where user_id=$1',[A]);
+  const older=structuredClone(snapshot);for(const row of older.tables.elite_work_contractors)delete row.economic_terms;
+  await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");await recover(older);
+  assert((await db.query('select economic_terms from elite_work_contractors')).rows.every(row=>row.economic_terms===null));
+  await db.exec('reset role');assert.deepEqual(await readOwner(B),bBefore);
   console.log('PASS: V4 restores 23 tables with PM offer/BAC/EAC and historical activities, rolls back unsafe cases, leaves other tenant intact');
  }finally{await db.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});

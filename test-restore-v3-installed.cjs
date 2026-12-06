@@ -41,6 +41,8 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  await db.query("insert into elite_ai_learnings(user_id,work_id,title) values($1,$2,'Private B')",[B,wB]);
  await db.query("update elite_works set workspace_layout=$2 where id=$1",[wA,JSON.stringify({calendar_name:'Calendario reutilizable',sheets:{prep:{columns:[{id:'col_test',label:'Control'}]}}})]);
  await db.query("insert into elite_work_checklist_items(user_id,work_id,section,title,cell_values) values($1,$2,'custom_11111111-1111-4111-8111-111111111111','Control restaurable',$3)",[A,wA,JSON.stringify({col_test:'Dato de prueba'})]);
+ const companyA=(await db.query("insert into elite_contractors(user_id,name,kind,capacity) values($1,'Empresa histórica V3','subcontractor',1) returning id",[A])).rows[0].id;
+ await db.query("insert into elite_work_contractors(user_id,work_id,contractor_id,name) values($1,$2,$3,'Asignación histórica V3')",[A,wA,companyA]);
  const beforeB=JSON.stringify((await db.query('select id,name from elite_works where user_id=$1',[B])).rows);
  await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
  const original=(await db.query('select public.tc_export_owner_v3() as snapshot')).rows[0].snapshot;
@@ -48,11 +50,14 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  assert.equal(archive.version,3);assert.equal(archive.tables.elite_ai_learnings[0].status,'approved');
  assert.equal(archive.tables.elite_ai_corrections[0].status,'confirmed');
  await db.exec('reset role');
- const clear=async()=>{for(const t of ['elite_ai_correction_history','elite_ai_learning_history','elite_ai_corrections','elite_ai_learnings','elite_ai_agent_settings','elite_work_economic_entries','elite_work_plans','elite_tasks','elite_history','elite_works'])await db.query('delete from public."'+t+'" where user_id=$1',[A])};
+ const clear=async()=>{for(const t of ['elite_ai_correction_history','elite_ai_learning_history','elite_ai_corrections','elite_ai_learnings','elite_ai_agent_settings','elite_work_economic_entries','elite_work_plans','elite_tasks','elite_history','elite_works','elite_contractors'])await db.query('delete from public."'+t+'" where user_id=$1',[A])};
  await clear();
+ await db.exec("alter table elite_work_contractors add column if not exists concept_id uuid;alter table elite_work_contractors add column if not exists contractor_id uuid;alter table elite_work_contractors add column if not exists unlinked_at timestamptz;");
+ await db.exec(fs.readFileSync('company-contract-terms.sql','utf8'));
  const restore=async snap=>db.query('select public.tc_restore_empty_owner_v3($1::jsonb) as result',[JSON.stringify(snap)]);
  await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
  const result=(await restore(archive)).rows[0].result;
+ assert.equal((await db.query('select economic_terms from elite_work_contractors')).rows[0].economic_terms,null,'Older V3 archives remain recoverable after adding contract terms');
  assert.equal(result.restored,true);assert.equal(result.records,Object.values(archive.counts).reduce((s,n)=>s+n,0));assert.equal(result.tables,22);
  assert.equal((await db.query('select id from elite_works')).rows[0].id,wA);
  assert.equal((await db.query('select id from elite_tasks')).rows[0].id,tA);
