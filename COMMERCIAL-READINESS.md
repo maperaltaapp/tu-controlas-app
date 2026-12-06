@@ -1,6 +1,8 @@
 # TU CONTROLAS — Control de lanzamiento comercial
 
-**Estado al 23/11/2026: NO APTO PARA COMERCIALIZACIÓN.** El hecho de incorporar exportación sin escritura no cierra los bloqueos siguientes.
+**Estado al 06/12/2026: beta web en afinado; NO APTO PARA COMERCIALIZACIÓN.** Play Store está pospuesto por decisión del propietario hasta terminar la beta. La publicación web y los tests correctos no equivalen a autorizar una prueba con clientes ni a cerrar las validaciones físicas.
+
+La fuente de prioridad es el [Plan de cierre V1](https://docs.google.com/spreadsheets/d/13fnzMwmsr6D_sbq9igPaqkXHhBn6SmrGZwSv42YlL1Y/edit). Este archivo resume evidencias y bloqueos; no sustituye el plan ni constituye un aviso legal.
 
 Este registro distingue **código fusionado**, **funciones probadas localmente**, **despliegue público comprobado** y **apto para clientes reales**. Una prueba automatizada en PGlite no certifica que dos usuarios reales no puedan acceder a datos ajenos.
 
@@ -18,21 +20,27 @@ Los tests SQL ficticios confirman RLS y rechazos de RPC seleccionadas; no equiva
 
 **Aceptar solo si:** dos cuentas reales *de prueba* no comparten ninguna obra, tarea, contrato, parte, Gantt, coste, URL de documento, mensaje, consulta o archivo; pruebas de altas, lectura, modificación, eliminación, RPC, consultas filtradas, restauración y permisos de administrador. Auditoría de excepciones y acciones sensibles, separación de claves de servicio y controles de costes/abuso.
 
-## 3. Datos y copias: EXPORTACIÓN V3 CONSISTENTE PUBLICADA / RESTAURACIÓN CONTROLADA EN PRUEBAS (TC-024, TC-025)
+## 3. Datos y copias: V4 publicada; validación física y A/B pendiente
 
-La **exportación V3** ya opera en TU CONTROLAS sobre un único Supabase: una RPC `tc_export_owner_v3` de lectura con `SECURITY INVOKER` y RLS entrega una instantánea SQL coherente de **22 tablas** del usuario, incluyendo costes, obras, tareas, Gantt, partes, contratistas, registros de IA e historiales. No incluye contraseñas, tokens, suscripciones push ni documentos externos (que permanecen en Drive/PC/móvil del cliente). El archivo JSON se descarga **sin cifrar** y su SHA-256 protege contra modificaciones accidentales, no certifica al emisor. Sigue siendo responsabilidad del cliente guardarlo en una ubicación privada. El esquema V2 de 16 tablas se puede inspeccionar como legado, pero es incompleto para recuperación general.
+En **Ajustes → Copias de mis datos** están Exportar mis datos, Verificar copia, Simular recuperación y Recuperar copia. La exportación V4 usa `tc_export_owner_v4` para obtener una instantánea coherente de **23 tablas**, incluidos costes y factor K. La V3 corresponde a 22 tablas. El archivo excluye secretos de autenticación, suscripciones push y documentos originales externos. Las referencias de documentos y metadatos de obra sí forman parte de los datos estructurados exportados.
 
-En Obras están **Exportar mis datos, Verificar copia y Simular recuperación**. La simulación lee el JSON, revisa integridad, claves y si existen datos en la cuenta; **no realiza escrituras**. La V3 no se convierte automáticamente en una restauración disponible: recuperar datos necesita controles de claves foráneas, concurrencia, secuencias e historiales.
+La descarga es **JSON sin cifrar**. SHA-256 detecta alteraciones accidentales; no acredita identidad del emisor. Tras verificar y descargar, el PR #158 ofrece compartir el mismo archivo mediante un botón si el navegador acepta compartir JSON. Solo abre el selector con una pulsación explícita. No hay OAuth ni envío automático a Drive, y abrir el selector no demuestra que el destino haya guardado el archivo. Comprobar el resultado en el dispositivo y custodiar la copia en un lugar privado.
 
-El SQL `restore-empty-owner-v3.sql` y el test `test-restore-v3.cjs` preparan una recuperación transaccional de 22 tablas **únicamente para cuentas vacías**. Comparan los registros restituidos exactamente con los del archivo y revierten en bloque si los triggers reescriben cualquier dato o si hay referencias incorrectas. **No desplegar ni conceder EXECUTE** hasta superar regresiones realistas con triggers de producción y dos cuentas A/B auténticas. Los triggers actuales de tareas/IA actualizan sellos de tiempo, estados e historiales, por lo que un importador que los ignore dañaría la copia. No habilitar ninguna función de restauración mientras haya esas diferencias.
+La recuperación V3/V4 está implementada y disponible para la **misma cuenta vacía**, con validación y confirmación. Verificar y Simular recuperación no escriben datos. Recuperar copia sí realiza la transacción de recuperación. No sustituir la cuenta de origen, alterar el archivo para hacerlo pasar por otra cuenta ni vaciar una cuenta de uso diario para probar.
 
-**Criterio de cierre:** restauración real individual verificada con dos usuarios A/B y datos de ejemplo, sin pérdida de registros ni interferencia en otro cliente; bloqueo de sobreescritura, aceptación de fallos, idempotencia y rollback exactos; comprobar accesos físicos en PC y Android. Hasta entonces V1 no se comercializa.
+El ensayo local con PostgreSQL y datos ficticios compara las 23 tablas de A con la copia y verifica B sin cambios, además de rollback y rechazos de cuenta distinta, destino no vacío y usuario anónimo. El PR #155 añadió metadatos de obra y asignaciones retiradas. Estas pruebas no cierran la validación con identidades de ensayo auténticas ni la prueba física Android.
 
-## 4. Documentos: BLOQUEANTE
+**Criterio de cierre pendiente:** recuperación individual en un entorno de ensayo autorizado, con una cuenta ficticia vacía y evidencia de integridad, referencias y aislamiento de otra cuenta. Probar selector, descarga y recuperación en PC/Android. No crear otro proyecto Supabase ni borrar datos operativos para preparar este ensayo sin una decisión explícita del propietario.
 
-El código aún contiene lógica heredada para almacenar/descargar archivos desde un bucket Supabase `elite-work-files`. Esto **no coincide con la arquitectura comercial aprobada**: documentos de cada cliente en su Drive/PC/móvil, mientras Supabase mantiene solo referencias. No borrar archivos existentes ni deshabilitar flujos utilizados sin inventario y estrategia de migración.
+## 4. Documentos: referencias publicadas; permisos y dispositivo por validar
 
-**Aceptar solo si:** no se cargan documentos pesados en la infraestructura comercial, referencias privadas se comprueban con el propietario, y un cliente no puede acceder a enlaces ajenos. Aclarar límites de integración con Drive y permisos OAuth si se implementa.
+Datos de la obra permite añadir enlaces HTTPS de documentos conservados en Drive/PC/móvil, con nombre y apertura explícita. Valida enlaces sin credenciales y conserva las referencias con la cuenta y obra; no concede acceso a un archivo de Drive ni cambia sus permisos. El propietario del documento debe decidir con quién lo comparte.
+
+El PR #156 retiró las nuevas subidas desde la interfaz. Se aplicaron y comprobaron en producción dos políticas restrictivas que bloquean INSERT/UPDATE en el bucket heredado `elite-work-files`, conservando las políticas anteriores de lectura/borrado. Los adjuntos anteriores permanecen accesibles para su propietario. El paquete comercial retira el acceso al almacén heredado. No se eliminaron archivos ni se migraron documentos a otra cuenta.
+
+El PR #160 añade comprobaciones de cuenta/sesión a listado, firma y apertura de adjuntos antiguos y a ediciones antiguas de obra. Las respuestas tardías no actualizan la siguiente cuenta ni abren un enlace firmado tras cambiar de usuario. Las pruebas de interfaz son ficticias y no sustituyen el ensayo A/B autenticado.
+
+**Criterio de cierre pendiente:** comprobar permisos de los documentos externos y uso físico de enlaces, conservación tras exportar/recuperar e intentos de acceso ajeno. No hay integración automática con todo Drive.
 
 ## 5. Operación y producto: BLOQUEANTE
 
@@ -46,10 +54,23 @@ El código aún contiene lógica heredada para almacenar/descargar archivos desd
 
 El expediente [PRIVACIDAD-RGPD-V1.md](PRIVACIDAD-RGPD-V1.md) documenta registro de tratamientos, aviso y contrato de encargo preliminares, proveedores, retención propuesta, derechos, acceso excepcional y respuesta a brechas. Pendiente identidad jurídica y canal de privacidad, aprobación de plazos y contratos, revisión legal, condiciones del servicio, controles de baja/supresión y verificación técnica A/B. No publicar el aviso con campos pendientes ni comercializar. La IA está fuera de V1.
 
-Consulta el [Plan priorizado de Drive](https://docs.google.com/spreadsheets/d/1bQD7XW5TgsmCUm1sfJwDpaaE6TLEy8KcsHPT4yTAYWA/edit#gid=1462274091). Las pruebas físicas y de dos cuentas distintas en el mismo móvil se documentan en `PRUEBAS-PRIVACIDAD-DOS-CUENTAS.md`; las pruebas de lectura bajo identidad sintética no reemplazan ensayos autenticados reales.
+Consulta el [Plan de cierre V1](https://docs.google.com/spreadsheets/d/13fnzMwmsr6D_sbq9igPaqkXHhBn6SmrGZwSv42YlL1Y/edit). Las pruebas físicas y de dos cuentas distintas en el mismo móvil se documentan en `PRUEBAS-PRIVACIDAD-DOS-CUENTAS.md`; las pruebas de lectura bajo identidad sintética no reemplazan ensayos autenticados reales.
 
 ## Regla de decisión
 
 **NO-GO** si falla un bloqueo anterior, aunque GitHub Actions muestre SUCCESS. **GO** únicamente cuando cada punto tenga evidencia, un responsable y una comprobación final reproducible. No usar usuarios u obras reales como banco de pruebas.
 
 Fuentes de referencia: backlog Google Drive «TU CONTROLAS — Mejoras pendientes» y `DEVELOPMENT.md`. Este archivo no contiene secretos ni datos de obras.
+
+## 7. Pendientes concretos antes de cerrar la beta
+
+- Android físico y PC: Gantt, pulsación larga sin menú Google, arrastre, zoom, impresión A3 y navegación. Las pruebas Chromium no acreditan el comportamiento del sistema Android.
+- Flujo transversal de partes, tareas y Gantt, incluida desconexión/reintento sin pérdida ni duplicados, con datos ficticios.
+- Autenticación real, correo de recuperación, cambios de cuenta, API/RPC y recuperación individual A/B. Una cuenta válida en la interfaz no demuestra aislamiento de todas las funciones.
+- Auditoría profunda de funciones privilegiadas según AUD-01. El inventario del 05/12 encontró 17 endpoints autenticados con search_path vacío y sin permiso anónimo; falta verificar la autorización interna de cada función. No retirar permisos a ciegas.
+- BETA-F8/F9/F10: completar lo pendiente de interconexión, contratos/tarifas y costes con históricos, conciliación y referencias de alcance. Un vínculo o cantidad prevista no registra ejecución ni gasto.
+- Curvas y previsiones: completar reparto por partida y referencia de alcance donde falten. La previsión global actual se representa como punto final sin inventar su reparto temporal.
+- Aviso de privacidad, canal de derechos y baja efectiva para la prueba, verificados y revisados. El borrador RGPD conserva campos pendientes y no se publica como aviso vigente.
+- Hosting adecuado al uso previsto y revisión de sus condiciones antes de ampliar la prueba. No contratar ni migrar por esta documentación.
+
+Las importaciones avanzadas de costes y el complemento público conservan el alcance y las autorizaciones específicas del plan. No iniciar Play Store, compras, ventas ni publicación del complemento con esta actualización.
