@@ -73,14 +73,16 @@ const forecast={snapshot_type:'forecast',as_of:'2026-11-26',total_cost:'105000',
 assert.deepEqual(M.forecastBreakdown(forecast,10),{actual:40000,remaining:65000,total:105000,consistent:true,final:115500,indirect:10500});
 assert.equal(M.forecastBreakdown({...forecast,cost_includes_indirect:true},10).final,105000,'Do not add indirects twice');
 assert.equal(M.forecastBreakdown({...forecast,actual_cost:0,remaining_cost:105000}).consistent,true,'Explicit zero is valid');
-for(const absent of [null,undefined,'']){
+for(const absent of [null,undefined,'',' ',false]){
  const b=M.forecastBreakdown({...forecast,actual_cost:absent});
  assert.equal(b.actual,null,'Missing cost is not zero');assert.equal(b.consistent,false);
  const history=M.marginHistory([ {...forecast,actual_cost:absent} ],date,M.summary({records:[{...forecast,actual_cost:absent}],date}));
  assert.match(history,/Coste real acumulado<\/dt><dd>Sin datos/);
 }
 assert.equal(M.forecastBreakdown({...forecast,total_cost:106000}).consistent,false,'Report inconsistent saved totals without rewriting them');
+assert.equal(M.forecastBreakdown({...forecast,total_cost:105000.01}).consistent,false,'Even a one-cent difference is visible');
 assert.equal(M.forecastBreakdown({...forecast,actual_cost:.1,remaining_cost:.2,total_cost:.3}).consistent,true);
+assert.match(M.forecastDetail({...forecast,actual_cost:.1,remaining_cost:.2,total_cost:.3}),/0,30/,'The breakdown preserves visible cents');
 const frozen=JSON.stringify(forecast),detail=M.forecastDetail(forecast,10);
 assert.match(detail,/Previsión al 26\/11\/2026/);assert.match(detail,/105\.000/);assert.match(detail,/115\.500/);
 assert.match(detail,/Revisión &lt;aprobada&gt; &amp; pendiente/);assert.doesNotMatch(detail,/<aprobada>/);

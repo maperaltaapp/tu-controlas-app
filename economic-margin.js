@@ -135,20 +135,21 @@ function render(inputs, s=summary(inputs)){
 }
 // Read the saved snapshot only: later ledger entries must not rewrite this breakdown.
 function forecastBreakdown(record,k=null){
- const amount=value=>value===null||value===undefined||value===''?null:valid(Number(value))?Number(value):null;
+ const amount=value=>value===null||value===undefined||typeof value==='boolean'||String(value).trim()===''?null:valid(Number(value))?Number(value):null;
  const actual=amount(record?.actual_cost),remaining=amount(record?.remaining_cost),total=amount(record?.total_cost);
  const sum=actual!==null&&remaining!==null?Math.round((actual+remaining)*100)/100:null;
- const consistent=sum!==null&&total!==null&&Math.abs(sum-total)<.011;
+ const consistent=sum!==null&&total!==null&&Math.round(sum*100)===Math.round(total*100);
  const final=total===null?null:effectiveCost(total,k,isIncluded(record));
  return {actual,remaining,total,consistent,final,indirect:final!==null&&total!==null?Math.round((final-total)*100)/100:null};
 }
 function forecastDetail(record,k=null){
  if(!record)return '<p class="ec-source">Sin previsión actualizada guardada. Registra el coste acumulado y el trabajo pendiente desde Costes directos.</p>';
  const b=forecastBreakdown(record,k),dateLabel=new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z'));
+ const exactMoney=value=>Number.isFinite(value)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(value):'Sin datos';
  const rows=[['Coste real acumulado',b.actual],['Coste pendiente estimado',b.remaining],['Coste previsto actualizado registrado',b.total]];
  if(validK(k)&&!isIncluded(record))rows.push(['Indirectos añadidos · K '+pct(k),b.indirect],['Coste previsto actualizado con K',b.final]);
  return `<div class="ec-forecast-detail"><p class="ec-source">Previsión al ${esc(dateLabel)} · Importes guardados a esa fecha.</p>
- <dl class="ec-amounts">${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${money(value)}</dd></div>`).join('')}</dl>
+ <dl class="ec-amounts">${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${exactMoney(value)}</dd></div>`).join('')}</dl>
  <p class="ec-source">${b.consistent?'Acumulado + pendiente = previsión registrada.':'Desglose incompleto o distinto del total registrado. Revisa esta previsión antes de usarla.'}</p>
  <p class="ec-source">${isIncluded(record)?'Los importes registrados ya incluyen indirectos.':validK(k)?'K vigente al corte, aplicado una sola vez sobre el total registrado.':'Sin factor K. No se han añadido costes indirectos.'} El pendiente es una estimación; no se suma al coste real ni modifica la planificación inicial.</p>
  ${record.source_note?`<p class="ec-source ec-forecast-note">Justificación: ${esc(record.source_note)}</p>`:''}</div>`;
