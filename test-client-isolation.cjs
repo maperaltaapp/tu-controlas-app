@@ -20,7 +20,9 @@ const activity='33333333-3333-4333-8333-333333333333';
    'gantt-working-calendar.sql','gantt-shared-holidays.sql','gantt-dependencies.sql',
    'followup-schema.sql','registry-schema.sql','incidents-schema.sql',
    'daily-report-activities.sql','gantt-client-dates.sql','gantt-reopen-progress.sql',
-   'task-order.sql','delete-work.sql','tenant-reference-constraints.sql'];
+   'task-order.sql','delete-work.sql','tenant-reference-constraints.sql',
+   'tc-cost-forecast-schema.sql','gantt-reference-versions.sql','gantt-revision-undo.sql',
+   'daily-report-batch.sql','daily-report-batch-edit.sql'];
   for(const f of migrations)await db.exec(fs.readFileSync(path.join(__dirname,f),'utf8'));
   // Global invariants: client-exposed tables require RLS; private SQL APIs are not public.
   const tables=(await db.query(`select c.relname,c.relrowsecurity from pg_class c join pg_namespace n on n.oid=c.relnamespace
@@ -40,8 +42,14 @@ const activity='33333333-3333-4333-8333-333333333333';
    assert.ok((f.proconfig||[]).some(s=>s.startsWith('search_path=')),
     'SECURITY DEFINER has no fixed search_path: '+f.proname);
    if(f.signed_in){
-    assert.ok(f.source.includes('auth.uid()'),'Missing auth.uid() in '+f.proname);
-    assert.match(f.source,/user_id/,'Missing owner check in '+f.proname);
+    if(f.proname==='tc_save_gantt_reference'){
+     assert.match(f.source,/select elite_private\.tc_save_gantt_reference\(/,'Unexpected privileged delegation');
+     const delegated=(await db.query("select prosrc from pg_proc where oid='elite_private.tc_save_gantt_reference(uuid,integer,text,uuid,jsonb,jsonb,boolean)'::regprocedure")).rows[0].prosrc;
+     assert.match(delegated,/auth\.uid\(\)/);assert.match(delegated,/user_id=uid/);
+    }else{
+     assert.ok(f.source.includes('auth.uid()'),'Missing auth.uid() in '+f.proname);
+     assert.match(f.source,/user_id/,'Missing owner check in '+f.proname);
+    }
    }
   }
   await db.query('insert into auth.users values($1,$2),($3,$4)',[A,'qa-a@example.invalid',B,'qa-b@example.invalid']);
@@ -91,6 +99,10 @@ const activity='33333333-3333-4333-8333-333333333333';
    db.query('update elite_tasks set previous_task_id=$1 where id=$2',[tB,tA]),
    /foreign key|violates/i,'A cannot link a task to B predecessor');
 
+  const workOwner=(await db.query('update elite_works set user_id=$1 where id=$2 returning user_id',[B,wA])).rows;
+  assert(workOwner.length===1&&workOwner[0].user_id===A,'Work owner trigger must preserve the original tenant');
+  const taskOwner=(await db.query('update elite_tasks set user_id=$1 where id=$2 returning user_id',[B,tA])).rows;
+  assert(taskOwner.length===1&&taskOwner[0].user_id===A,'Task owner trigger must preserve the original tenant');
   assert.equal((await db.query('select * from elite_work_plans where work_id=$1',[wB])).rows.length,0);
   assert.equal((await db.query("update elite_works set name='NO' where id=$1 returning id",[wB])).rows.length,0);
   await assert.rejects(db.query("insert into elite_tasks(user_id,work_id,title,category) values($1,$2,'NO','work')",[B,wB]),/row-level security/i);
@@ -105,8 +117,15 @@ const activity='33333333-3333-4333-8333-333333333333';
    ["elite_save_work_calendar",()=>db.query("select elite_save_work_calendar($1,1,'{}'::jsonb,'[]'::jsonb,'')",[wB])],
    ["elite_delete_work",()=>db.query("select elite_delete_work($1,null)",[wB])]
   ];
-  for(const [name,call] of foreign){
-   await assert.rejects(call(),e=>/Obra no encontrada|Obra no disponible/i.test(String(e)),
+  const batchDays=JSON.stringify([{id:activity,date:'2026-11-20',updated_at:'2026-11-20T12:00:00Z',activities:[]},{id:'99999999-9999-4999-8999-999999999999',date:'2026-11-21',updated_at:'2026-11-21T12:00:00Z',activities:[]}]);
+  foreign.push(
+   ['tc_save_gantt_reference',()=>db.query("select tc_save_gantt_reference($1,1,'planned',null,'[]','{}',false)",[wB])],
+   ['tc_restore_gantt_revision',()=>db.query("select tc_restore_gantt_revision($1,1,0)",[wB])],
+   ['tc_create_daily_report_batch',()=>db.query("select tc_create_daily_report_batch($1,$2,$3,1)",[wB,activity,batchDays])],
+   ['tc_update_daily_report_batch',()=>db.query("select tc_update_daily_report_batch($1,$2,$3,1)",[wB,activity,batchDays]),/Una jornada cambió|pertenece al lote/i]
+  );
+  for(const [name,call,expected] of foreign){
+   await assert.rejects(call(),e=>(expected||/Obra no encontrada|Obra no disponible/i).test(String(e)),
     name+' must deny a foreign work before input validation');
   }
   await assert.rejects(db.query("select elite_save_task_order('undated',$1,0)",[JSON.stringify(['task:'+tB])]),
@@ -120,6 +139,6 @@ const activity='33333333-3333-4333-8333-333333333333';
   await db.exec('reset role');
   assert.equal(JSON.stringify((await bSnapshot()).rows[0]),before,'Foreign work/task/plan changed');
   assert.equal((await db.query('select count(*)::int n from elite_works')).rows[0].n,2);
-  console.log('PASS: public RLS, privileged API grants, 8 foreign-work RPCs, task ordering, shared calendar, Gantt reconciliation, cross-owner FK rejection, no cross-client reads or writes');
+  console.log('PASS: public RLS, privileged API grants, 12 foreign-work RPCs (including current references, undo and daily batches), task ordering, shared calendar, Gantt reconciliation, cross-owner FK rejection, no cross-client reads or writes');
  }finally{await db.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
