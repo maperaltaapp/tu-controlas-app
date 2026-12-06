@@ -556,6 +556,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#workAddress').inputValue(),'Calle de prueba 1, Museros');
 
   await page.locator('#closeTask').click();
+  await page.evaluate(()=>tcOpenEconomy('__prueba__'));
+  await page.locator('.ec-progress').waitFor();
+  assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');
+  await page.getByText('Tendencia hasta 20/12/2026 según el ritmo de las tres últimas mediciones, por días naturales.',{exact:true}).waitFor();
+  assert((await page.locator('.ec-progress path[stroke="#16835d"]').getAttribute('d')).includes('C'),'Actual line joins measured points');
+  assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).includes('100'),'Trend reaches the end of the displayed schedule');
+  await page.setViewportSize({width:390,height:900});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.locator('.ec-progress').screenshot({path:path.join(dir,'avance-fisico-tendencia-390.png')});
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

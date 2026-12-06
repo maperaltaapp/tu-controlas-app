@@ -49,7 +49,19 @@ function curve(plan,asOf){
   const a=samples[i-1],b=samples[i+1],t=(day(p.date)-day(a.date))/(day(b.date)-day(a.date));
   return {date:p.date,real:(p.real+a.real+(b.real-a.real)*t)/2};
  });
- return {points,trend};
+ // Extend only a positive measured pace; projected values remain outside actual points.
+ let projection=null;
+ const finish=Math.max(...actual.map(row=>day(row.end))),last=samples.at(-1),recent=samples.slice(-3);
+ if(recent.length===3&&recent.every((p,i)=>!i||p.real>=recent[i-1].real)&&last.real<100&&finish>day(last.date)&&finish-from<=3660){
+  const origin=day(recent[0].date),xs=recent.map(p=>day(p.date)-origin),meanX=xs.reduce((a,b)=>a+b,0)/3,meanY=recent.reduce((n,p)=>n+p.real,0)/3;
+  const variance=xs.reduce((n,x)=>n+(x-meanX)**2,0),rate=variance?recent.reduce((n,p,i)=>n+(xs[i]-meanX)*(p.real-meanY),0)/variance:0;
+  if(rate>0){
+   const start=day(last.date);
+   for(let n=start+1;n<=finish;n++)trend.push({date:iso(n),real:Math.min(100,last.real+rate*(n-start))});
+   projection={from:last.date,to:iso(finish)};
+  }
+ }
+ return {points,trend,projection};
 }
 function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entries.filter(e=>e.entry_date<=date&&VALID(Number(e.amount))),sums=(kind,id)=>past.filter(e=>e.kind===kind&&e.activity_id===id),total=a=>a.reduce((s,e)=>s+Number(e.amount),0);const b=rows.map(p=>sums('budget',p.id)),a=rows.map(p=>sums('actual',p.id)),completeB=rows.length>0&&b.every(x=>x.length>0),completeA=rows.length>0&&a.every(x=>x.length>0),baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));const bac=completeB?b.reduce((n,x)=>n+total(x),0):null,ac=completeA?a.reduce((n,x)=>n+total(x),0):null,ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+total(b[i])*measured[i]/100,0):null;let pv=null;if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{const original=baseline.get(p.id);return n+total(b[i])*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)))},0);
  const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;const extra=k=>past.some(e=>e.kind===k)?total(past.filter(e=>e.kind===k)):null;return {bac,ac,ev,pv,cpi,spi,eac,contract:extra('contract'),certified:extra('certified'),rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i].length?total(b[i]):null,actual:a[i].length?total(a[i]):null}))};}
@@ -113,8 +125,7 @@ function graph(data,amountScale=null){
  // Only the line geometry scales. Axis labels keep the same readable size at every width.
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
  for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
-  if(kind==='real'&&amountScale===null)continue;
-  svg+=`<path d="${path(kind,kind==='planned'&&amountScale!==null?approximatePlan(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  svg+=`<path d="${path(kind,kind==='planned'?approximatePlan(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
  if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
  svg+='</svg>';
@@ -189,7 +200,8 @@ function progressCard(data){
   <dl class="ec-lead-values"><div><dt>Real medido</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
   ${gap?`<p class="ec-difference">${gap}</p>`:''}
   ${graph(chart)}
-  ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Previsto</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia del real</span>':''}</div>`:''}
+  ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
+  ${chart.projection?`<p class="ec-source">Tendencia hasta ${escape(workDateLabel(chart.projection.to))} según el ritmo de las tres últimas mediciones, por días naturales.</p>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
   ${milestone?`<p class="ec-source">Próximo hito · ${escape(milestone.name)} · ${escape(workDateLabel(milestone.end))}</p>`:''}
  </section>`;

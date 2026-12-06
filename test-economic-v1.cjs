@@ -11,7 +11,9 @@ assert(Math.abs(m.eac-90000/(49800/63500))<1e-8);
 assert.equal(m.contract,118000);assert.equal(m.certified,42000);
 assert.equal(m.rows.length,4);assert.equal(m.rows.reduce((s,x)=>s+x.weight,0),100);
 assert(chart.points.length>30);assert(chart.points.some(x=>x.date===d.date&&x.real===57));
-assert(chart.trend.length===4&&chart.trend.at(-1).real===57);
+assert(chart.trend.some(p=>p.date===d.date&&p.real===57));
+assert.equal(chart.trend.at(-1).date,'2026-12-20');
+assert(chart.projection);
 const costPoints=[0,0,0,10,50,80,100,100,100].map((planned,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),planned}));
 const snapshot=JSON.stringify(costPoints),rounded=E.approximatePlan(costPoints);
 assert.equal(JSON.stringify(costPoints),snapshot,'The visual approximation preserves source values');
@@ -71,3 +73,26 @@ try{
  assert.equal(curve.points.find(p=>p.date==='2026-11-03').planned,40);
  assert.equal(curve.points.find(p=>p.date==='2026-11-07').planned,100);
 }finally{delete global.TCWorkCalendar}
+
+// A projection is a labelled visual estimate; it never creates measurements or forces 100%.
+const trendRows=[{id:'one',start:'2026-11-01',end:'2026-11-10',weight:100,observations:[{date:'2026-11-01',percent:0},{date:'2026-11-03',percent:20},{date:'2026-11-05',percent:40}]}];
+const trendPlan={phases:trendRows,baseline:trendRows,baseline_at:'2026-11-01'};
+const trendBefore=JSON.stringify(trendPlan),projection=E.curve(trendPlan,'2026-11-05');
+assert.equal(projection.trend.at(-1).date,'2026-11-10');
+assert(Math.abs(projection.trend.at(-1).real-90)<1e-10,'Estimate follows observed rate instead of forcing planned completion');
+assert.equal(projection.points.filter(p=>p.date>'2026-11-05'&&p.real!==null).length,0);
+assert.equal(E.physical(trendPlan,'2026-11-10'),40,'Estimate cannot change actual progress');
+assert.equal(JSON.stringify(trendPlan),trendBefore);
+const two=structuredClone(trendPlan);two.phases[0].observations.pop();
+assert.equal(E.curve(two,'2026-11-05').projection,null,'Two observations do not support the estimate');
+const decrease=structuredClone(trendPlan);decrease.phases[0].observations=[{date:'2026-11-01',percent:50},{date:'2026-11-03',percent:40},{date:'2026-11-05',percent:30}];
+assert.equal(E.curve(decrease,'2026-11-05').projection,null,'A downward correction is not projected as future negative execution');
+const future=structuredClone(trendPlan);future.phases[0].observations.push({date:'2026-11-09',percent:99});
+assert.deepEqual(E.curve(future,'2026-11-05').trend,projection.trend,'Later observations must not enter earlier estimates');
+const capped=structuredClone(trendPlan);capped.phases[0].end='2026-12-31';
+assert(E.curve(capped,'2026-11-05').trend.every(p=>p.real>=0&&p.real<=100));
+assert.match(E.graph(projection),/stroke="#16835d"/,'Real measurements are connected in green');
+console.log('PASS: physical trend extends to operational finish from three measured points, preserves actual values, rejects insufficient/decreasing rates and remains within 0–100%.');
+
+const correction=structuredClone(trendPlan);correction.phases[0].observations=[{date:'2026-11-01',percent:0},{date:'2026-11-03',percent:80},{date:'2026-11-05',percent:70}];
+assert.equal(E.curve(correction,'2026-11-05').projection,null,'Do not extrapolate a recent downward correction even if the overall rate is positive');
