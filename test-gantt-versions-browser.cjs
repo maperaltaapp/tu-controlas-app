@@ -689,6 +689,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
   await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','1000');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Contrato cerrado aprobado QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (4)',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecReportCosts').click();await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().click();
   await page.fill('#costFixedPercent','40');await page.fill('#costValueNote','Hito aprobado en acta QA');await page.selectOption('#costValueCovered','false');
   assert((await page.locator('#costValueTotal').innerText()).includes('400,00'));
