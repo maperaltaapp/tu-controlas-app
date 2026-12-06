@@ -17,6 +17,8 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
   const phases=baseline.map((p,i)=>({...p,is_group:false,milestone:false,weight:i?60:40}));
   await db.query("insert into elite_work_plans(work_id,user_id,phases,baseline,baseline_at) values($1,$2,$3::jsonb,$4::jsonb,now()),($5,$6,$3::jsonb,$4::jsonb,now())",[wA,A,JSON.stringify(phases),JSON.stringify(baseline),wB,B]);
   await db.exec(fs.readFileSync('tc-cost-forecast-schema.sql','utf8'));
+  await db.exec(fs.readFileSync('tc-indirect-k-schema.sql','utf8'));
+  await db.exec(fs.readFileSync('forecast-activities.sql','utf8'));
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const save=(work,kind,total,revenue,actual,remaining,lines,reference)=>db.query(
    "insert into tc_cost_forecast_snapshots(work_id,snapshot_type,as_of,total_cost,forecast_revenue,actual_cost,remaining_cost,activity_costs,approval_reference) values($1,$2,'2026-11-26',$3,$4,$5,$6,$7::jsonb,$8) returning id,total_cost",
@@ -34,6 +36,15 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
   await assert.rejects(save(wA,'baseline',125001,null,null,null,items,'Acta'),/total aprobado/i);
   await assert.rejects(save(wB,'offer',120000,150000,null,null,[],null),/row-level|foreign key/i);
   assert.equal((await db.query('select * from tc_cost_forecast_snapshots')).rows.length,4);
+  const lines=[{activity_id:'p1',name:'Primera',actual_cost:10000,remaining_cost:20000,amount:30000},{activity_id:'p2',name:'Segunda',actual_cost:30000,remaining_cost:45000,amount:75000}];
+  await save(wA,'forecast',105000,150000,40000,65000,lines,null);
+  await assert.rejects(save(wA,'forecast',105000,150000,40000,65000,[lines[0],{...lines[1],activity_id:'p1'}],null),/duplicadas/);
+  await assert.rejects(save(wA,'forecast',105000,150000,40000,65000,[lines[0],{...lines[1],activity_id:'foreign'}],null),/no pertenece/);
+  await assert.rejects(save(wA,'forecast',30000,150000,10000,20000,[lines[0]],null),/todas las actividades/);
+  await assert.rejects(save(wA,'forecast',105000,150000,40000,65000,[lines[0],{...lines[1],remaining_cost:45000.01}],null),/no coincide/);
+  await assert.rejects(save(wA,'forecast',105000,150000,40000,65000,[lines[0],{...lines[1],actual_cost:null}],null),/no válidos/);
+  await save(wA,'forecast',106000,150000,40500,65500,[...lines,{activity_id:null,name:'Sin actividad',actual_cost:500,remaining_cost:500,amount:1000}],null);
+  await assert.rejects(save(wB,'forecast',105000,150000,40000,65000,lines,null),/pertenece|row-level|foreign key|No hay actividades/);
   await assert.rejects(db.query('delete from tc_cost_forecast_snapshots where id=$1',[accepted.id]),/permission denied/i);
   await assert.rejects(db.query("update tc_cost_forecast_snapshots set total_cost=1 where id=$1",[accepted.id]),/permission denied/i);
   await db.exec("set request.jwt.claim.sub='"+B+"';");

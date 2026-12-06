@@ -22,6 +22,7 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   }
   await db.exec(fs.readFileSync('tc-cost-forecast-schema.sql','utf8'));
   await db.exec(fs.readFileSync('tc-indirect-k-schema.sql','utf8'));
+  await db.exec(fs.readFileSync('forecast-activities.sql','utf8'));
   await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WA,A,WB,B]);
   const start=[{id:'p1',start:'2026-11-01',end:'2026-11-10',weight:40},{id:'p2',start:'2026-11-01',end:'2026-11-10',weight:60}];
   await db.query("insert into elite_work_plans(work_id,user_id,phases,baseline,baseline_at) values($1,$2,$3::jsonb,$3::jsonb,now()),($4,$5,$3::jsonb,$3::jsonb,now())",[WA,A,JSON.stringify(start),WB,B]);
@@ -32,6 +33,8 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await add(WA,A,'pm_initial',125000,150000,null,null,[],null);
   await add(WA,A,'baseline',125000,null,null,null,[{activity_id:'p1',amount:50000},{activity_id:'p2',amount:75000}],'Acta');
   await add(WA,A,'forecast',127000,150000,54000,73000,[],null);
+  const detail=[{activity_id:'p1',name:'Histórica',actual_cost:10000,remaining_cost:20000,amount:30000},{activity_id:'p2',actual_cost:30000,remaining_cost:45000,amount:75000}];
+  await add(WA,A,'forecast',105000,150000,40000,65000,detail,null);
   await db.query("insert into tc_cost_forecast_snapshots(work_id,user_id,snapshot_type,as_of,total_cost,k_indirect_pct) values($1,$2,'k_setting','2026-11-26',0,7.5)",[WA,A]);
   await add(WB,B,'offer',90000,120000,null,null,[],null);
   // A historical BAC can refer to activities removed from the current Gantt.
@@ -40,7 +43,7 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.query("insert into elite_tasks(id,user_id,work_id,name) values('task-A',$1,$2,'Tarea A'),('task-B',$3,$4,'Tarea B')",[A,WA,B,WB]);
   const snapshot={format:'tu-controlas-structured-export',version:4,owner_id:A,counts:{},tables:{}};
   for(const [table] of V4.sources){const rows=(await db.query('select coalesce(jsonb_agg(to_jsonb(t)),\'[]\'::jsonb) items from public."'+table+'" t where t.user_id=$1',[A])).rows[0].items;snapshot.tables[table]=rows;snapshot.counts[table]=rows.length}
-  assert.equal(V4.check(snapshot,A),8,'work+plan+task+5 economic versions');
+  assert.equal(V4.check(snapshot,A),9,'work+plan+task+5 economic versions');
   // Empty only customer A; keep B to prove isolation.
   for(const [table] of [...V4.sources].reverse())await db.query('delete from public."'+table+'" where user_id=$1',[A]);
   const otherBefore=(await db.query('select count(*)::int n from tc_cost_forecast_snapshots where user_id=$1',[B])).rows[0].n;
@@ -56,9 +59,10 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const recover=data=>db.query('select public.tc_restore_empty_owner_v4($1::jsonb) result',[JSON.stringify(data)]);
   const result=(await recover(snapshot)).rows[0].result;
-  assert.equal(result.restored,true);assert.equal(result.records,8);assert.equal(result.tables,23);
+  assert.equal(result.restored,true);assert.equal(result.records,9);assert.equal(result.tables,23);
+  const restoredDetail=(await db.query("select activity_costs from tc_cost_forecast_snapshots where user_id=$1 and total_cost=105000",[A])).rows[0].activity_costs;assert.deepEqual(restoredDetail,detail,'Historical activity forecasts survive changed Gantt and recovery exactly');
   const aRows=(await db.query("select snapshot_type,total_cost from tc_cost_forecast_snapshots where user_id=$1 order by snapshot_type",[A])).rows;
-  assert.equal(aRows.length,5);assert.equal(aRows.find(r=>r.snapshot_type==='forecast').total_cost,'127000.00');
+  assert.equal(aRows.length,6);assert.equal(aRows.find(r=>r.snapshot_type==='forecast').total_cost,'127000.00');
   assert.equal((await db.query("select k_indirect_pct from tc_cost_forecast_snapshots where snapshot_type='k_setting'")).rows[0].k_indirect_pct,'7.500');
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int n from tc_cost_forecast_snapshots where user_id=$1',[B])).rows[0].n,otherBefore,'Other client survives recovery');
@@ -72,13 +76,13 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
    delete row.k_indirect_pct;delete row.cost_includes_indirect;return row
   });
   legacy.counts.tc_cost_forecast_snapshots=legacy.tables.tc_cost_forecast_snapshots.length;
-  assert.equal(V4.check(legacy,A),7);
+  assert.equal(V4.check(legacy,A),8);
   for(const [table] of [...V4.sources].reverse())await db.query('delete from public."'+table+'" where user_id=$1',[A]);
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const oldRestored=(await recover(legacy)).rows[0].result;
-  assert.equal(oldRestored.restored,true);assert.equal(oldRestored.records,7);
+  assert.equal(oldRestored.restored,true);assert.equal(oldRestored.records,8);
   const oldRows=(await db.query("select k_indirect_pct from tc_cost_forecast_snapshots where user_id=$1",[A])).rows;
-  assert.equal(oldRows.length,4);assert(oldRows.every(x=>x.k_indirect_pct===null));
+  assert.equal(oldRows.length,5);assert(oldRows.every(x=>x.k_indirect_pct===null));
   await assert.rejects(recover(legacy),/ya tiene información/i);
   await db.exec("set request.jwt.claim.sub='"+B+"';");
   await assert.rejects(recover(snapshot),/otra cuenta/i,'Cannot import another owner');

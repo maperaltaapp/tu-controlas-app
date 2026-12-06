@@ -61,7 +61,10 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  const manualSaved=respectManual&&rows.every(r=>r.weight_source==='manual')&&validStored;
  const unavailable=(reason,costs=[])=>manualSaved?{rows,weights:stored,source:'manual',reason:'Pesos manuales guardados. '+reason,costs}:{rows,weights:validStored?stored:null,source:'unavailable',reason,costs};
  const baselines=(snapshots||[]).filter(s=>s.snapshot_type==='baseline'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
- const approved=baselines.at(-1),byId=new Map(),costs=[];
+ const forecast=(snapshots||[]).filter(s=>s.snapshot_type==='forecast'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||''))).at(-1);
+ const lines=forecast?.activity_costs;
+ const completeForecast=Number(forecast?.total_cost)>0&&Array.isArray(lines)&&lines.length===rows.length&&new Set(lines.map(l=>l.activity_id)).size===rows.length&&rows.every(r=>lines.some(l=>l.activity_id===r.id&&l.amount!==null&&l.amount!==''&&validAmount(Number(l.amount))))&&Math.abs(lines.reduce((n,l)=>n+Number(l.amount),0)-Number(forecast.total_cost))<.005;
+ const approved=completeForecast?forecast:baselines.at(-1),byId=new Map(),costs=[];
  if(approved){
   const approvedLines=approved.activity_costs||[];
   if(!Array.isArray(approvedLines)||approvedLines.length!==rows.length)return unavailable('El coste planificado de referencia no coincide con las partidas del Gantt. Revisar antes de calcular.');
@@ -77,7 +80,7 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  try {
   const weights=allocate(costs);
   if(manualSaved)return {rows,weights:stored,source:'manual',reason:'Pesos ajustados manualmente y guardados en el Gantt.',costs};
-  return {rows,weights,source:approved?'approved':'budget',reason:approved?'Pesos calculados sobre los costes planificados de referencia.':'Pesos provisionales calculados sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
+  return {rows,weights,source:completeForecast?'forecast':approved?'approved':'budget',reason:completeForecast?'Pesos calculados sobre la previsión completa al cierre por actividad.':approved?'Pesos calculados sobre los costes planificados de referencia.':'Pesos provisionales calculados sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
  }catch(e){return unavailable(e.message,costs);}
 }
 function apply(plan,rows,weights,mode){
