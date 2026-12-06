@@ -39,3 +39,21 @@ La prueba test-client-isolation.cjs ahora inspecciona dinámicamente todas las t
 - Completar las pruebas Android/PC, RGPD y recuperación individual antes de comercializar.
 
 El mismo móvil se puede usar con dos cuentas en perfiles/sesiones independientes, pero conviene también disponer de PC u otro dispositivo. Mantener estado POR PROBAR; la cuenta operativa y todos los datos actuales se conservan.
+
+## Revisión del 06/12/2026 — cabeceras de recuperación (AUD-01, parcial)
+
+Martín confirmó Sol con razonamiento Alto antes de iniciar esta revisión. La lectura de producción se limitó a definiciones, permisos y metadatos; no se consultaron obras, registros de clientes ni secretos.
+
+Inventario actualizado: 25 tablas públicas con RLS, 24 con SELECT autenticado y ninguna con SELECT anónimo; 17 funciones públicas SECURITY DEFINER ejecutables por authenticated. Los inventarios anteriores de este documento son históricos. El contexto privado de recuperación no tiene SELECT para clientes. Su protección completa frente a escritura y sus llamadas privilegiadas siguen formando parte de la auditoría pendiente.
+
+**Defecto reproducido:** en V3/V4, las comparaciones de cabecera mediante `<>` podían dar NULL al faltar formato, versión o propietario, y un IF no rechaza esa condición. En PostgreSQL local se instaló la definición V4 obtenida de producción: retirar únicamente `format` de una copia válida permitió la recuperación. El caso falló con «Missing expected rejection». Las comprobaciones posteriores de user_id por registro seguían activas: este hallazgo no demuestra acceso entre cuentas.
+
+**Corrección:** cambiar únicamente esos predicados y las comprobaciones estructurales de objeto/array a `IS DISTINCT FROM`. La migración verifica que existen las dos funciones y los predicados esperados antes de reemplazar sus definiciones. No modifica sus permisos, propietario, search_path, tablas permitidas, contenidos de copias ni registros de usuarios. Las funciones base conservan su versión histórica y el endurecimiento se aplica como migración posterior.
+
+**Pruebas:** V3 y V4 rechazan campos de cabecera ausentes, nulos o incorrectos, y tablas/conteos ausentes, nulos o con tipo incorrecto. Después recuperan la copia válida con igualdad de datos, rechazan cuenta distinta, destino no vacío y usuario anónimo; B permanece intacta. Ver `test-restore-v3-installed.cjs` y `test-restore-v4.cjs`. La reproducción y las pruebas utilizan exclusivamente cuentas y datos ficticios.
+
+**Aplicación:** migración 20261206153134 aplicada. Se compararon las definiciones resultantes con las dos modificaciones esperadas: coincidencia exacta. Los cuerpos de las otras 15 funciones, y ACL, propietario, search_path y SECURITY DEFINER de las 17, permanecen idénticos. Asesor sin nuevos tipos de aviso. No se consultaron datos de clientes. Integración y CI se verifican en PR #168.
+
+**Estado:** corrección aplicada, integración del PR pendiente de comprobaciones. No cierra AUD-01. Pendientes: terminar la revisión de las 17 funciones y sus delegadas, tablas/políticas y Storage, sesiones y funciones Edge, más autenticación A/B real y prueba de recuperación en entorno de ensayo. No se habilita la comercialización ni Play Store con este bloque.
+
+Criterios consultados: https://supabase.com/docs/guides/database/functions y https://supabase.com/docs/guides/database/postgres/row-level-security .

@@ -64,6 +64,18 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec(sql);
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const recover=data=>db.query('select public.tc_restore_empty_owner_v4($1::jsonb) result',[JSON.stringify(data)]);
+ await db.exec('reset role');
+ await db.exec(fs.readFileSync('restore-empty-owner-v3-installed.sql','utf8'));
+ await db.exec(fs.readFileSync('restore-required-headers.sql','utf8'));
+ await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
+ for(const field of ['format','version','owner_id'])for(const replacement of [undefined,null,'wrong']){
+  const invalid=structuredClone(snapshot);if(replacement===undefined)delete invalid[field];else invalid[field]=replacement;
+  await assert.rejects(recover(invalid),/incompatible|otra cuenta/i,'Invalid '+field+' must be denied before restoring');
+ }
+ for(const field of ['tables','counts'])for(const replacement of [undefined,null,[]]){
+  const invalid=structuredClone(snapshot);if(replacement===undefined)delete invalid[field];else invalid[field]=replacement;
+  await assert.rejects(recover(invalid),/tablas|copia/i,'Invalid '+field+' must be denied');
+ }
   const result=(await recover(snapshot)).rows[0].result;
   assert.equal(result.restored,true);assert.equal(result.records,9);assert.equal(result.tables,23);
   const aRows=(await db.query("select snapshot_type,total_cost from tc_cost_forecast_snapshots where user_id=$1 order by snapshot_type",[A])).rows;
