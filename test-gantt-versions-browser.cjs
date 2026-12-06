@@ -631,6 +631,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByText('Tendencia hasta 20/12/2026 según el ritmo de las tres últimas mediciones, por días naturales.',{exact:true}).waitFor();
   assert((await page.locator('.ec-progress path[stroke="#16835d"]').getAttribute('d')).includes('C'),'Actual line joins measured points');
   assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).includes('100'),'Trend reaches the end of the displayed schedule');
+  await page.locator('#ecForecast>summary').click();
+  await page.locator('#ecForecast .ec-forecast-detail').waitFor();
+  assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
+  assert((await page.locator('#ecForecast').innerText()).includes('35.500'));
+  assert((await page.locator('#ecForecast').innerText()).includes('99.000'));
+  assert((await page.locator('#ecForecast').innerText()).includes('24/11/2026'));
+  await page.locator('#ecHistory>summary').click();
+  await page.locator('#ecHistory .ec-forecast-revision>summary').click();
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Forecast detail must fit at '+width);
+  }
   await page.setViewportSize({width:390,height:900});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.locator('.ec-progress').screenshot({path:path.join(dir,'avance-fisico-tendencia-390.png')});

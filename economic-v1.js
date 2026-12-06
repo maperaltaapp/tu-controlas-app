@@ -233,6 +233,7 @@ function renderSummary(body,data){
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
  const sections=[
+  ['ecForecast','Desglose de la previsión de cierre',()=>data.forecastError?pending:marginLib.forecastDetail(margin.forecast,margin.kPercent)],
   ['ecParts','Avance, pesos y costes por partida',()=>partsDetail(data,f)],
   ['ecIndicators','Costes e indicadores de plazo y coste',()=>indicators(data,f,margin)],
   ['ecHistory','Historial de márgenes y previsiones',()=>data.forecastError?pending:marginLib.marginHistory(data.forecasts,data.date,margin)]

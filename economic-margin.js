@@ -133,17 +133,39 @@ function render(inputs, s=summary(inputs)){
   <p class="${s.hasK||isIncluded(review)?'ec-source':'ec-k-warning'}">${indirects}</p>
  </section>`;
 }
+// Read the saved snapshot only: later ledger entries must not rewrite this breakdown.
+function forecastBreakdown(record,k=null){
+ const amount=value=>value===null||value===undefined||value===''?null:valid(Number(value))?Number(value):null;
+ const actual=amount(record?.actual_cost),remaining=amount(record?.remaining_cost),total=amount(record?.total_cost);
+ const sum=actual!==null&&remaining!==null?Math.round((actual+remaining)*100)/100:null;
+ const consistent=sum!==null&&total!==null&&Math.abs(sum-total)<.011;
+ const final=total===null?null:effectiveCost(total,k,isIncluded(record));
+ return {actual,remaining,total,consistent,final,indirect:final!==null&&total!==null?Math.round((final-total)*100)/100:null};
+}
+function forecastDetail(record,k=null){
+ if(!record)return '<p class="ec-source">Sin previsión actualizada guardada. Registra el coste acumulado y el trabajo pendiente desde Costes directos.</p>';
+ const b=forecastBreakdown(record,k),dateLabel=new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z'));
+ const rows=[['Coste real acumulado',b.actual],['Coste pendiente estimado',b.remaining],['Coste previsto actualizado registrado',b.total]];
+ if(validK(k)&&!isIncluded(record))rows.push(['Indirectos añadidos · K '+pct(k),b.indirect],['Coste previsto actualizado con K',b.final]);
+ return `<div class="ec-forecast-detail"><p class="ec-source">Previsión al ${esc(dateLabel)} · Importes guardados a esa fecha.</p>
+ <dl class="ec-amounts">${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${money(value)}</dd></div>`).join('')}</dl>
+ <p class="ec-source">${b.consistent?'Acumulado + pendiente = previsión registrada.':'Desglose incompleto o distinto del total registrado. Revisa esta previsión antes de usarla.'}</p>
+ <p class="ec-source">${isIncluded(record)?'Los importes registrados ya incluyen indirectos.':validK(k)?'K vigente al corte, aplicado una sola vez sobre el total registrado.':'Sin factor K. No se han añadido costes indirectos.'} El pendiente es una estimación; no se suma al coste real ni modifica la planificación inicial.</p>
+ ${record.source_note?`<p class="ec-source ec-forecast-note">Justificación: ${esc(record.source_note)}</p>`:''}</div>`;
+}
 function marginHistory(records,date,s){
+ const breakdown=forecastBreakdown(s.forecast,s.kPercent);
  const values=[
   ['Coste de oferta',s.offerCost],['Coste de oferta con indirectos',s.offerCostWithK],
   ['Coste planificado inicial',s.initial?Number(s.initial.total_cost):null],['Venta final prevista',s.currentSale],
-  ['Beneficio final previsto',s.benefit],['Coste real acumulado',s.forecast?Number(s.forecast.actual_cost):null],
-  ['Coste pendiente estimado',s.forecast?Number(s.forecast.remaining_cost):null],
+  ['Beneficio final previsto',s.benefit],['Coste real acumulado',breakdown.actual],
+  ['Coste pendiente estimado',breakdown.remaining],
   ['Indirectos previstos por K',s.hasK?s.indirectCharge:null]
  ];
  return chart(records,s.offerMargin,date,s.kPercent)+
   '<dl class="ec-amounts">'+values.map(([label,v])=>'<div><dt>'+label+'</dt><dd>'+money(v)+'</dd></div>').join('')+'</dl>'+
-  (s.hasK?'<p class="ec-source">El histórico compara las previsiones con el K vigente al corte. Los importes registrados conservan su valor original.</p>':'');
+  (s.hasK?'<p class="ec-source">El histórico compara las previsiones con el K vigente al corte. Los importes registrados conservan su valor original.</p>':'')+
+  (records||[]).filter(r=>r.snapshot_type==='forecast'&&day(r.as_of)<=day(date)).slice().sort((a,b)=>b.as_of.localeCompare(a.as_of)||String(b.created_at||'').localeCompare(String(a.created_at||''))).map(r=>`<details class="ec-forecast-revision"><summary>Previsión · ${esc(r.as_of.slice(8)+'/'+r.as_of.slice(5,7)+'/'+r.as_of.slice(0,4))}</summary>${forecastDetail(r,s.kPercent)}</details>`).join('');
 }
 function formHTML({plan,finance,records,date}){
  const s=summary({records,date,offerCost:finance.bac,contract:finance.contract});
@@ -213,5 +235,5 @@ function parseForm(form,info){
  const note=form.querySelector('#ecMarginNote').value.trim();
  return {work_id:info.id,snapshot_type:kind,as_of:info.date,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
-return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,marginHistory,formHTML,configureForm,parseForm};
+return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,forecastBreakdown,forecastDetail,marginHistory,formHTML,configureForm,parseForm};
 });
