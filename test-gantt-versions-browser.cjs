@@ -674,6 +674,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('#ecMarginEdit').click();
+  await page.fill('#ecMarginDate','2026-11-26');await page.fill('#ecMarginRevenue','150000');await page.locator('#ecForecastByActivity').check();
+  const detailInputs=page.locator('[data-ec-forecast-id]'),detailCount=await detailInputs.count();
+  for(let i=0;i<detailCount;i++)await detailInputs.nth(i).fill(i===0?'65000':'0');
+  assert.equal(await page.locator('#ecMarginRemaining').inputValue(),'65000');
+  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#ecMarginForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Activity forecast fits at '+width)}
+  await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  const detailedForecast=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(r=>r.activity_costs.length),cutoffWork);
+  assert(detailedForecast.activity_costs.length>1);assert.equal(Number(detailedForecast.total_cost),105000);assert.equal(detailedForecast.activity_costs.reduce((n,r)=>n+r.amount,0),105000);
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.locator('.ec-forecast-table').waitFor();
+  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Activity detail scroll remains inside its table at '+width)}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
