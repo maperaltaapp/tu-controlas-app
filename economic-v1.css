@@ -110,3 +110,6 @@
 .ec-entry-back{margin-bottom:8px}
 .ec-cost-tools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .ec-entry #ecEntryFields:has([data-entry-section][hidden]):not(:has([data-entry-section]:not([hidden]))){margin:0;padding:0;border:0}
+
+.ec-company-group .tc-catalog-list button{display:grid;gap:3px;}
+.ec-company-group .tc-catalog-list .small{font-weight:400;}
