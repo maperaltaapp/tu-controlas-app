@@ -427,6 +427,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
   await page.fill('#controlEntry','2026-12-05');
   await page.fill('#controlEnd','2026-12-07');
+  await page.fill('#controlQuantity','2.5');
   await page.locator('#controlEnd').press('Tab');
   const sameNotice=page.locator('.tc-assignment-incidents');
   await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
@@ -438,9 +439,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(acceptedOverlap.availability_count,1);
   await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
   await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
+
+  await page.evaluate(()=>{window.companyRead=readAll;readAll=async(table,query)=>{if(table==='elite_work_contractors')throw Error('Sin conexión QA');return companyRead(table,query)}});
   await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await page.getByRole('button',{name:'Reintentar',exact:true}).waitFor();
+  assert(await page.locator('#ecCompanyNew').isDisabled());
+  await page.evaluate(()=>{readAll=companyRead;delete window.companyRead});
+  await page.getByRole('button',{name:'Reintentar',exact:true}).click();
+
   await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
-  await page.locator('#ecCompanyList').getByRole('button',{name:'Bomba estacionaria QA',exact:true}).click();
+  assert((await page.locator('#ecCompanyList').innerText()).includes('Cantidad prevista: 2,5'));
+  assert((await page.locator('#ecCompanyList').innerText()).includes('Periodo previsto: 05/12/2026 – 07/12/2026'));
+  assert.equal(await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).count(),1);
+  await page.setViewportSize({width:390,height:900});
+  assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Assigned companies must fit the mobile dialog');
+  await page.screenshot({path:path.join(dir,'empresas-asignadas-390.png')});
+  await page.setViewportSize({width:1366,height:900});
+
+  await page.locator('#ecCompanyList').getByRole('button').filter({hasText:'Bomba estacionaria QA'}).click();
   assert.equal(await page.locator('#controlActivity').isVisible(),false);
   await page.fill('#controlNotes','Anotado desde Control de Avance');
   await page.locator('#controlSave').click();

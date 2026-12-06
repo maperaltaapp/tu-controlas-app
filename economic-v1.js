@@ -278,10 +278,11 @@ function entrySection(view,section=null,focus=false,render=false){
 async function openWorkCompanies(view){
  if(!validView(view)||view.data.demo)return;
  const work=view.data.work;
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Empresas asignadas</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><p class="small">${escape(work.name)}</p><div id="ecCompanyList" role="status">Cargando empresas…</div>${work.archived_at?'':'<button id="ecCompanyNew" type="button" class="dark" disabled>+ Asignar empresa</button>'}</div>`);
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Empresas asignadas</h2><button id="closeTask" aria-label="Volver al ingreso de datos" class="light" type="button">Volver</button></div><p class="small">${escape(work.name)}</p><div id="ecCompanyList" role="status">Cargando empresas…</div>${work.archived_at?'':'<button id="ecCompanyNew" type="button" class="dark" disabled>+ Asignar empresa</button>'}</div>`);
  const current=()=>dialog.isConnected&&validView(view);
  const list=dialog.querySelector('#ecCompanyList'),add=dialog.querySelector('#ecCompanyNew');
  const reopen=()=>openWorkCompanies(view);
+ dialog.querySelector('#closeTask').onclick=()=>{if(current())closeTaskDialog()};
  const edit=id=>{if(current())editWorkContractor(id,null,{workId:view.id,onSaved:reopen,onBack:reopen})};
  try{
   const rows=await readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(view.id)+'&order=created_at.asc,id.asc');
@@ -294,15 +295,22 @@ async function openWorkCompanies(view){
    if(!groups.has(key))groups.set(key,{name:row.name,rows:[]});
    groups.get(key).rows.push(row);
   }
-  const summary=row=>[row.concept_name,row.activity_name,row.planned_quantity!=null?row.planned_quantity+' '+row.concept_unit:''].filter(Boolean).join(' · ')||'Asignación general a obra';
-  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>work.archived_at?`<p>${escape(summary(row))}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${escape(summary(row))}</button>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
+  const plannedDate=value=>{const key=String(value||'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(key)&&Number.isFinite(Date.parse(key+'T00:00:00Z'))?workDateLabel(key):''};
+  const summary=row=>{
+   const from=plannedDate(row.entry_date),to=plannedDate(row.planned_end);
+   const quantity=row.planned_quantity==null?'':'Cantidad prevista: '+new Intl.NumberFormat('es-ES',{maximumFractionDigits:3}).format(Number(row.planned_quantity))+' '+(row.concept_unit||'');
+   const period=from&&to?'Periodo previsto: '+from+' – '+to:from?'Entrada prevista: '+from:to?'Fin previsto: '+to:'';
+   return {title:row.concept_name||row.activity_name||'Asignación general a obra',details:[row.concept_name?row.activity_name:'',quantity,period].filter(Boolean).join(' · ')};
+  };
+  const label=row=>{const item=summary(row);return `<b>${escape(item.title)}</b>${item.details?`<span class="small">${escape(item.details)}</span>`:''}`};
+  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>work.archived_at?`<p>${label(row)}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${label(row)}</button>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
   if(history.length){
    const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'});
-   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape(summary(row))} · ${date.format(new Date(row.unlinked_at))}</li>`).join('')}</ul></details>`);
+   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape([summary(row).title,summary(row).details].filter(Boolean).join(' · '))} · ${date.format(new Date(row.unlinked_at))}</li>`).join('')}</ul></details>`);
   }
   list.querySelectorAll('[data-ec-assignment]').forEach(button=>button.onclick=()=>edit(button.dataset.ecAssignment));
   if(add){add.disabled=false;add.onclick=()=>edit(null)}
- }catch(error){if(current())list.textContent='No se pudieron cargar las empresas de la obra. '+error.message}
+ }catch(error){if(current()){list.textContent='No se pudieron cargar las empresas de la obra. '+error.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(current())reopen()};list.append(retry)}}
 }
 function showPage(view,page,focus=false){
  if(!validView(view))return;
