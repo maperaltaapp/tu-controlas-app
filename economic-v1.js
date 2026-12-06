@@ -491,9 +491,9 @@ function openWeightsForm(view,plan,entries,forecasts){
 
 function openMarginForm(view,plan,records,forecasts,presetKind=null){
  if(!validView(view)||view.saving)return;
- const info={id:view.id,plan,date:planningToday(),finance:finance(plan,records,planningToday()),forecasts};
+ const info={id:view.id,plan,date:planningToday(),finance:finance(plan,records,planningToday()),forecasts,financeAt:date=>finance(plan,records,date)};
  dialogForm(marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
- const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;marginLib.configureForm(form);
+ const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;marginLib.configureForm(form,info);
  form.onsubmit=async e=>{
   e.preventDefault();if(!validView(view)||view.saving||$('ecMarginForm')!==form)return;
   let payload;try{payload=marginLib.parseForm(form,info)}catch(err){$('ecMarginError').textContent=err.message;return}
