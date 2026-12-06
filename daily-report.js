@@ -2,11 +2,20 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id);
-let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]';
+let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='';
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
 const scheduled=(p,day)=>leaves(p).filter(a=>a.start<=day&&a.end>=day);
 const progress=(a,day)=>(a.observations||[]).filter(o=>o.date<=day).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
-root.TCDailyActivities={leaves,scheduled,progress};
+function reusable(report,currentPlan,companies){
+ return (report.activities||[]).map(row=>{
+  const activity=leaves(currentPlan).find(a=>a.id===row.activity_id);
+  const company=companies.find(c=>c.id===row.contractor_id&&!c.archived_at);
+  const resource=company?.catalog?.find(c=>c.id===row.concept_id&&c.active&&c.unit===row.concept_unit);
+  return {activity_id:activity?.id||null,activity_name:activity?.name||row.activity_name||'',progress_pct:'',observations:'',workers:0,machines:0,
+   ...(company?{contractor_id:company.id}:{}),...(resource?{concept_id:resource.id,concept_name:resource.name,concept_unit:resource.unit,actual_quantity:null}:{})};
+ }).filter(row=>row.activity_name.trim());
+}
+root.TCDailyActivities={leaves,scheduled,progress,reusable};
 const oldSection=selectSection;selectSection=function(...args){navigation++;return oldSection(...args)};
 const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=null;busy=followBusy=false;return oldEnd(...args)};
 editDailyReport=async function(id=null,workId=null,day=planningToday()){
@@ -20,7 +29,7 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
   const target=saved?.work_id??workId??followWork??'';
   const plans=target?await readAll('elite_work_plans','work_id=eq.'+target):[];if(!current())return;
-  DAILY_REPORTS=reports;original=saved||null;plan=plans[0]||null;
+  DAILY_REPORTS=reports;original=saved||null;plan=plans[0]||null;copyNotice='';
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
   // Only a single unambiguous planned activity is preselected; never invent one.
@@ -182,16 +191,31 @@ renderFollowEditor=function(){
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===draft.work_id),options=leaves(plan).filter(p=>!draft.activities.some(a=>a.activity_id===p.id)),suggestions=scheduled(plan,draft.report_date),suggestedIds=new Set(suggestions.map(p=>p.id));
  const option=p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`,suggested=options.filter(p=>suggestedIds.has(p.id)),others=options.filter(p=>!suggestedIds.has(p.id));
  const replaceable=draft.activities.map((entry,index)=>({entry,index})).filter(({entry})=>!recovered(entry));
+ const previous=!original?DAILY_REPORTS.filter(r=>r.work_id===draft.work_id&&r.report_date<draft.report_date&&r.format_version===2&&r.activities?.length).sort((a,b)=>b.report_date.localeCompare(a.report_date)||a.id.localeCompare(b.id))[0]:null;
  const picker=options.length?`<details class="tc-daily-picker"><summary>${draft.activities.length?'Elegir otra actividad':'Elegir actividad'}</summary>
   <label>Actividad del Gantt<select id="dailyActivity"><option value="">Seleccionar</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label>
   ${replaceable.length?`<label>Acción<select id="dailyActivityAction"><option value="add">Añadir al parte</option>${replaceable.map(({entry,index})=>`<option value="${index}">Sustituir ${esc(entry.activity_name||'trabajo manual')}</option>`).join('')}</select></label>`:''}
   <button id="dailyAdd" type="button" class="light" disabled>Añadir actividad</button></details>`:'';
  dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" aria-label="Cerrar" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div>
  ${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}
+ ${previous?`<button id="dailyCopyLast" type="button" class="light">Reutilizar trabajos del ${esc(previous.report_date.split('-').reverse().join('/'))}</button>`:''}
+ ${copyNotice?`<p class="small" role="status">${esc(copyNotice)}</p>`:''}
  <div id="dailyActivities">${draft.activities.map(entryEditor).join('')}</div>${picker}
  ${draft.work_id?'<button id="dailyManual" type="button" class="light">Añadir trabajo manual</button>':''}
  <div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button>${!original&&draft.activities.length&&draft.work_id?'<button id="dailyBatch" type="button" class="light">Repetir en otros días</button>':''}${original?.batch_id&&DAILY_REPORTS.filter(report=>report.batch_id===original.batch_id&&report.work_id===original.work_id).length>1?'<button id="dailyBatch" type="button" class="light">Editar jornadas del lote</button>':''}<button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
- const form=$('dailyForm');
+ const form=$('dailyForm'),owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,token=request;
+ const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&$('dailyForm')===form;
+ if($('dailyCopyLast'))$('dailyCopyLast').onclick=()=>{
+  if(!current()||busy||original||!previous)return;
+  collect();
+  const rows=reusable(previous,plan,typeof CONTRACTORS==='undefined'?[]:CONTRACTORS);
+  if(!rows.length){$('dailyError').textContent='El parte anterior no contiene trabajos reutilizables.';return}
+  if(JSON.stringify(draft.activities)!==initialActivities&&!confirm('Sustituir los trabajos de este borrador por los del parte anterior. ¿Continuar?'))return;
+  if(!current())return;
+  draft.activities=rows;followDraft=draft;
+  copyNotice='Trabajos reutilizados sin ejecución ni costes. Completa los datos de esta jornada.';
+  renderFollowEditor();
+ };
  if(NATIVE_WORKS.find(w=>w.id===draft.work_id)?.archived_at){form.querySelectorAll('input,select,textarea,button:not(#closeTask):not(#dailyHistory)').forEach(el=>el.disabled=true);$('dailyError').textContent='Obra archivada: parte disponible para consulta.';}
  form.onsubmit=saveDailyReport;
  for(const field of form.querySelectorAll('select[id^=daCompany],select[id^=daConcept]'))field.onchange=()=>{collect();renderFollowEditor();$(field.id)?.focus()};
