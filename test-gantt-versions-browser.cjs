@@ -769,7 +769,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.setViewportSize({width,height:900});
    assert(await page.locator('.ec-cost-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cost worksheet fits at '+width);
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Cost worksheet keeps page width at '+width);
-   const headings=await page.locator('.ec-cost-sheet thead th').evaluateAll(cells=>cells.map(cell=>{const box=cell.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(cell);return {text:cell.textContent,overflow:Math.max(0,...Array.from(range.getClientRects(),r=>Math.max(box.left-r.left,r.right-box.right)))}}));assert(headings.every(h=>h.overflow<=1),'Worksheet headings fully readable at '+width+': '+JSON.stringify(headings));
+   const headings=await page.locator('.ec-cost-sheet thead th').evaluateAll(cells=>cells.map(cell=>{const box=cell.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(cell);return {text:cell.textContent,font:getComputedStyle(cell.querySelector('.ec-sheet-heading')||cell).fontSize,width:box.width,overflow:Math.max(0,...Array.from(range.getClientRects(),r=>Math.max(box.left-r.left,r.right-box.right)))}}));assert(headings.every(h=>h.overflow<=1),'Worksheet headings fully readable at '+width+': '+JSON.stringify(headings));
    await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
   }
   await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
