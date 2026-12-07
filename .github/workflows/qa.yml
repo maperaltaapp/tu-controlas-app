@@ -44,6 +44,15 @@ jobs:
       - name: Verificar versiones y edición del Gantt en navegador aislado
         run: npm run test:gantt-versions-browser
 
+      - name: Conservar capturas de pruebas con datos ficticios
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-capturas-${{ github.run_id }}
+          path: /tmp/tc-gantt-versions-*/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: Comprobar que las pruebas no han modificado archivos versionados
         run: |
           if ! git diff --quiet -- .; then
