@@ -113,20 +113,72 @@ function detect(rows,kind='budget',names=[]){
  warnings.push('Comprueba moneda, IVA, descuentos, subtotales y duplicados. No se aceptan importes automáticamente.');
  return {entries:list,warnings,header:header>=0?rows[header]:null};
 }
+// Preserve empty cells by using the PDF's visible heading positions, not the
+// ordinal position of each extracted token. Reject uncertain layouts.
+function pdfColumnTable(pages){
+ const invalid=()=>Error('No se pudieron distinguir con seguridad las columnas del PDF. Usa Excel o CSV, o introduce los importes en la planilla.');
+ const cells=items=>{
+  const out=[];
+  for(const item of items.filter(x=>clean(x.str)).sort((a,b)=>a.x-b.x)){
+   const end=item.x+item.width,last=out.at(-1);
+   if(last&&item.x-last.end<=14){last.str+=' '+item.str.trim();last.end=Math.max(last.end,end)}
+   else out.push({x:item.x,end,str:item.str.trim()});
+  }
+  return out;
+ };
+ const nameColumn=c=>/^(partida|descripcion|actividad|concepto)( |$)/.test(key(c.str));
+ const costColumn=c=>/^(oferta|contractual|plan inicial|planificacion inicial|coste planificado|planificado|plan actualizado|actualizado|prevision|previsto actualizado)( |$)/.test(key(c.str));
+ let headings=null,edges=[],nameIndex=-1;
+ const result=[];
+ for(const rawPage of pages){
+  const page=rawPage.map(cells).filter(row=>row.length);
+  const headerIndex=page.findIndex(row=>row.length>=2&&row.some(nameColumn)&&row.some(costColumn));
+  if(headerIndex<0){
+   if(headings&&page.length)throw invalid();
+   continue; // Cover pages before the first cost table.
+  }
+  if(headerIndex>=0){
+   const header=page[headerIndex],keys=header.map(c=>key(c.str));
+   if(headings&&keys.join('|')!==headings.join('|'))throw invalid();
+   if(!headings){headings=keys;nameIndex=header.findIndex(nameColumn);result.push(header.map(c=>c.str))}
+   edges=header.slice(1).map((cell,i)=>(header[i].x+header[i].end+cell.x+cell.end)/4);
+  }
+  for(const row of page.slice(headerIndex+1)){
+   if(/^(total|subtotal|iva|base imponible|suma)( |$)/.test(key(row[0].str)))continue;
+   if(row.length===1){
+    if(/^(pagina|page) [0-9]+( (de|of) [0-9]+)?$/.test(key(row[0].str)))continue;
+    if(number(row[0].str)!==null||/\d+[,.]\d{1,2}(?:\s*(?:€|EUR))?\s*$/i.test(row[0].str))throw invalid();
+    continue;
+   }
+   const values=Array(headings.length).fill('');
+   for(const cell of row){
+    const center=(cell.x+cell.end)/2;
+    const slot=edges.filter(edge=>center>=edge).length;
+    if(values[slot]||cell.x<(edges[slot-1]??-Infinity)-3||cell.end>(edges[slot]??Infinity)+3)throw invalid();
+    values[slot]=cell.str;
+   }
+   if(!values[nameIndex]||number(values[nameIndex])!==null)throw invalid();
+   result.push(values);
+  }
+ }
+ if(!headings||result.length<2)throw invalid();
+ return result;
+}
 async function pdfRows(file,columns=false){
  const url='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
  const module=await import(url);
  module.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
  const document=await module.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
- if(document.numPages>30)throw Error('PDF demasiado extenso (máximo 30 páginas).');
- const lines=[];
- for(let pageIndex=1;pageIndex<=document.numPages;pageIndex++){
-  const page=await document.getPage(pageIndex),content=await page.getTextContent();
-  const grouped=new Map();
-  for(const item of content.items){if(!item.str||!item.transform)continue;const y=Math.round(item.transform[5]/4)*4;const arr=grouped.get(y)||[];arr.push({x:item.transform[4],width:item.width||0,str:item.str});grouped.set(y,arr)}
-  for(const [,items] of [...grouped.entries()].sort((a,b)=>b[0]-a[0])){const sorted=items.sort((a,b)=>a.x-b.x);if(!columns)lines.push([sorted.map(v=>v.str).join(' ')]);else{const cells=[];let lastEnd=-Infinity;for(const item of sorted){if(item.x-lastEnd>14)cells.push(item.str);else cells[cells.length-1]+=' '+item.str;lastEnd=item.x+item.width}lines.push(cells)}}
- }
- await document.destroy();return lines;
+ const pages=[];
+ try{
+  if(document.numPages>30)throw Error('PDF demasiado extenso (máximo 30 páginas).');
+  for(let pageIndex=1;pageIndex<=document.numPages;pageIndex++){
+   const page=await document.getPage(pageIndex),content=await page.getTextContent(),grouped=new Map();
+   for(const item of content.items){if(!item.str||!item.transform)continue;const y=Math.round(item.transform[5]/4)*4;const arr=grouped.get(y)||[];arr.push({x:item.transform[4],width:item.width||0,str:item.str});grouped.set(y,arr)}
+   pages.push([...grouped.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items));
+  }
+  return columns?pdfColumnTable(pages):pages.flatMap(page=>page.map(items=>[items.sort((a,b)=>a.x-b.x).map(i=>i.str).join(' ')]));
+ }finally{await document.destroy();}
 }
 async function read(file,kind='budget',names=[],consent=false){
  if(!file||file.size>MAX_BYTES)throw Error('Archivo no válido o mayor de 8 MB.');
@@ -153,5 +205,5 @@ async function readTables(file,consent=false){
  }
  throw Error('Formatos admitidos: XLSX, CSV y PDF con texto.');
 }
-return {number,key,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,read,readTables};
+return {number,key,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,pdfColumnTable,read,readTables};
 });
