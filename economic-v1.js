@@ -78,9 +78,14 @@ function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entr
  const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;const extra=k=>past.some(e=>e.kind===k)?total(past.filter(e=>e.kind===k)):null;return {bac,ac,ev,pv,cpi,spi,eac,contract:extra('contract'),certified:extra('certified'),rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i].length?total(b[i]):null,actual:a[i].length?total(a[i]):null}))};}
 function example(){
  const parts=[['Preparación',20,'2026-11-01','2026-11-08',100,12000,10500],['Cimentación',35,'2026-11-07','2026-11-20',80,36000,32000],['Estructura',30,'2026-11-18','2026-12-03',30,30000,18000],['Remates',15,'2026-12-04','2026-12-20',0,12000,3000]];
- const phases=parts.map((r,i)=>({id:'prueba-'+i,name:r[0],weight:r[1],start:r[2],end:r[3],observations:[{date:'2026-11-01',percent:0},{date:'2026-11-12',percent:Math.round(r[4]*.3)},{date:'2026-11-18',percent:Math.round(r[4]*.7)},{date:'2026-11-24',percent:r[4]}]}));
+ const phases=parts.map((r,i)=>({id:'prueba-'+i,name:r[0],weight:r[1],start:r[2],end:r[3],observations:[{date:'2026-11-01',percent:0},{date:'2026-11-12',percent:Math.round(r[4]*.72)},{date:'2026-11-18',percent:Math.round(r[4]*.875)},{date:'2026-11-24',percent:r[4]}]}));
  const baseline=phases.map(p=>({id:p.id,name:p.name,weight:p.weight,start:p.start,end:p.end}));
- const entries=parts.flatMap((r,i)=>[{kind:'budget',activity_id:'prueba-'+i,amount:r[5],entry_date:'2026-11-01'},{kind:'actual',activity_id:'prueba-'+i,amount:r[6],entry_date:'2026-11-24'}]);
+ phases.at(-1).end='2026-12-23';
+ // A chronological, fully fictional ledger makes the shared real series visible.
+ const actualByDate=[['2026-11-01',0,0],['2026-11-05',0,4500],['2026-11-10',0,6000],['2026-11-10',1,7000],
+  ['2026-11-15',1,12000],['2026-11-19',1,13000],['2026-11-19',2,7500],['2026-11-24',2,10500],['2026-11-24',3,3000]];
+ const entries=[...parts.map((r,i)=>({kind:'budget',activity_id:'prueba-'+i,amount:r[5],entry_date:'2026-11-01'})),
+  ...actualByDate.map(([entry_date,i,amount])=>({kind:'actual',activity_id:'prueba-'+i,amount,entry_date}))];
  entries.push({kind:'contract',activity_id:null,amount:118000,entry_date:'2026-11-01'},{kind:'certified',activity_id:null,amount:42000,entry_date:'2026-11-24'});
  return {work:{id:DEMO,name:'Prueba',execution_state:'execution'},plan:{phases,baseline,baseline_at:'2026-11-01T00:00:00Z'},entries,date:'2026-11-24',demo:true};
 }
@@ -175,6 +180,12 @@ function rateCostProjection({actual,pmi,physicalAtCut,displayedPhysical,date,sam
   displayedPhysical?.from!==physicalAtCut.from||displayedPhysical?.to!==end)return null;
  return {end,total,points:[{date,real:actual},{date:end,real:total}]};
 }
+function costAxisLimit(value){
+ if(!Number.isFinite(value)||value<=0)return 5;
+ const raw=value/5,base=10**Math.floor(Math.log10(raw));
+ const unit=[1,2,2.5,5,10].find(n=>n*base>=raw)||10;
+ return unit*base*5;
+}
 function graph(data,amountScale=null){
  const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
@@ -195,36 +206,40 @@ function graph(data,amountScale=null){
   }
   return line;
  };
- const label=amountScale===null?'Curva de avance previsto y real por partidas':'Curva S de coste planificado y coste real acumulado'+(data.trend.length?', con tendencia de coste por CPI':'');
+ const label=amountScale===null?'Curva de avance previsto y real por partidas':'Curva S de costes: Plan inicial, Real acumulado, Plan actualizado y Tendencia CPI';
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
- for(const tick of [0,25,50,75,100]){
+ for(const tick of amountScale===null?[0,25,50,75,100]:[0,20,40,60,80,100]){
   const caption=amountScale===null?tick+'%':new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(amountScale*tick/100)+' €';
   svg+=`<line x2="100%" y1="${y(tick)}%" y2="${y(tick)}%" stroke="#e0e6ed"/><text x="0" dx="-7" y="${y(tick)}%" dy=".32em" text-anchor="end">${caption}</text>`;
  }
  const intervals=Math.min(4,Math.max(0,hi-lo));
- for(let i=0;i<=intervals;i++){
-  const date=iso(lo+Math.round((hi-lo)*i/Math.max(1,intervals))),anchor=i===0?'start':i===intervals?'end':'middle';
-  svg+=`<text x="${x(date)}%" y="100%" dy="16" text-anchor="${anchor}">${date.slice(8,10)}/${date.slice(5,7)}</text>`;
+ const ticks=amountScale===null?Array.from({length:intervals+1},(_,i)=>iso(lo+Math.round((hi-lo)*i/Math.max(1,intervals)))):
+  [...new Set([iso(lo),data.cut,iso(hi)].filter(d=>d&&day(d)>=lo&&day(d)<=hi))].filter(d=>d===data.cut||!data.cut||Math.abs(x(d)-x(data.cut))>=18).sort();
+ for(const date of ticks){
+  const pos=x(date),anchor=pos<12?'start':pos>88?'end':'middle';
+  svg+=`<text x="${pos}%" y="100%" dy="16" text-anchor="${anchor}">${date.slice(8,10)}/${date.slice(5,7)}</text>`;
  }
  if(data.cut&&day(data.cut)>=lo&&day(data.cut)<=hi)svg+=`<line data-cut x1="${x(data.cut)}%" x2="${x(data.cut)}%" y2="100%" stroke="#9caabb" stroke-dasharray="4 4"><title>Corte: ${escape(data.cut)}</title></line>`;
  // Only the line geometry scales. Axis labels keep the same readable size at every width.
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
- for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
-  svg+=`<path d="${path(kind,points,true)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
- }
- if(data.updated?.length)svg+=`<path data-series="updated" d="${path('updated',data.updated)}" stroke="#7540a5" fill="none" stroke-width="2.4" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
- if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
+ const draw=(name,color,d,dash='')=>d?`<path data-series="${name}" d="${d}" stroke="${color}" fill="none" stroke-width="${amountScale===null?2.1:2.6}" stroke-linecap="round" stroke-linejoin="round"${dash?' stroke-dasharray="'+dash+'"':''} vector-effect="non-scaling-stroke"/>`:'';
+ svg+=draw('planned','#246c9e',path('planned',points,true));
+ svg+=draw('recorded','#16835d',path('real',points,true));
+ if(data.updated?.length>1)svg+=draw('updated','#7540a5',path('updated',data.updated,true),'5 4');
+ if(data.trend.length>1)svg+=draw('cpi','#bf610f',path('real',data.trend),'5 5');
  svg+='</svg>';
- const lastReal=points.findLast(p=>Number.isFinite(p.real))?.date;
- for(const p of points){
-  for(const [key,color] of [['real','#16835d'],['forecast','#7540a5']]){
-   if(!Number.isFinite(p[key])||key==='real'&&(amountScale===null||p.date!==lastReal))continue;
-   svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${color}"><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}</title></circle>`;
+ if(amountScale!==null){
+  const lastReal=points.findLast(p=>Number.isFinite(p.real));
+  if(lastReal)svg+=`<circle data-cost-end="recorded" cx="${x(lastReal.date)}%" cy="${y(lastReal.real)}%" r="2.6" fill="#16835d"><title>${lastReal.date} · ${euro(lastReal.real*amountScale/100)}</title></circle>`;
+  for(const [name,color,at] of [['planned','#246c9e',data.closings?.planned],['updated','#7540a5',data.closings?.updated],['cpi','#bf610f',data.closings?.cpi]]){
+   if(!at?.date||!Number.isFinite(at.value))continue;
+   svg+=`<circle data-cost-end="${name}" cx="${x(at.date)}%" cy="${y(at.value)}%" r="2.8" fill="${color}"><title>${at.date} · ${euro(at.value*amountScale/100)}</title></circle>`;
   }
  }
+
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -257,12 +272,15 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  }
  const realAtCut=actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
  const projection=scope.allowSchedule?costProjection({plan,date,actual:realAtCut,forecast:margin.forecast,worksheet:data.worksheet,entries}):null;
- const end=projection?.end,final=projection?.total??null;
+ const end=projection?.end;
+ const final=VALID(margin.forecast?.total_cost)?margin.forecast.total_cost:null;
+ const initialEnd=hasPlan?rows.map(row=>row.end).sort().at(-1):null;
+ const initialTotal=hasPlan?[...costs.values()].reduce((a,b)=>a+b,0):null;
  const estimate=rateCostProjection({date,actual:realAtCut,pmi,
   physicalAtCut:displayedPhysical&&curve(plan,date).projection,displayedPhysical,
   sameBaseline:!!initial&&(initial===margin.baseline||!!initial.id&&initial.id===margin.baseline?.id)});
  const dates=new Set([...actual.keys(),date]);
- if(final!==null)dates.add(end);
+ if(end)dates.add(end);
  if(estimate)dates.add(estimate.end);
  if(hasPlan){
   const a=Math.min(...rows.map(row=>day(row.start)))-1,b=Math.max(...rows.map(row=>day(row.end)));
@@ -274,20 +292,25 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
   return {date:d,planned:hasPlan?rows.reduce((n,row)=>n+costs.get(row.id)*fraction(row,d),0):null,
    real:actual.has(d)||d===date&&actual.size?sum:null,forecast:d===end?final:null};
  });
- const max=Math.max(1,estimate?.total??0,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite));
+ const max=costAxisLimit(Math.max(1,estimate?.total??0,initialTotal??0,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite)));
  const scale=n=>Number.isFinite(n)?n/max*100:null;
- const chart=hasPlan||actual.size||final!==null?graph({cut:date,
+ const closings={
+  planned:{date:initialEnd,value:scale(initialTotal)},
+  updated:{date:end,value:scale(final)},
+  cpi:{date:estimate?.end,value:scale(estimate?.total)}
+ };
+ const chart=hasPlan||actual.size||end||estimate?graph({cut:date,closings,
   points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),
   updated:projection?.points.map(p=>({date:p.date,updated:scale(p.value)})),
   trend:estimate?.points.map(p=>({date:p.date,real:scale(p.real)}))??[]
  },max):'';
+ const endpoint=(key,label,amount,date,secondary='')=>`<div class="ec-cost-endpoint" data-cost-key="${key}"><dt><i class="ec-color-${key==='planned'?'blue':key==='updated'?'violet':'orange'}"></i>${label}</dt><dd>${euro(amount)}</dd>${date||secondary?`<small>${date?`<time datetime="${date}">${escape(workDateLabel(date))}</time>`:''}${date&&secondary?' · ':''}${secondary}</small>`:''}</div>`;
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
- <dl class="ec-lead-values"><div><dt>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'Real acumulado manual':'Real registrado'}</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
- ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}${final!==null?'<span><i class="ec-color-violet"></i>Plan actualizado</span>':''}</div>
- ${hasPlan&&initial?._worksheetV0?`<p class="ec-source">Plan inicial V0 de la planilla del ${escape(workDateLabel(initial.as_of))}.</p>`:''}
- <p class="ec-source">Corte: ${escape(workDateLabel(date))} · ${final!==null?'Cierre previsto: '+escape(workDateLabel(end))+' · '+euro(final)+(projection.points.length?' · Reparto por calendario de partidas':' · Sin reparto intermedio verificable'):!scope.allowSchedule?'Calendario no comparable con la previsión guardada':'Sin previsión de coste con fecha de fin'}</p>
- ${estimate?`<p class="ec-source"><i class="ec-color-orange ec-trend-key"></i> Tendencia CPI · ${euro(estimate.total)} al ${escape(workDateLabel(estimate.end))} · Trayectoria orientativa</p>`:''}</section>`;
+ <dl class="ec-lead-values"><div><dt><i class="ec-color-green"></i>Real acumulado</dt><dd>${euro(realAtCut)}</dd></div><div><dt>Plan inicial al corte</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
+ <p class="ec-source ec-cost-cut-date">Fecha de corte: <time datetime="${date}">${escape(workDateLabel(date))}</time></p>
+ <dl class="ec-cost-endpoints" aria-label="Coste al cierre">${endpoint('planned','Plan inicial',initialTotal,initialEnd)}${endpoint('updated','Plan actualizado',final,end,final===null?'':!end?'Sin fecha de fin':!projection.points.length?'Sin reparto':'' )}${endpoint('cpi','Tendencia CPI',estimate?.total,estimate?.end)}</dl>${chart}</section>`;
 }
+
 function comparisonValue(value,format){
  if(value===null)return '<b>—</b>';
  const exact=format(value),match=exact.match(/^(.*?)\s*([€%])$/);
@@ -542,7 +565,7 @@ async function show(id=DEMO,page='summary'){
    {snapshot_type:'offer',as_of:'2026-11-01',total_cost:90000,forecast_revenue:118000},
    {snapshot_type:'pm_initial',as_of:'2026-11-02',total_cost:94000,forecast_revenue:118000},
    {snapshot_type:'baseline',as_of:'2026-11-02',total_cost:94000,approval_reference:'Ejemplo ficticio',activity_costs:[{activity_id:'prueba-0',amount:13000},{activity_id:'prueba-1',amount:38000},{activity_id:'prueba-2',amount:31000},{activity_id:'prueba-3',amount:12000}]},
-   {snapshot_type:'forecast',as_of:'2026-11-24',total_cost:99000,actual_cost:63500,remaining_cost:35500,forecast_revenue:118000}
+   {snapshot_type:'forecast',as_of:'2026-11-24',total_cost:99000,actual_cost:63500,remaining_cost:35500,forecast_revenue:118000,activity_costs:[{activity_id:'prueba-2',remaining_cost:17000},{activity_id:'prueba-3',remaining_cost:18500}]}
   ];
  }else{
   const [ledger,forecasts]=await Promise.allSettled([readEntries(id),readForecasts(id)]);

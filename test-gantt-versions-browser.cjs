@@ -730,13 +730,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(()=>tcOpenEconomy('__prueba__'));
   await page.locator('.ec-progress').waitFor();
   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');
-  await page.getByText('Fin estimado al 100 %: 07/12/2026',{exact:true}).waitFor();
+  await page.getByText('Fin estimado al 100 %: 27/12/2026',{exact:true}).waitFor();
   assert((await page.locator('.ec-progress path[stroke="#16835d"]').getAttribute('d')).includes('C'),'Actual line follows a continuous fit of measured dates');
   assert.equal(await page.locator('.ec-progress svg circle').count(),0,'Physical measurements do not show circle markers');
   assert.equal(await page.locator('.ec-progress svg line[data-cut]').count(),1,'Cutoff is marked separately from chart series');
   assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).endsWith(' 0'),'Trend reaches 100% on the estimated date');
-  await page.getByText('Tendencia CPI · 113.264 € al 07/12/2026 · Trayectoria orientativa',{exact:true}).waitFor();
-  assert.equal(await page.locator('.ec-cost path[stroke="#bf610f"]').count(),1,'CPI uses the physical finish but does not replace the violet plan');
+  const costsCard=page.locator('.ec-cost');await costsCard.waitFor();
+  assert.equal((await costsCard.locator('[data-cost-key="cpi"] dd').innerText()).replace(/\s/g,''),'113.264€');
+  assert.equal(await costsCard.locator('[data-cost-key="cpi"] time').getAttribute('datetime'),'2026-12-27');
+  assert.equal(await costsCard.locator('[data-cost-key="planned"] time').getAttribute('datetime'),'2026-12-20');
+  assert.equal(await costsCard.locator('[data-cost-key="updated"] time').getAttribute('datetime'),'2026-12-23');
+  for(const name of ['planned','updated','cpi','recorded'])assert.match(await costsCard.locator('path[data-series="'+name+'"]').getAttribute('d'),/^M.+C/);
+  const updatedStart=(await costsCard.locator('path[data-series="updated"]').getAttribute('d')).split(' C')[0];
+  const cpiStart=(await costsCard.locator('path[data-series="cpi"]').getAttribute('d')).split(' C')[0];
+  assert.equal(updatedStart,cpiStart,'Both forecasts branch from the same real cutoff');
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await costsCard.evaluate(card=>card.scrollWidth<=card.clientWidth+1),'Cost chart must fit at '+width);
+   await costsCard.screenshot({path:path.join(dir,'tres-costes-'+width+'.png')});
+  }
   for(const width of [320,360,390,1366]){
    await page.setViewportSize({width,height:900});
    const figures=await page.locator('.compare-pair').evaluate(pair=>{
@@ -809,6 +821,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const sheets=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).filter(r=>r.snapshot_type==='worksheet'),cutoffWork);
   assert.equal(sheets.length,2);assert.equal(sheets[0].worksheet_meta.actual_cost,63500);assert.equal(sheets[0].worksheet_meta.remaining_cost,35500);assert.equal(sheets[0].worksheet_meta.totals.updated,99000);assert.equal(sheets[1].worksheet_meta.totals.updated,105000,'Earlier revision preserved');
   await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.waitForFunction(()=>document.querySelector('#ecForecast')?.textContent.includes('63.500'));assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
+  assert.equal((await page.locator('.ec-cost [data-cost-key="updated"] dd').innerText()).replace(/\s/g,''),'99.000€','Keep the closing amount even without a verified timeline');
+  assert.equal(await page.locator('.ec-cost path[data-series="updated"]').count(),0,'Manual aggregate must not fabricate a phased trajectory');
   const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,45000,'Manual checkpoint never duplicates actual ledger expenses');
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
