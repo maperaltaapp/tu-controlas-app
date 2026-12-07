@@ -840,6 +840,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await page.locator('.ec-cost-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cost worksheet fits at '+width);
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Cost worksheet keeps page width at '+width);
    const headings=await page.locator('.ec-cost-sheet thead th').evaluateAll(cells=>cells.map(cell=>{const box=cell.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(cell);return {text:cell.textContent,font:getComputedStyle(cell.querySelector('.ec-sheet-heading')||cell).fontSize,width:box.width,overflow:Math.max(0,...Array.from(range.getClientRects(),r=>Math.max(box.left-r.left,r.right-box.right)))}}));assert(headings.every(h=>h.overflow<=1),'Worksheet headings fully readable at '+width+': '+JSON.stringify(headings));
+   if(width<=390){
+    const moneyFits=await page.locator('.ec-sheet-table tbody tr').first().evaluate(row=>{
+     const canvas=document.createElement('canvas').getContext('2d');
+     return [...row.querySelectorAll('[data-sheet-row]')].every(input=>{
+      const s=getComputedStyle(input);canvas.font=s.font;
+      const available=input.clientWidth-parseFloat(s.paddingInlineStart)-parseFloat(s.paddingInlineEnd);
+      return canvas.measureText('130000,75').width<=available+1;
+     });
+    });
+    assert(moneyFits,'The full amount with decimals fits in each cost column at '+width+'px');
+   }
    await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
   }
   await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
