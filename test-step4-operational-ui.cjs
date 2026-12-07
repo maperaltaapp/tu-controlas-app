@@ -9,9 +9,9 @@ const reportState={writes:0,reads:0,closed:0,opened:0,messages:[]};
 const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,{id,value:'',textContent:'',innerHTML:'',disabled:false,querySelectorAll:()=>[]});return nodes.get(id)};
 const task={activity_id:'gantt-a',activity_name:'Hormigonado',progress_pct:30,observations:'',workers:2,machines:1};
 const reportCtx=vm.createContext({
- Date,Number,Error,Set,structuredClone,
+ Date,Number,Error,TypeError,Set,structuredClone,
  sessionEpoch:1,session:{user:{id:'owner-A'},access_token:'A'},navigation:0,
- busy:false,followBusy:false,original:null,
+ busy:false,followBusy:false,original:null,pendingSave:null,
  draft:{id:'report-a',work_id:'work-a',report_date:'2026-11-24',activities:[{...task}]},
  plan:{revision:1,phases:[{id:'gantt-a',name:'Hormigonado',start:'2026-11-23',end:'2026-11-25'}]},
  NATIVE_WORKS:[{id:'work-a',name:'A',archived_at:null}],
@@ -27,7 +27,7 @@ const reportCtx=vm.createContext({
 vm.runInContext(report.slice(start,end),reportCtx,{filename:'saveDailyReport.js'});
 const reset=()=>{
  reportCtx.sessionEpoch=1;reportCtx.session={user:{id:'owner-A'},access_token:'A'};reportCtx.navigation=0;
- reportCtx.busy=false;reportCtx.followBusy=false;reportCtx.original=null;
+ reportCtx.busy=false;reportCtx.followBusy=false;reportCtx.original=null;reportCtx.pendingSave=null;
  reportCtx.draft={id:'report-a',work_id:'work-a',report_date:'2026-11-24',activities:[{...task}]};
  reportCtx.plan={revision:1,phases:[{id:'gantt-a',name:'Hormigonado',start:'2026-11-23',end:'2026-11-25'}]};
  reportCtx.DAILY_REPORTS=[];reportCtx.WORK_PLANS=[];reportCtx.OWN_TASKS=[];
@@ -88,6 +88,15 @@ const incidentSubmit=()=>browserNode('incForm').onsubmit({preventDefault(){}});
  await waiting;
  assert.equal(reportState.reads,0);assert.equal(reportState.closed,0);assert.equal(reportState.opened,0);assert.equal(reportState.messages.length,0);
  assert.equal(reportCtx.DAILY_REPORTS.length,0);
+ reset();
+ reportCtx.eliteRequest=async()=>{reportState.writes++;throw new TypeError('Connection dropped');};
+ await save();assert.match(node('dailyError').textContent,/Guardado sin confirmar/);
+ const readGate=deferred();
+ reportCtx.readAll=async()=>{reportState.reads++;return readGate.promise};
+ const retry=save();
+ assert.equal(reportState.writes,1);assert.equal(reportState.reads,1);
+ reportCtx.session={user:{id:'owner-B'},access_token:'B'};readGate.resolve([]);
+ await retry;assert.equal(reportState.writes,1);assert.equal(reportState.closed,0);assert.equal(reportState.opened,0);
 
  // Incidents can only reference a daily report belonging to the selected work.
  await incidentCtx.tcEditIncident(null,'work-a');setIncident('part-b');
