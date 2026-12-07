@@ -27,7 +27,6 @@
 .ec-cost .ec-plot {padding-left:70px}
 .ec-chart {display:block;width:100%;height:clamp(115px,10vw,155px);overflow:visible}
 .ec-chart text {font:12px system-ui;fill:#486173}
-.ec-no-graph {min-height:72px;padding:12px;display:grid;place-items:center;text-align:center;font-size:.875rem;color:#4c6172;background:#f4f7f9;border-radius:6px}
 .ec-legend {display:flex;gap:5px 15px;flex-wrap:wrap;align-items:center;font-size:.8125rem;color:#41596c;margin-top:3px}
 .ec-legend>span {display:inline-flex;align-items:center;gap:5px}
 .ec-legend i {width:15px;height:3px;border-radius:2px}
