@@ -20,6 +20,30 @@ function first(records,kind,cutoff){
 }
 const margin=(revenue,cost)=>positive(revenue)&&valid(cost)?(revenue-cost)/revenue*100:null;
 const validK=k=>typeof k==='number'&&Number.isFinite(k)&&k>=0&&k<=100;
+// The worksheet stores this approved planning pointer when it is saved.
+// Never attach an old forecast to whatever happens to be the active revision.
+function worksheetComparison(worksheet,versions=[],activeScope=null){
+ const result={label:null,scope:null,initialScope:null,initialRelation:'unknown',allowSchedule:true,note:null};
+ if(!worksheet)return result;
+ const saved=worksheet.worksheet_meta?.planning,asOf=worksheet.as_of;
+ const approved=versions.filter(v=>v.kind==='planned'&&v.status==='approved'&&(!v.approved_date||v.approved_date<=asOf)&&!v.legacy);
+ const original=approved.find(v=>v.version===0);
+ const clean=value=>typeof value==='string'?value.trim():'';
+ const initialScope=clean(original?.scope),savedId=clean(saved?.reference_id);
+ const reference=savedId?approved.find(v=>v.id===savedId):null;
+ if(!reference||reference.version!==saved.reference_version||clean(reference.scope)!==clean(saved.reference_scope)){
+  return {...result,initialScope:initialScope||null,allowSchedule:!savedId,note:'No se pudo confirmar la versión de planificación de esta previsión guardada.'};
+ }
+ const scope=clean(saved.reference_scope),current=clean(activeScope);
+ const initialRelation=scope&&initialScope?(scope===initialScope?'same':'different'):'unknown';
+ const allowSchedule=!scope||!current||scope===current;
+ const notes=[];
+ if(!allowSchedule)notes.push('La previsión guardada tiene otro alcance que el Gantt actual; no se proyecta con su calendario.');
+ if(initialRelation==='different')notes.push('Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste.');
+ if(initialRelation==='unknown')notes.push('No se ha podido confirmar que el alcance sea comparable con el plan inicial.');
+ const note=notes.join(' ')||null;
+ return {label:'Planificación V'+reference.version,scope:scope||null,initialScope:initialScope||null,initialRelation,allowSchedule,note};
+}
 function effectiveCost(raw,k,included){
  if(!valid(raw))return null;
  return included===true||!validK(k)?raw:Math.round(raw*(1+k/100)*100)/100;
@@ -338,5 +362,5 @@ function parseForm(form,info){
  const note=form.querySelector('#ecMarginNote').value.trim();
  return {work_id:info.id,snapshot_type:kind,as_of:asOf,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
-return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm};
+return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison};
 });

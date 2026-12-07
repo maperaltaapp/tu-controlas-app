@@ -94,3 +94,31 @@ assert.equal((history.match(/class="ec-forecast-revision"/g)||[]).length,2);
 assert(history.indexOf('Previsión · 26/11/2026')<history.indexOf('Previsión · 20/11/2026'));
 assert.doesNotMatch(history,/Futuro/);
 console.log('PASS: dated saved forecast breakdown, 40k + 65k = 105k, separate K, missing/zero, immutable revisions and escaped notes.');
+
+const versions=[
+ {id:'p0',kind:'planned',version:0,status:'approved',scope:'Inicial',approved_date:'2026-11-01'},
+ {id:'p1',kind:'planned',version:1,status:'approved',scope:'Ampliación',approved_date:'2026-11-15'},
+ {id:'p2',kind:'planned',version:2,status:'draft',scope:'Nuevo',approved_date:'2026-11-20'},
+ {id:'c1',kind:'contractual',version:1,status:'approved',scope:'Ampliación',approved_date:'2026-11-15'}
+];
+const saved={snapshot_type:'worksheet',as_of:date,worksheet_meta:{
+ input:{rows:[]},planning:{reference_id:'p1',reference_version:1,reference_scope:'Ampliación'},
+ totals:{offer:120000,initial:95000,updated:115000}
+}};
+const original=JSON.stringify(saved),scope=M.worksheetComparison(saved,versions,'Ampliación');
+assert.equal(scope.label,'Planificación V1');assert.equal(scope.initialRelation,'different');
+assert.equal(scope.allowSchedule,true);assert.match(scope.note,/no equivale.*sobrecoste/);
+assert.equal(M.worksheetComparison(saved,versions,'Nuevo').allowSchedule,false);
+assert.match(M.worksheetComparison(saved,versions,'Nuevo').note,/Gantt actual/);
+const originalScope={...saved,worksheet_meta:{...saved.worksheet_meta,planning:{reference_id:'p0',reference_version:0,reference_scope:'Inicial'}}};
+assert.equal(M.worksheetComparison(originalScope,versions,'Inicial').initialRelation,'same');
+for(const id of ['p2','c1','no-existe']){
+ const invalid={...saved,worksheet_meta:{...saved.worksheet_meta,planning:{...saved.worksheet_meta.planning,reference_id:id}}};
+ assert.equal(M.worksheetComparison(invalid,versions,'Ampliación').allowSchedule,false);
+ assert.equal(M.worksheetComparison(invalid,versions,'Ampliación').label,null);
+}
+assert.equal(M.worksheetComparison({...saved,as_of:'2026-11-05'},versions,'Ampliación').label,null);
+const legacy={...saved,worksheet_meta:{...saved.worksheet_meta,planning:null}};
+assert.equal(M.worksheetComparison(legacy,versions,'Inicial').initialRelation,'unknown');
+assert.equal(JSON.stringify(saved),original);
+console.log('PASS: worksheet provenance identifies the saved approved version, separates scope changes without rewriting costs, and rejects mismatched or future pointers.');
