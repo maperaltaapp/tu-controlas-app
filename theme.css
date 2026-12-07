@@ -183,7 +183,8 @@ body:has(#login:not(.hidden))>.wrap{display:grid;place-items:center}
 #app .g-clean .g-drag-handle{font-size:0}
 #app .g-clean .g-drag-handle:after{content:'⋮';font:14px system-ui}
 .ec-entry h2:focus:not(:focus-visible){outline:none}
-@media(max-width:600px){#app .compare-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.compare-pair>section{min-width:0}.compare-bars b{display:block;min-height:2.55em;font-size:11px;line-height:1.25}.compare-bars .ec-bar-number{white-space:nowrap}.compare-bars .ec-bar-unit{display:block}.compare-bars .ec-bar-number-full{display:none}.compare-bars .ec-bar-number-compact{display:inline}.compare-bars{gap:1px}.compare-bars>div{min-width:0}.compare-bars small{overflow-wrap:anywhere}}
+@media(max-width:600px){#app .compare-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.compare-pair>section{min-width:0}#app .compare-pair .compare-bars b{display:block;min-height:2.55em;font-size:11px;line-height:1.25}.compare-bars .ec-bar-number{white-space:nowrap}.compare-bars .ec-bar-unit{display:block}.compare-bars .ec-bar-number-full{display:none}.compare-bars .ec-bar-number-compact{display:inline}.compare-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.compare-bars>div{min-width:0}.compare-bars small{overflow-wrap:anywhere}}
+@media(max-width:360px){#app .compare-pair .compare-bars b{font-size:10.5px}}
 #app .calendar-panel .tc-calendar-grid:has(.month){overflow:visible}
 #app .month .day{border:0;border-top:1px solid var(--line);border-radius:0;padding:3px 1px}
 #app .month .day.today{box-shadow:none;background:#fff6ea;border-color:#d57224}
