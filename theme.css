@@ -339,7 +339,14 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
 #app .ec-cost-endpoint[data-cost-key="updated"]{color:#7540a5}
 #app .ec-cost-endpoint[data-cost-key="cpi"]{color:#a6550a}
 #app .ec-cost-endpoint dt{display:flex;align-items:center;gap:4px;font-size:clamp(10px,2.7vw,13px)}
-#app .ec-cost-endpoint dd{margin:3px 0;font-weight:700;font-size:clamp(13px,3.8vw,20px);overflow-wrap:anywhere}
+#app .ec-cost-endpoint dd{margin:3px 0;font-weight:700;font-size:clamp(13px,3.8vw,20px);font-variant-numeric:tabular-nums}
+#app .ec-cost-endpoint dd[data-long-amount]{white-space:nowrap}
+@media(max-width:420px){
+ #app .ec-cost-endpoints:has([data-long-amount]){grid-template-columns:minmax(0,1fr);gap:4px}
+ #app .ec-cost-endpoints:has([data-long-amount]) .ec-cost-endpoint{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:0 10px;padding-top:4px}
+ #app .ec-cost-endpoints:has([data-long-amount]) .ec-cost-endpoint dd{text-align:right}
+ #app .ec-cost-endpoints:has([data-long-amount]) .ec-cost-endpoint small{grid-column:1/-1}
+}
 #app .ec-cost-endpoint small{display:block;color:#465b6e;font-variant-numeric:tabular-nums}
 /* Compact split of a fixed-price contract inside the existing revision editor. */
 .tc-allocation-rows{display:grid;gap:4px;padding-block:6px;max-block-size:220px;overflow:auto}
