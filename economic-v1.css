@@ -24,6 +24,7 @@
 .ec-progress .ec-lead-values>div:first-child dd {color:#17684f}
 .ec-card .ec-difference {color:#415b69;font-size:.8125rem;margin:8px 0 10px}
 .ec-plot {padding:10px 10px 23px 50px}
+.ec-cost .ec-plot {padding-left:70px}
 .ec-chart {display:block;width:100%;height:clamp(115px,10vw,155px);overflow:visible}
 .ec-chart text {font:12px system-ui;fill:#486173}
 .ec-no-graph {min-height:72px;padding:12px;display:grid;place-items:center;text-align:center;font-size:.875rem;color:#4c6172;background:#f4f7f9;border-radius:6px}
