@@ -768,6 +768,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.locator('.ec-forecast-table').waitFor();
   for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Activity detail scroll remains inside its table at '+width)}
 
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','1000');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Contrato cerrado aprobado QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (4)',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecReportCosts').click();await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().click();
+  await page.fill('#costFixedPercent','40');await page.fill('#costValueNote','Hito aprobado en acta QA');await page.selectOption('#costValueCovered','false');
+  assert((await page.locator('#costValueTotal').innerText()).includes('400,00'));
+  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#costValueForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Closed-price form fits at '+width)}
+  await page.locator('#costValueSave').click();await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
+  const closedCost=await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)).find(r=>r.valuation?.snapshot.mode==='fixed'),noGanttWork);
+  assert.equal(Number(closedCost.amount),400);assert.equal(closedCost.valuation.input.fixed_percent,40);assert.equal(closedCost.valuation.snapshot.price,1000);
+  await page.locator('#closeTask').click();
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
   await page.locator('#ecKEdit').click();
