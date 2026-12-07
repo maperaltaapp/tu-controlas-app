@@ -146,3 +146,22 @@ assert.equal(M.worksheetInitialBaseline({...initialRef,economic_id:'approved'},t
 assert.equal(M.worksheetInitialBaseline(initialRef,testRecords,'2026-11-04'),null,'Do not read a later cutoff');
 assert.equal(M.worksheetInitialBaseline({...initialRef,phases:[{id:'a'},{id:'c'}]},testRecords,date),null,'No inference from names or a shared total');
 console.log('PASS: V0 can read the first complete, explicitly linked worksheet without using offer, updated totals or later revisions.');
+
+const calendarRow={id:'a',start:'2026-11-06',end:'2026-11-09',observations:[{date:'2026-11-06',percent:25}]};
+const calendarPlan={phases:[calendarRow],baseline:[calendarRow],baseline_at:'2026-11-06',working_calendar:{weekdays:[1,2,3,4,5],exceptions:[]}};
+const approvedCalendar={snapshot_type:'baseline',total_cost:12000,activity_costs:[{activity_id:'a',amount:12000}]};
+const realCalendar=[{kind:'actual',activity_id:'a',entry_date:'2026-11-06',amount:2000}];
+require('./work-calendar.js');
+try{
+ const calc=(date,working_calendar=calendarPlan.working_calendar)=>M.evm({...calendarPlan,working_calendar},realCalendar,date,approvedCalendar);
+ const frozen=JSON.stringify(calendarPlan);
+ assert.deepEqual(['2026-11-06','2026-11-07','2026-11-08','2026-11-09'].map(d=>calc(d).pv),[6000,6000,6000,12000]);
+ assert.equal(calc('2026-11-08').spi,0.5);assert.equal(calc('2026-11-08').cpi,1.5);
+ const holiday={...calendarPlan.working_calendar,exceptions:[{date:'2026-11-06',working:false}]};
+ assert.equal(calc('2026-11-06',holiday).pv,0);
+ const extra={...calendarPlan.working_calendar,exceptions:[{date:'2026-11-07',working:true}]};
+ assert.equal(calc('2026-11-06',extra).pv,4000);assert.equal(calc('2026-11-07',extra).pv,8000);
+ assert.equal(calc('2026-11-07',{weekdays:[],exceptions:[]}).pv,null,'Do not invent PV when no effective days are configured');
+ assert.equal(JSON.stringify(calendarPlan),frozen);
+}finally{delete global.TCWorkCalendar;}
+console.log('PASS: economic PV and SPI use the effective work calendar including weekends, holidays and working exceptions; CPI is unchanged.');

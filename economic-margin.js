@@ -107,6 +107,28 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   gapInitial:currentMarg!==null&&initialMarg!==null?currentMarg-initialMarg:null};
 }
 function measured(row,date){const a=(row.observations||[]).filter(o=>o.date<=date&&valid(Number(o.percent))&&Number(o.percent)<=100).sort((a,b)=>a.date.localeCompare(b.date));return a.length?Number(a.at(-1).percent):null}
+function plannedCostFractions(rows,date,calendar){
+ const cut=day(date),bounds=rows.map(b=>[day(b.start),day(b.end)]);
+ if(!Number.isFinite(cut)||!bounds.length||bounds.some(([a,b])=>!Number.isFinite(a)||!Number.isFinite(b)||b<a))return null;
+ if(!calendar)return bounds.map(([a,b])=>Math.max(0,Math.min(1,(cut-a+1)/(b-a+1))));
+ const working=globalThis.TCWorkCalendar?.working,from=Math.min(...bounds.map(b=>b[0])),to=Math.max(...bounds.map(b=>b[1]));
+ if(!working||to-from>3660)return null;
+ const prefix=[0];
+ try{
+  for(let n=from;n<=to;n++){
+   const active=working(new Date(n*86400000).toISOString().slice(0,10),calendar);
+   if(typeof active!=='boolean')return null;
+   prefix.push(prefix.at(-1)+Number(active));
+  }
+ }catch{return null;}
+ const proportions=bounds.map(([start,end])=>{
+  const first=prefix[start-from],days=prefix[end-from+1]-first;
+  if(!days)return null;
+  if(cut<start)return 0;
+  return (prefix[Math.min(cut,end)-from+1]-first)/days;
+ });
+ return proportions.some(x=>x===null)?null:proportions;
+}
 function evm(plan,entries,date,approved,actualOverride=undefined){
  plan=globalThis.TCGanttVersions?.activePlan(plan,date)||plan;
  const empty={bac:null,pv:null,ev:null,ac:null,cpi:null,spi:null,eacTrend:null,validBaseline:false};
@@ -122,8 +144,8 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  const ac=actualOverride!==undefined?(valid(actualOverride)?actualOverride:null):amounts.every(v=>v.length)?(entries||[]).filter(e=>e.kind==='actual'&&e.entry_date<=date&&valid(Number(e.amount))).reduce((n,e)=>n+Number(e.amount),0):null;
  const values=now.map(p=>measured(p,date));
  const ev=values.every(v=>v!==null)?now.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
- const pv=plan?.baseline_at&&original.every(p=>Number.isFinite(day(p.start))&&Number.isFinite(day(p.end))&&day(p.end)>=day(p.start))
-  ?now.reduce((n,p)=>{const b=baseId.get(p.id);return n+byId.get(p.id)*Math.max(0,Math.min(1,(day(date)-day(b.start)+1)/(day(b.end)-day(b.start)+1)))},0):null;
+ const fractions=plan?.baseline_at?plannedCostFractions(now.map(p=>baseId.get(p.id)),date,plan.working_calendar):null;
+ const pv=fractions?now.reduce((n,p,i)=>n+byId.get(p.id)*fractions[i],0):null;
  const cpi=valid(ev)&&positive(ac)?ev/ac:null,spi=valid(ev)&&positive(pv)?ev/pv:null;
  return {bac,pv,ev,ac,cpi,spi,eacTrend:positive(cpi)?bac/cpi:null,validBaseline:true};
 }
