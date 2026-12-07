@@ -869,6 +869,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert((await page.locator('#ecIndirects').innerText()).includes('Sin factor K'));
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecWeightsEdit').click();await page.locator('#ecWeightsForm').waitFor();
+  assert.doesNotMatch(await page.locator('#ecWeightsForm').innerText(),/\bpesos?\b/i);
+  assert.match(await page.locator('#ecWeightsForm').innerText(),/Ponderación de partidas/);
+  assert.match(await page.locator('#ecWeightsForm [data-w-index]').first().getAttribute('aria-label'),/^Ponderación de /);
+
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    const fit=await page.locator('#ecWeightsForm').evaluate(form=>{

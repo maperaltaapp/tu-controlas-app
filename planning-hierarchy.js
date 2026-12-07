@@ -58,7 +58,7 @@
       const nested = children.get(row.id) || [];
       if (nested.length) {
         if (!row.is_group || Number(row.weight) !== 0 || row.milestone || row.task_id || (row.observations || []).length || row.depends_on?.length) {
-          throw new Error('Una fase o tarea contenedora no lleva peso, medición, vínculo Gantt ni dependencia propia.');
+          throw new Error('Una fase o tarea contenedora no lleva ponderación, medición, vínculo Gantt ni dependencia propia.');
         }
         const start = nested.reduce((min, child) => child.start < min ? child.start : min, nested[0].start);
         const end = nested.reduce((max, child) => child.end > max ? child.end : max, nested[0].end);
