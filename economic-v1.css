@@ -140,8 +140,8 @@
 #ecWeightsForm table{min-width:0;width:100%;table-layout:fixed}
 #ecWeightsForm th,#ecWeightsForm td{box-sizing:border-box;padding:6px 4px;white-space:normal;overflow-wrap:anywhere}
 #ecWeightsForm th:first-child{width:38%}
-#ecWeightsForm th:nth-child(2){width:36%}
-#ecWeightsForm th:nth-child(3){width:26%}
+#ecWeightsForm th:nth-child(2){width:32%}
+#ecWeightsForm th:nth-child(3){width:30%}
 #ecWeightsForm input[data-w-index]{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:36px;padding:6px 3px;font-size:14px}
 #ecWeightsForm .ec-weight-actions button{min-width:0;font-size:14px}
 
