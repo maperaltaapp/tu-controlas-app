@@ -53,3 +53,12 @@ function tcBindPeriodSwipe(root, selector, navigate) {
   }
  }, true);
 })();
+
+/* The on-screen keyboard may resize the visual viewport without changing vh. */
+(()=>{
+ const viewport=window.visualViewport;
+ const sync=()=>{const height=viewport?.height||window.innerHeight;if(Number.isFinite(height)&&height>0)document.documentElement.style.setProperty('--tc-dialog-height',Math.round(height)+'px')};
+ viewport?.addEventListener('resize',sync,{passive:true});
+ window.addEventListener('resize',sync,{passive:true});
+ sync();
+})();
