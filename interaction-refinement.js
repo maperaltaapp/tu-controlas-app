@@ -57,8 +57,19 @@ function tcBindPeriodSwipe(root, selector, navigate) {
 /* The on-screen keyboard may resize the visual viewport without changing vh. */
 (()=>{
  const viewport=window.visualViewport;
- const sync=()=>{const height=viewport?.height||window.innerHeight;if(Number.isFinite(height)&&height>0)document.documentElement.style.setProperty('--tc-dialog-height',Math.round(height)+'px')};
+ const sync=()=>{
+  const height=viewport?.height||window.innerHeight,root=document.documentElement,style=root?.style;
+  if(!style||!Number.isFinite(height)||height<=0)return;
+  style.setProperty('--tc-dialog-height',Math.floor(height)+'px');
+  // Resizing the dialog alone leaves it centered behind an overlay keyboard.
+  const overlay=viewport?.scale===1&&window.innerHeight-height>32;
+  root.toggleAttribute('data-tc-dialog-inset',overlay);
+  if(overlay){
+   style.setProperty('--tc-dialog-top',Math.max(0,Math.ceil(viewport.offsetTop||0))+12+'px');
+  }else style.removeProperty('--tc-dialog-top');
+ };
  viewport?.addEventListener?.('resize',sync,{passive:true});
+ viewport?.addEventListener?.('scroll',sync,{passive:true});
  window.addEventListener?.('resize',sync,{passive:true});
  sync();
 })();

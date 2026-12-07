@@ -887,6 +887,29 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return result;
   });
   assert(staleViewport.height<=staleViewport.limit,'Dialog is bounded even when the visual-viewport event has not arrived');
+  await page.setViewportSize({width:390,height:800});
+  // An overlay keyboard resizes only the visual viewport, not the layout viewport.
+  const emulateKeyboard=(height,offsetTop,event)=>page.evaluate(({height,offsetTop,event})=>{
+   const viewport=window.visualViewport;
+   Object.defineProperties(viewport,{height:{configurable:true,value:height},offsetTop:{configurable:true,value:offsetTop}});
+   viewport.dispatchEvent(new Event(event));
+   const dialog=document.querySelector('#taskDialog'),{top,bottom}=dialog.getBoundingClientRect();
+   const close=document.querySelector('#closeTask').getBoundingClientRect();
+   return {top,bottom,closeTop:close.top,closeBottom:close.bottom,scroll:dialog.scrollHeight>dialog.clientHeight,layout:innerHeight};
+  },{height,offsetTop,event});
+  const keyboard=await emulateKeyboard(290,0,'resize');
+  assert(keyboard.layout===800&&keyboard.top>=11&&keyboard.bottom<=279&&keyboard.scroll,'Dialog must fit and scroll above the overlay keyboard: '+JSON.stringify(keyboard));
+  await page.screenshot({path:path.join(dir,'dialog-keyboard-mobile.png')});
+  const keyboardMoved=await emulateKeyboard(290,64,'scroll');
+  assert(keyboardMoved.top>=75&&keyboardMoved.bottom<=343&&keyboardMoved.closeTop>=75&&keyboardMoved.closeBottom<=343,'Dialog and close remain visible when browser pans to the focused field: '+JSON.stringify(keyboardMoved));
+  await page.locator('#taskDialog').evaluate(el=>{el.scrollTop=el.scrollHeight});
+  const saveButton=await page.locator('#ecWeightsSave').boundingBox();
+  assert(saveButton&&saveButton.y>=64&&saveButton.y+saveButton.height<=354,'Save is reachable while the keyboard is open');
+  await page.evaluate(()=>{
+   const viewport=window.visualViewport;delete viewport.height;delete viewport.offsetTop;
+   viewport.dispatchEvent(new Event('resize'));
+  });
+  assert(await page.locator('html').getAttribute('data-tc-dialog-inset')===null,'Normal alignment resumes after keyboard closes');
   await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
   const metrics=await page.evaluate(()=>window.qaDialogChecks);
   for(const name of ['gActivityForm','dailyForm','tcTermsForm','ecMarginForm','ecWeightsForm'])assert(metrics.some(m=>m.form===name),'Missing dialog audit for '+name);
