@@ -54,12 +54,33 @@ function proportionalAdjust(current,index,desired){
  for(const row of [...raw].sort((a,b)=>(b.cents-Math.floor(b.cents))-(a.cents-Math.floor(a.cents))||a.i-b.i).slice(0,remainder))out[row.i]++;
  return out.map(n=>n/100);
 }
+function worksheetSources(records,on,scope=undefined){
+ const snapshots=[];
+ for(const row of records.filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=on&&r.worksheet_meta?.input)){
+  const meta=row.worksheet_meta;if(scope!==undefined&&String(meta.planning?.reference_scope||'')!==String(scope||''))continue;
+  for(const [key,kind] of [['updated','forecast'],['initial','pm_initial'],['offer','offer']]){
+   const total=meta.totals?.[key],input=meta.input.rows;
+   const complete=total!==null&&total!==undefined&&Number(total)>0&&Array.isArray(input)&&input.every(r=>r[key]!==null&&r[key]!==undefined&&validAmount(Number(r[key])))&&!input.some(r=>r.activity_id===null&&Number(r[key])>0);
+   snapshots.push({...row,snapshot_type:kind,total_cost:total,activity_costs:complete?input.filter(r=>r.activity_id!==null).map(r=>({activity_id:r.activity_id,amount:Number(r[key])})):[],_worksheet:true});
+  }
+ }
+ return snapshots;
+}
 function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=true){
  const rows=leaves(plan?.phases);if(!rows.length)return {rows:[],weights:[],source:'none',reason:'No hay partidas ejecutables en el Gantt.',costs:[]};
  const stored=rows.map(r=>Number(r.weight));
  const validStored=stored.every(n=>validAmount(n)&&n<=100)&&Math.abs(stored.reduce((a,b)=>a+b,0)-100)<.005;
  const manualSaved=respectManual&&rows.every(r=>r.weight_source==='manual')&&validStored;
  const unavailable=(reason,costs=[])=>manualSaved?{rows,weights:stored,source:'manual',reason:'Pesos manuales guardados. '+reason,costs}:{rows,weights:validStored?stored:null,source:'unavailable',reason,costs};
+ if(snapshots.some(r=>r.snapshot_type==='worksheet')){
+  const versions=typeof window!=='undefined'?window.TCGanttVersions:require('./gantt-version-model.js');
+  const source=versions?.weightSource(plan.phases,snapshots,entries,date,versions.activePlan(plan,date).reference_scope??null);
+  if(source){
+   const costs=source.amounts,weights=allocate(costs),label={forecast:'Plan actualizado',planned:'Plan inicial',offer:'Oferta'}[source.kind];
+   if(manualSaved)return {rows,weights:stored,source:'manual',costs,reason:'Pesos manuales guardados. '+label+' disponible para recalcular.'};
+   return {rows,weights,source:'worksheet_'+source.kind,costs,reason:label+' · '+source.date+(source.pending?' · Se conserva la fuente completa anterior.':'')};
+  }
+ }
  const baselines=(snapshots||[]).filter(s=>s.snapshot_type==='baseline'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
  const forecast=(snapshots||[]).filter(s=>s.snapshot_type==='forecast'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||''))).at(-1);
  const lines=forecast?.activity_costs;
@@ -93,5 +114,5 @@ function apply(plan,rows,weights,mode){
  for(const p of copy)if(map.has(p.id)){p.weight=map.get(p.id);p.weight_source=mode;}
  return copy;
 }
-return {validAmount,leaves,allocate,equalAdjust,proportionalAdjust,derive,apply};
+return {validAmount,leaves,allocate,equalAdjust,proportionalAdjust,worksheetSources,derive,apply};
 });

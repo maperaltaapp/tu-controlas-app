@@ -24,8 +24,10 @@ function insert(rows,created,{predecessor=null,successor=null,position=null,pare
  next.splice(at,0,row);return next;
 }
 function durationWeights(rows,C,calendar){const next=copy(rows),leaves=next.filter(p=>!p.milestone&&!next.some(c=>c.parent_id===p.id));const values=leaves.map(p=>Math.max(1,C.duration(p,calendar))),sum=values.reduce((a,b)=>a+b,0);if(sum<=0)return next;leaves.forEach((p,i)=>p.weight=Math.round(values[i]/sum*10000)/100);if(leaves.length)leaves.at(-1).weight+=100-leaves.reduce((n,p)=>n+p.weight,0);return next}
-function weightSource(rows,snapshots=[],entries=[],on='9999-12-31'){
- const leaves=rows.filter(p=>!p.milestone&&!rows.some(c=>c.parent_id===p.id));
+function weightSource(rows,snapshots=[],entries=[],on='9999-12-31',scope=undefined){
+ const weights=root.TCWeights||(typeof require==='function'?require('./economic-weights.js'):null);
+ snapshots=snapshots.concat(weights?.worksheetSources(snapshots,on,scope)||[]);
+ const leaves=rows.filter(p=>!p.is_group&&!p.milestone&&!rows.some(c=>c.parent_id===p.id));
  if(!leaves.length)return null;
  const complete=lines=>{if(!Array.isArray(lines)||lines.length!==leaves.length)return null;const costs=new Map();for(const line of lines){if(costs.has(line.activity_id)||line.amount===null||line.amount===undefined||line.amount===''||!Number.isFinite(Number(line.amount))||Number(line.amount)<0)return null;costs.set(line.activity_id,Number(line.amount))}const amounts=leaves.map(p=>costs.get(p.id));return amounts.some(n=>n===undefined)||amounts.reduce((n,x)=>n+x,0)<=0?null:amounts};
  let pending=false;

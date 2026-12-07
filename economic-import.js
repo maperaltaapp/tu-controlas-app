@@ -113,7 +113,7 @@ function detect(rows,kind='budget',names=[]){
  warnings.push('Comprueba moneda, IVA, descuentos, subtotales y duplicados. No se aceptan importes automáticamente.');
  return {entries:list,warnings,header:header>=0?rows[header]:null};
 }
-async function pdfRows(file){
+async function pdfRows(file,columns=false){
  const url='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
  const module=await import(url);
  module.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
@@ -123,8 +123,8 @@ async function pdfRows(file){
  for(let pageIndex=1;pageIndex<=document.numPages;pageIndex++){
   const page=await document.getPage(pageIndex),content=await page.getTextContent();
   const grouped=new Map();
-  for(const item of content.items){if(!item.str||!item.transform)continue;const y=Math.round(item.transform[5]/4)*4;const arr=grouped.get(y)||[];arr.push({x:item.transform[4],str:item.str});grouped.set(y,arr)}
-  for(const [,items] of [...grouped.entries()].sort((a,b)=>b[0]-a[0]))lines.push([items.sort((a,b)=>a.x-b.x).map(v=>v.str).join(' ')]);
+  for(const item of content.items){if(!item.str||!item.transform)continue;const y=Math.round(item.transform[5]/4)*4;const arr=grouped.get(y)||[];arr.push({x:item.transform[4],width:item.width||0,str:item.str});grouped.set(y,arr)}
+  for(const [,items] of [...grouped.entries()].sort((a,b)=>b[0]-a[0])){const sorted=items.sort((a,b)=>a.x-b.x);if(!columns)lines.push([sorted.map(v=>v.str).join(' ')]);else{const cells=[];let lastEnd=-Infinity;for(const item of sorted){if(item.x-lastEnd>14)cells.push(item.str);else cells[cells.length-1]+=' '+item.str;lastEnd=item.x+item.width}lines.push(cells)}}
  }
  await document.destroy();return lines;
 }
@@ -139,5 +139,19 @@ async function read(file,kind='budget',names=[],consent=false){
  if(name.endsWith('.pdf'))out.warnings.push('PDF con texto: la extracción puede alterar columnas. PDF escaneados no cuentan con OCR.');
  return {...out,filename:file.name};
 }
-return {number,key,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,read};
+async function readTables(file,consent=false){
+ if(!file||file.size>MAX_BYTES)throw Error('Archivo no válido o mayor de 8 MB.');
+ const filename=file.name.toLowerCase();
+ if(/\.(csv|tsv|txt)$/.test(filename))return [{label:file.name,rows:csvRows(await file.text())}];
+ if(filename.endsWith('.xlsx')){
+  const entries=await zipEntries(await file.arrayBuffer());
+  return workbookSheets(entries,DOMParser).map(sheet=>({label:sheet.label,rows:rowsFromSheet(entries,sheet.id,DOMParser,{skipFormulas:true})}));
+ }
+ if(filename.endsWith('.pdf')){
+  if(!consent)throw Error('Autoriza la carga de PDF.js para procesar el archivo en este navegador.');
+  return [{label:file.name,rows:await pdfRows(file,true)}];
+ }
+ throw Error('Formatos admitidos: XLSX, CSV y PDF con texto.');
+}
+return {number,key,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,read,readTables};
 });

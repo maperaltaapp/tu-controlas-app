@@ -33,10 +33,21 @@ const isIncluded=r=>r?.cost_includes_indirect===true;
 function calcMargin(r,k){if(!r)return null;return margin(Number(r.forecast_revenue),effectiveCost(Number(r.total_cost),k,isIncluded(r)));}
 
 function summary({records=[],date,offerCost=null,contract=null,referenceEconomicId=undefined,offerEconomicId=undefined}){
- const offer=offerEconomicId===undefined?first(records,'offer',date):records.find(r=>r.id===offerEconomicId&&r.snapshot_type==='offer'&&r.as_of<=date)||null,initial=referenceEconomicId===undefined?first(records,'pm_initial',date):records.find(r=>r.id===referenceEconomicId&&['pm_initial','baseline'].includes(r.snapshot_type)&&r.as_of<=date)||null,baseline=referenceEconomicId===undefined?latest(records,'baseline',date):records.find(r=>r.id===referenceEconomicId&&r.snapshot_type==='baseline'&&r.as_of<=date)||null,forecast=latest(records,'forecast',date);
+ const worksheet=records.filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=date&&r.worksheet_meta?.input).sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.id).localeCompare(String(b.id))).at(-1);
+ let offer=offerEconomicId===undefined?first(records,'offer',date):records.find(r=>r.id===offerEconomicId&&r.snapshot_type==='offer'&&r.as_of<=date)||null,initial=referenceEconomicId===undefined?first(records,'pm_initial',date):records.find(r=>r.id===referenceEconomicId&&['pm_initial','baseline'].includes(r.snapshot_type)&&r.as_of<=date)||null,baseline=referenceEconomicId===undefined?latest(records,'baseline',date):records.find(r=>r.id===referenceEconomicId&&r.snapshot_type==='baseline'&&r.as_of<=date)||null,forecast=latest(records,'forecast',date);
+ if(worksheet){
+  const meta=worksheet.worksheet_meta;
+  const record=key=>{
+   const total=meta.totals?.[key];if(total===null||total===undefined||!valid(Number(total)))return null;
+   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:valid(contract)?contract:null,
+    actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:'Planilla · '+worksheet.as_of,_worksheet:true};
+  };
+  offer=record('offer');initial=record('initial');forecast=record('updated');
+ }
  const kSnapshot=latest(records,'k_setting',date),k=latestK(records,date);
- const offerRevenue=offer?Number(offer.forecast_revenue):null,offerBudget=offer?Number(offer.total_cost):null;
- const sale=forecast?Number(forecast.forecast_revenue):initial?Number(initial.forecast_revenue):valid(contract)?contract:null;
+ const amount=value=>value===null||value===undefined?null:Number(value);
+ const offerRevenue=offer?amount(offer.forecast_revenue):null,offerBudget=offer?Number(offer.total_cost):null;
+ const sale=forecast?amount(forecast.forecast_revenue):initial?amount(initial.forecast_revenue):valid(contract)?contract:null;
  const last=forecast||initial,rawFinalCost=last?Number(last.total_cost):null;
  const finalCost=last?effectiveCost(rawFinalCost,k,isIncluded(last)):null;
  const offerMarg=calcMargin(offer,k),initialMarg=calcMargin(initial,k);
@@ -49,7 +60,7 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   gapInitial:currentMarg!==null&&initialMarg!==null?currentMarg-initialMarg:null};
 }
 function measured(row,date){const a=(row.observations||[]).filter(o=>o.date<=date&&valid(Number(o.percent))&&Number(o.percent)<=100).sort((a,b)=>a.date.localeCompare(b.date));return a.length?Number(a.at(-1).percent):null}
-function evm(plan,entries,date,approved){
+function evm(plan,entries,date,approved,actualOverride=undefined){
  plan=globalThis.TCGanttVersions?.activePlan(plan,date)||plan;
  const empty={bac:null,pv:null,ev:null,ac:null,cpi:null,spi:null,eacTrend:null,validBaseline:false};
  if(Object.hasOwn(plan||{},'reference_economic_id')&&approved?.id!==plan.reference_economic_id)return empty;
@@ -61,7 +72,7 @@ function evm(plan,entries,date,approved){
  const bac=now.reduce((n,p)=>n+byId.get(p.id),0);
  if(!positive(bac)||Math.abs(bac-Number(approved.total_cost))>.01)return empty;
  const amounts=now.map(p=>(entries||[]).filter(e=>e.kind==='actual'&&e.activity_id===p.id&&e.entry_date<=date&&valid(Number(e.amount))));
- const ac=amounts.every(v=>v.length)?(entries||[]).filter(e=>e.kind==='actual'&&e.entry_date<=date&&valid(Number(e.amount))).reduce((n,e)=>n+Number(e.amount),0):null;
+ const ac=actualOverride!==undefined?(valid(actualOverride)?actualOverride:null):amounts.every(v=>v.length)?(entries||[]).filter(e=>e.kind==='actual'&&e.entry_date<=date&&valid(Number(e.amount))).reduce((n,e)=>n+Number(e.amount),0):null;
  const values=now.map(p=>measured(p,date));
  const ev=values.every(v=>v!==null)?now.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
  const pv=plan?.baseline_at&&original.every(p=>Number.isFinite(day(p.start))&&Number.isFinite(day(p.end))&&day(p.end)>=day(p.start))
@@ -100,7 +111,7 @@ function indirectHTML(inputs,s=summary(inputs)){
  const stages=rows.map(row=>{
   if(!row.record)return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">Sin datos</p></section>';
   const values=[['Indirectos añadidos',row.included?'Incluidos de origen':!row.record?'Sin datos':s.hasK?money(row.indirect):'Sin K'],['Coste total',money(row.total)],['Beneficio',money(row.benefit)],['Margen',pct(row.margin)]];
-  const source=row.record?esc(referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(row.record.as_of):'Sin datos';
+  const source=row.record?esc(row.record._worksheet?row.record.source_note:referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(row.record.as_of):'Sin datos';
   return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">'+source+'</p><dl>'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl></section>';
  }).join('');
  return '<details id="ecIndirects" class="ec-indirects"><summary>Costes indirectos</summary><p class="ec-source">'+(s.hasK?'Factor K: '+pct(s.kPercent):'Sin factor K. No se han añadido costes indirectos.')+' · Corte: '+esc(inputs.date)+'</p><div class="ec-indirect-versions">'+stages+'</div>'+(warning?'<p class="ec-source">'+warning+'</p>':'')+'</details>';

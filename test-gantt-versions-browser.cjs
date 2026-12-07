@@ -759,34 +759,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    for(const entry of entries)await eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(entry)});
   },cutoffWork);
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
-  await page.locator('#ecDirects').click();await page.locator('#ecMarginEdit').click();
-  await page.fill('#ecMarginDate','2026-11-26');await page.fill('#ecMarginRemaining','65000');await page.fill('#ecMarginRevenue','150000');
-  assert.equal(await page.locator('#ecMarginActual').inputValue(),'40000');
-  assert((await page.locator('#ecMarginPreview').innerText()).includes('105.000,00'));
-  await page.fill('#ecMarginDate','2099-01-01');await page.selectOption('#ecMarginKind','k_setting');
-  assert(await page.locator('#ecMarginDate').isDisabled());assert(await page.locator('#ecMarginForm').evaluate(form=>form.checkValidity()),'An inactive cutoff must not block other economic forms');
-  await page.selectOption('#ecMarginKind','forecast');await page.fill('#ecMarginDate','2026-11-26');
+  await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  await page.locator('[data-sheet-date]').fill('2026-11-26');
+  await page.evaluate(()=>document.querySelectorAll('[data-sheet-row]').forEach(input=>{input.value='0';input.dispatchEvent(new Event('input',{bubbles:true}))}));
+  await page.locator('[data-sheet-column="offer"]').first().fill('90000');await page.locator('[data-sheet-column="initial"]').first().fill('94000');await page.locator('[data-sheet-column="updated"]').first().fill('105000');
+  assert.equal(await page.locator('[data-sheet-actual]').inputValue(),'40000');
+  assert((await page.locator('[data-sheet-remaining]').innerText()).includes('65.000'));
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
-   assert(await page.locator('#ecMarginForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cutoff form fits at '+width);
+   assert(await page.locator('.ec-cost-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cost worksheet fits at '+width);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Cost worksheet keeps page width at '+width);
+   await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
   }
-  await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
-  const savedForecast=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='forecast'),cutoffWork);
-  assert.equal(savedForecast.as_of,'2026-11-26');assert.equal(Number(savedForecast.actual_cost),40000);assert.equal(Number(savedForecast.total_cost),105000);assert(savedForecast.created_at);
+  await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  const savedSheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),cutoffWork);
+  assert.equal(savedSheet.as_of,'2026-11-26');assert.equal(savedSheet.worksheet_meta.actual_cost,40000);assert.equal(savedSheet.worksheet_meta.totals.updated,105000);assert.equal(savedSheet.worksheet_meta.remaining_cost,65000);assert(savedSheet.created_at);
   await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
-  await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('#ecMarginEdit').click();
-  await page.fill('#ecMarginDate','2026-11-26');await page.fill('#ecMarginRevenue','150000');await page.locator('#ecForecastByActivity').check();
-  const detailInputs=page.locator('[data-ec-forecast-id]'),detailCount=await detailInputs.count();
-  for(let i=0;i<detailCount;i++)await detailInputs.nth(i).fill(i===0?'65000':'0');
-  assert.equal(await page.locator('#ecMarginRemaining').inputValue(),'65000');
-  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#ecMarginForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Activity forecast fits at '+width)}
-  await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
-  const detailedForecast=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(r=>r.activity_costs.length),cutoffWork);
-  assert(detailedForecast.activity_costs.length>1);assert.equal(Number(detailedForecast.total_cost),105000);assert.equal(detailedForecast.activity_costs.reduce((n,r)=>n+r.amount,0),105000);
-  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.locator('.ec-forecast-table').waitFor();
-  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Activity detail scroll remains inside its table at '+width)}
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  const importName=await page.locator('.ec-sheet-table tbody th').first().innerText();
+  const beforeImport=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork);
+  await page.locator('[data-sheet-import]').click();
+  await page.locator('[data-sheet-file]').setInputFiles({name:'planilla-costes.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Oferta;Plan inicial;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;99000\nTotal;90000;94000;99000\n')});
+  await page.locator('[data-import-apply]:not([disabled])').waitFor();
+  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Worksheet import preview fits at '+width)}
+  await page.locator('[data-import-apply]').click();await page.locator('#taskDialog').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork),beforeImport,'Import only changes the draft');
+  await page.selectOption('[data-sheet-mode]','manual');await page.locator('[data-sheet-date]').fill('2026-11-24');await page.locator('[data-sheet-actual]').fill('63500');
+  assert((await page.locator('[data-sheet-remaining]').innerText()).includes('35.500'));
+  await page.locator('[data-sheet-column="updated"]').first().fill('60000');await page.locator('[data-sheet-save]').click();assert((await page.locator('[data-sheet-status]').innerText()).includes('menor'));
+  await page.locator('[data-sheet-column="updated"]').first().fill('99000');await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  const sheets=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).filter(r=>r.snapshot_type==='worksheet'),cutoffWork);
+  assert.equal(sheets.length,2);assert.equal(sheets[0].worksheet_meta.actual_cost,63500);assert.equal(sheets[0].worksheet_meta.remaining_cost,35500);assert.equal(sheets[0].worksheet_meta.totals.updated,99000);assert.equal(sheets[1].worksheet_meta.totals.updated,105000,'Earlier revision preserved');
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
+  const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,45000,'Manual checkpoint never duplicates actual ledger expenses');
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();

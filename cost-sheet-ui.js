@@ -1,0 +1,127 @@
+/* One editable worksheet; writes only an explicitly submitted immutable revision. */
+(function(root){'use strict';
+const model=root.TCCostSheet,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),labels={offer:'Oferta',initial:'Plan inicial',updated:'Plan actualizado'};
+const euro=n=>n===null||n===undefined?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n)+' €';
+const rpc=async(name,payload)=>eliteRequest('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(payload)});
+async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},onDirty=()=>{}}){
+ const token=crypto.randomUUID();host.dataset.sheetToken=token;
+ const live=()=>host.isConnected&&host.dataset.sheetToken===token&&guard();
+ host.innerHTML='<p role="status">Cargando costes…</p>';
+ try{
+  const before=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
+  const [plans,entries,records]=await Promise.all([readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(workId)),readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(workId)+'&order=entry_date.asc,id.asc'),readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(workId)+'&order=as_of.asc,created_at.asc')]);
+  if(!live())return;
+  if(plans.length>1||[...plans,...entries,...records].some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('No se pudieron verificar los datos de esta obra.');
+  const after=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
+  if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Los datos cambiaron durante la carga. Vuelve a cargar.');
+  const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),busy:false};
+  render();
+  function render(){
+   if(!live())return;
+   host.innerHTML=`<form class="ec-cost-sheet" novalidate><fieldset class="ec-sheet-fields"><legend class="sr-only">Planilla de costes directos</legend><div class="ec-sheet-top"><label>Fecha de corte<input data-sheet-date type="date" min="1900-01-01" max="${esc(date)}" value="${esc(state.date)}" required></label><div><span class="ec-sheet-label">Precio de venta</span><strong data-sheet-sale></strong></div></div><div class="ec-sheet-tools"><button type="button" class="light" data-sheet-import>Importar Excel/PDF</button>${model.leaves(plan.phases).length?'':'<button type="button" class="light" data-sheet-add>+ Partida</button>'}</div><div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th>Partida</th>${model.columns.map(k=>'<th>'+labels[k]+'</th>').join('')}</tr></thead><tbody>${state.input.rows.map((r,i)=>`<tr><th scope="row">${r.activity_id?esc(r.name):`<input data-sheet-name="${i}" aria-label="Nombre de partida ${i+1}" maxlength="500" value="${esc(r.name)}">${state.input.rows.length>1?`<button type="button" class="ec-sheet-remove" data-sheet-remove="${i}">Quitar</button>`:''}`}</th>${model.columns.map(k=>`<td><input data-sheet-row="${i}" data-sheet-column="${k}" type="text" inputmode="decimal" aria-label="${labels[k]} · ${esc(r.name)}" value="${r[k]===null?'':esc(r[k])}" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr><th>Total</th>${model.columns.map(k=>'<td data-sheet-total="'+k+'"></td>').join('')}</tr></tfoot></table></div><div class="ec-sheet-actual"><label>Coste real acumulado<select data-sheet-mode><option value="records"${state.input.actual_mode==='records'?' selected':''}>De los registros al corte</option><option value="manual"${state.input.actual_mode==='manual'?' selected':''}>Acumulado manual al corte</option></select></label><label>Real acumulado (€)<input data-sheet-actual type="text" inputmode="decimal" autocomplete="off"></label><div><span class="ec-sheet-label">Pendiente estimado</span><strong data-sheet-remaining></strong></div></div>${prepared.warnings.length?'<p class="small">'+prepared.warnings.map(esc).join(' ')+'</p>':''}<p class="status err" data-sheet-status role="status" aria-live="polite"></p><button class="dark" data-sheet-save type="submit">Guardar</button></fieldset></form><details class="ec-sheet-history"><summary>Historial de costes</summary>${historyHTML(records)}</details>`;
+   const form=host.querySelector('form'),find=s=>form.querySelector(s);
+   const dirty=()=>{state.operation=crypto.randomUUID();onDirty()};
+   form.querySelectorAll('[data-sheet-row]').forEach(input=>input.oninput=()=>{dirty();state.input.rows[+input.dataset.sheetRow][input.dataset.sheetColumn]=input.value.trim().replace(',','.');recalculate()});
+   form.querySelectorAll('[data-sheet-name]').forEach(input=>input.oninput=()=>{dirty();state.input.rows[+input.dataset.sheetName].name=input.value});
+   form.querySelectorAll('[data-sheet-remove]').forEach(button=>button.onclick=()=>{if(state.busy)return;state.input.rows.splice(+button.dataset.sheetRemove,1);dirty();render()});
+   if(find('[data-sheet-add]'))find('[data-sheet-add]').onclick=()=>{if(state.busy||state.input.rows.length>=200)return;state.input.rows.push({id:'custom:'+crypto.randomUUID(),activity_id:null,name:'Nueva partida',offer:null,initial:null,updated:null});dirty();render()};
+   find('[data-sheet-date]').onchange=event=>{dirty();if(state.input.actual_mode==='manual'&&state.date!==event.target.value)state.input.manual_actual=null;state.date=event.target.value;syncActual();recalculate()};
+   find('[data-sheet-mode]').onchange=event=>{dirty();state.input.actual_mode=event.target.value;state.input.manual_actual=null;syncActual();recalculate()};
+   find('[data-sheet-actual]').oninput=event=>{dirty();state.input.manual_actual=event.target.value.trim().replace(',','.');recalculate()};
+   find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){state.input=input;dirty();render()}}})};
+   form.onsubmit=save;syncActual();recalculate();bindHistory(host,records);
+   function syncActual(){const el=find('[data-sheet-actual]');el.readOnly=state.input.actual_mode==='records';el.value=state.input.actual_mode==='manual'?(state.input.manual_actual??''):''}
+   function recalculate(){
+    if(!live())return;
+    try{const values=model.calculation(state.input,entries,state.date);for(const k of model.columns)find('[data-sheet-total="'+k+'"]').textContent=euro(values.totals[k]);find('[data-sheet-sale]').textContent=euro(values.sale_total);find('[data-sheet-remaining]').textContent=euro(values.remaining_cost);if(state.input.actual_mode==='records')find('[data-sheet-actual]').value=values.actual_cost??'';find('[data-sheet-status]').textContent=''}catch(e){for(const k of model.columns)find('[data-sheet-total="'+k+'"]').textContent='';find('[data-sheet-remaining]').textContent='';find('[data-sheet-status]').textContent=e.message}
+   }
+   async function save(event){
+    event.preventDefault();if(!live()||state.busy)return;
+    let input;try{
+     if(!/^\d{4}-\d{2}-\d{2}$/.test(state.date)||state.date>date||state.date<'1900-01-01'||!Number.isFinite(Date.parse(state.date+'T00:00:00Z'))||new Date(state.date+'T00:00:00Z').toISOString().slice(0,10)!==state.date)throw Error('Revisa la fecha de corte.');
+     input=JSON.parse(JSON.stringify(state.input));for(const row of input.rows)for(const k of model.columns)row[k]=model.number(row[k]);input.manual_actual=model.number(input.manual_actual);model.validate(input);model.calculation(input,entries,state.date);
+    }catch(e){find('[data-sheet-status]').textContent=e.message;return}
+    state.busy=true;onBusy(true);find('fieldset').disabled=true;find('[data-sheet-status]').textContent='Guardando…';
+    try{
+     const saved=await rpc('tc_save_cost_sheet',{operation_id:state.operation,target_work:workId,cutoff:state.date,expected_context:state.context,sheet_input:input});if(!live())return;
+     if(!saved||saved.id!==state.operation||saved.work_id!==workId||saved.user_id!==owner||saved.as_of!==state.date||JSON.stringify(saved.worksheet_meta?.input)!==JSON.stringify(input)){
+      // jsonb key order differs from JavaScript; compare the canonical shape below.
+      if(!saved||saved.id!==state.operation||saved.work_id!==workId||saved.user_id!==owner||saved.as_of!==state.date||!sameInput(saved.worksheet_meta?.input,input))throw Error('No se confirmó el guardado. Reintenta sin cambiar los datos.');
+     }
+     const verified=await readAll('tc_cost_forecast_snapshots','id=eq.'+encodeURIComponent(state.operation)+'&work_id=eq.'+encodeURIComponent(workId));if(!live())return;
+     if(verified.length!==1||verified[0].user_id!==owner||verified[0].snapshot_type!=='worksheet'||!sameInput(verified[0].worksheet_meta?.input,input))throw Error('No se verificó la lectura posterior. Reintenta sin cambiar los datos.');
+     await onSaved(verified[0]);
+    }catch(e){if(live())find('[data-sheet-status]').textContent=e.message}
+    finally{state.busy=false;onBusy(false);if(live())find('fieldset').disabled=false}
+   }
+  }
+ }catch(error){if(live()){host.innerHTML='<p class="status err" role="alert">'+esc(error.message)+'</p><button class="light" type="button">Reintentar</button>';host.querySelector('button').onclick=()=>mount(host,{workId,owner,date,guard,onSaved,onBusy,onDirty})}}
+}
+function sameInput(a,b){if(!a||!b)return false;const normalize=x=>({rows:x.rows?.map(r=>({id:r.id,activity_id:r.activity_id,name:r.name,offer:r.offer,initial:r.initial,updated:r.updated})),actual_mode:x.actual_mode,manual_actual:x.manual_actual,includes_indirect:model.columns.map(k=>x.includes_indirect?.[k])});return JSON.stringify(normalize(a))===JSON.stringify(normalize(b))}
+function historyTable(r){return `<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th>Partida</th>${model.columns.map(k=>'<th>'+labels[k]+'</th>').join('')}</tr></thead><tbody>${r.worksheet_meta.input.rows.map(row=>'<tr><th>'+esc(row.name)+'</th>'+model.columns.map(k=>'<td>'+esc(euro(row[k]))+'</td>').join('')+'</tr>').join('')}</tbody></table></div><p class="small">Real acumulado: ${esc(euro(r.worksheet_meta.actual_cost))} · Pendiente: ${esc(euro(r.worksheet_meta.remaining_cost))}</p>`}
+function historyHTML(records,limit=20){const rows=model.history(records);if(!rows.length)return '<p class="small">Sin guardados de la planilla. Los registros anteriores se conservan en el historial económico.</p>';return rows.slice(0,limit).map(r=>`<details data-sheet-history-id="${esc(r.id)}"><summary>${esc(r.as_of)} · ${esc(new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'}).format(new Date(r.created_at)))}</summary><div></div></details>`).join('')+(rows.length>limit?'<button type="button" class="light" data-sheet-history-more>Mostrar anteriores</button>':'')}
+function bindHistory(host,records,limit=20){const container=host.querySelector('.ec-sheet-history');container.querySelectorAll('[data-sheet-history-id]').forEach(fold=>fold.ontoggle=()=>{if(fold.open){const row=records.find(r=>r.id===fold.dataset.sheetHistoryId);if(row)fold.lastElementChild.innerHTML=historyTable(row);fold.ontoggle=null}});const more=container.querySelector('[data-sheet-history-more]');if(more)more.onclick=()=>{container.innerHTML='<summary>Historial de costes</summary>'+historyHTML(records,limit+20);bindHistory(host,records,limit+20)}}
+
+function importDialog(input,{live,allowNew,apply}){
+ const library=root.TCEconomicImport;
+ const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
+ const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
+ const find=s=>dialog.querySelector(s),status=find('[data-import-status]'),preview=find('[data-import-preview]'),options=find('[data-import-options]'),button=find('[data-import-apply]');
+ let tables=[],source=null,mapping=null,header=0,candidates=[],ticket=0;
+ find('#closeTask').onclick=()=>{if(active())closeTaskDialog()};
+ find('[data-sheet-file]').onchange=async event=>{
+  const request=++ticket,file=event.target.files?.[0];tables=[];source=null;preview.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
+  try{
+   if(file.name.toLowerCase().endsWith('.pdf')&&!confirm('Se cargará PDF.js desde cdnjs para leer el PDF en este navegador. El archivo no se sube. ¿Continuar?'))return;
+   status.textContent='Leyendo archivo…';
+   const loaded=await library.readTables(file,true);if(!active()||request!==ticket)return;
+   tables=loaded;if(!tables.length)throw Error('No se encontraron tablas.');
+   options.innerHTML='<label>Hoja o tabla<select data-import-table>'+tables.map((table,i)=>'<option value="'+i+'">'+esc(table.label)+'</option>').join('')+'</select></label><div data-import-mapping></div>';
+   find('[data-import-table]').onchange=()=>selectTable(+find('[data-import-table]').value);selectTable(0);
+  }catch(e){if(active()&&request===ticket)status.textContent=e.message}
+ };
+ function selectTable(index){
+  source=tables[index].rows;header=source.findIndex((row,i)=>i<12&&row.some(cell=>/(partida|descripcion|actividad|concepto)/.test(library.key(cell))));
+  const cells=source[Math.max(0,header)]||[],names=cells.map((cell,i)=>library.key(cell)||'columna '+(i+1));
+  mapping={name:names.findIndex(v=>/(partida|descripcion|actividad|concepto)/.test(v)),offer:names.findIndex(v=>/(oferta|contractual)/.test(v)),initial:names.findIndex(v=>/(plan inicial|planificacion inicial|coste planificado|planificado)/.test(v)),updated:names.findIndex(v=>/(actualizado|prevision|previsto actualizado)/.test(v))};
+  find('[data-import-mapping]').innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label>'+['name',...model.columns].map(k=>'<label>'+({name:'Partida',...labels})[k]+'<select data-import-col="'+k+'"><option value="-1">Sin columna</option>'+cells.map((c,i)=>'<option value="'+i+'"'+(mapping[k]===i?' selected':'')+'>'+esc(c||'Columna '+(i+1))+'</option>').join('')+'</select></label>').join('');
+  find('[data-import-header]').onchange=()=>{header=+find('[data-import-header]').value-1;buildPreview()};
+  dialog.querySelectorAll('[data-import-col]').forEach(select=>select.onchange=()=>{mapping[select.dataset.importCol]=+select.value;buildPreview()});buildPreview();
+ }
+ function buildPreview(){
+  if(!active())return;button.disabled=true;preview.innerHTML='';candidates=[];
+  const assigned=model.columns.filter(k=>mapping[k]>=0),indexes=['name',...assigned].map(k=>mapping[k]);
+  if(mapping.name<0||!assigned.length){status.textContent='Elige la columna de partida y al menos una columna de costes.';return}
+  if(new Set(indexes).size!==indexes.length){status.textContent='Una columna del archivo no puede representar dos datos diferentes.';return}
+  if(!Number.isInteger(header)||header< -1||header>=source.length){status.textContent='Revisa la fila de encabezados.';return}
+  const names=new Map();for(const row of input.rows){const key=library.key(row.name);names.set(key,names.has(key)?null:row.id)}
+  let invalid=0;
+  for(const row of source.slice(header+1)){
+   const name=String(row[mapping.name]??'').trim();if(!name||/^(total|subtotal|iva|base imponible|suma)( |$)/.test(library.key(name)))continue;
+   const values=Object.fromEntries(model.columns.map(k=>[k,mapping[k]<0?null:library.number(row[mapping[k]])]));
+   if(assigned.some(k=>String(row[mapping[k]]??'').trim()&&values[k]===null)){invalid++;continue}
+   if(assigned.every(k=>values[k]===null))continue;
+   candidates.push({name,values,target:names.get(library.key(name))||(allowNew?'__new__':'')});
+  }
+  if(invalid){status.textContent='Hay '+invalid+' filas con importes no interpretables. Corrige el archivo o las columnas antes de aplicar.';return}
+  if(!candidates.length||candidates.length>200){status.textContent='Se necesitan entre una y 200 partidas interpretables.';return}
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th>Asignar partida</th>'+model.columns.map(k=>'<th>'+labels[k]+'</th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+input.rows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.name)+'</option>').join('')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;checkTargets()});checkTargets();
+ }
+ function result(){
+  const draft=JSON.parse(JSON.stringify(input)),used=new Set();
+  draft.rows=draft.rows.filter(row=>!(row.id==='custom:whole-work'&&row.name==='Obra completa'&&model.columns.every(k=>row[k]===null)&&!candidates.some(c=>c.target===row.id)));
+  for(const candidate of candidates){
+   if(!candidate.target)throw Error('Asigna todas las partidas antes de aplicar.');
+   let target=draft.rows.find(row=>row.id===candidate.target);
+   if(candidate.target==='__new__'&&allowNew){target={id:'custom:'+crypto.randomUUID(),activity_id:null,name:candidate.name,offer:null,initial:null,updated:null};draft.rows.push(target)}
+   if(!target)throw Error('Partida no disponible.');
+   for(const k of model.columns)if(candidate.values[k]!==null){const key=target.id+'|'+k;if(used.has(key))throw Error('Hay importes duplicados para una misma partida y columna.');used.add(key);target[k]=candidate.values[k]}
+  }
+  if(draft.rows.length>200)throw Error('La planilla supera las 200 partidas.');return model.validate(draft);
+ }
+ function checkTargets(){try{result();status.textContent='Vista previa: '+candidates.length+' partidas. Los espacios vacíos conservan el valor de la planilla.';button.disabled=false}catch(e){status.textContent=e.message;button.disabled=true}}
+ button.onclick=()=>{if(!active()||button.disabled)return;try{const draft=result();apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
+}
+root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog};
+})(window);
