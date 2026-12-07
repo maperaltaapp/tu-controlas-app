@@ -278,9 +278,19 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  <p class="ec-source">Corte: ${escape(workDateLabel(date))} · ${final!==null?'Cierre previsto: '+escape(workDateLabel(end))+' · '+euro(final)+(projection.points.length?' · Reparto por calendario de partidas':' · Sin reparto intermedio verificable'):!scope.allowSchedule?'Calendario no comparable con la previsión guardada':'Sin previsión de coste con fecha de fin'}</p>
  ${estimate?`<p class="ec-source"><i class="ec-color-orange ec-trend-key"></i> Tendencia CPI · ${euro(estimate.total)} al ${escape(workDateLabel(estimate.end))} · Trayectoria orientativa</p>`:''}</section>`;
 }
+function comparisonValue(value,format){
+ if(value===null)return '<b>—</b>';
+ const exact=format(value),match=exact.match(/^(.*?)\s*([€%])$/);
+ if(!match)return '<b>'+escape(exact)+'</b>';
+ const compact=match[2]==='€'&&Math.abs(value)>=1e6
+  ?new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(value):null;
+ return '<b aria-label="'+escape(exact)+'" title="'+escape(exact)+'"><span aria-hidden="true" class="ec-bar-number'+(compact?' ec-bar-number-full':'')+'">'+escape(match[1])+'</span>'+
+  (compact?'<span class="ec-bar-number ec-bar-number-compact" aria-hidden="true">'+escape(compact)+'</span>':'')+
+  '<span class="ec-bar-unit" aria-hidden="true"> '+escape(match[2])+'</span></b>';
+}
 function comparison(title,values,format){
  const min=Math.min(0,...values.filter(Number.isFinite)),max=Math.max(0,...values.filter(Number.isFinite)),span=max-min||1,base=-min/span*100;
- return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div><b>${v===null?'—':format(v)}</b><div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan inicial','Plan actualizado'][i]}</small></div>`).join('')}</div></section>`;
+ return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div>${comparisonValue(v,format)}<div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan inicial','Plan actualizado'][i]}</small></div>`).join('')}</div></section>`;
 }
 function progressCard(data,chart=curve(data.plan,data.date)){
  const {plan,date}=data,actual=physical(plan,date),target=planned(plan,date),delta=actual===null||target===null?null:actual-target;

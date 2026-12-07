@@ -735,6 +735,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).endsWith(' 0'),'Trend reaches 100% on the estimated date');
   await page.getByText('Tendencia CPI · 113.264 € al 07/12/2026 · Trayectoria orientativa',{exact:true}).waitFor();
   assert.equal(await page.locator('.ec-cost path[stroke="#bf610f"]').count(),1,'CPI uses the physical finish but does not replace the violet plan');
+  for(const width of [320,360,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const figures=await page.locator('.compare-pair').evaluate(pair=>{
+    const [left,right]=[...pair.children].map(c=>c.getBoundingClientRect());
+    const numbers=[...pair.querySelectorAll('.ec-bar-number')].filter(s=>s.getClientRects().length);
+    const fit=numbers.every(s=>{const column=s.closest('.compare-bars>div').getBoundingClientRect(),r=s.getBoundingClientRect();return r.left>=column.left-1&&r.right<=column.right+1;});
+    return {together:Math.abs(left.top-right.top)<=1,fit,labels:[...pair.querySelectorAll('b[aria-label]')].map(e=>e.getAttribute('aria-label'))};
+   });
+   assert(figures.together&&figures.fit,'The two charts and all numbers fit at '+width+'px');
+   assert(figures.labels.some(s=>s.includes('90.000')&&s.endsWith('€')),'The full declared amount remains available');
+  }
   await page.locator('#ecForecast>summary').click();
   await page.locator('#ecForecast .ec-forecast-detail').waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
