@@ -81,17 +81,34 @@ const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-E
 function approximatePlan(points){
  const values=points.filter(p=>Number.isFinite(p.planned));
  if(values.length<3)return values;
- const radius=Math.min(30,Math.max(2,Math.round(values.length/10)));
- const smoothed=values.map((p,i)=>{
-  let sum=0,weight=0;
-  for(let offset=-radius;offset<=radius;offset++){
-   const k=radius+1-Math.abs(offset);
-   sum+=values[Math.max(0,Math.min(values.length-1,i+offset))].planned*k;weight+=k;
+ // Anchor both sides of each measured plateau before smoothing the working spans.
+ const anchors=[0];
+ for(let i=1;i<values.length;i++)if(values[i].planned===values[i-1].planned){
+  if(anchors.at(-1)!==i-1)anchors.push(i-1);
+  anchors.push(i);
+ }
+ if(anchors.at(-1)!==values.length-1)anchors.push(values.length-1);
+ const out=values.slice();
+ for(let segment=1;segment<anchors.length;segment++){
+  const start=anchors[segment-1],end=anchors[segment];
+  if(end-start<2)continue;
+  const radius=Math.min(30,Math.max(2,Math.round((end-start+1)/10)));
+  const filtered=i=>{
+   let sum=0,weight=0;
+   for(let offset=-radius;offset<=radius;offset++){
+    const k=radius+1-Math.abs(offset);
+    sum+=values[Math.max(start,Math.min(end,i+offset))].planned*k;weight+=k;
+   }
+   return sum/weight;
+  };
+  const first=values[start].planned,last=values[end].planned,lo=filtered(start),span=filtered(end)-lo;
+  if(span<=0)continue;
+  for(let i=start+1;i<end;i++){
+   const planned=first+(filtered(i)-lo)/span*(last-first);
+   out[i]={...values[i],planned};
   }
-  return {...p,planned:sum/weight};
- });
- const first=values[0].planned,last=values.at(-1).planned,lo=smoothed[0].planned,span=smoothed.at(-1).planned-lo;
- return smoothed.map(p=>({...p,planned:span>0?first+(p.planned-lo)/span*(last-first):p.planned}));
+ }
+ return out;
 }
 // Distribute future direct cost only when all remaining cents can be reconciled.
 function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){

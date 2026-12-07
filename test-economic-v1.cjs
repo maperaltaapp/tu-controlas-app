@@ -21,6 +21,13 @@ assert.equal(JSON.stringify(costPoints),snapshot,'The visual approximation prese
 assert.equal(rounded[0].planned,0);assert.equal(rounded.at(-1).planned,100);
 assert(rounded.every((p,i)=>!i||p.planned>=rounded[i-1].planned),'Cumulative planned costs remain monotone');
 assert(rounded.some((p,i)=>p.planned!==costPoints[i].planned),'Approximation smooths corners between planned costs');
+const pause=[0,5,50,50,50,75,82,100,100].map((planned,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),planned}));
+const visualPause=E.approximatePlan(pause);
+assert.deepEqual(visualPause.slice(2,5).map(x=>x.planned),[50,50,50],'Nonworking days are not filled with invented progress');
+assert.equal(visualPause[1].date,pause[1].date);
+assert.equal(visualPause[0].planned,0);assert.equal(visualPause.at(-1).planned,100);
+assert(visualPause.every((x,i)=>!i||x.planned>=visualPause[i-1].planned));
+assert.notEqual(visualPause[1].planned,pause[1].planned,'Working intervals are still smoothed');
 const svg=E.graph(chart);
 assert.match(svg,/aria-label="Curva de avance previsto y real/);
 assert.match(svg,/stroke="#246c9e"/);assert.match(svg,/fill="#16835d"/);
