@@ -289,3 +289,13 @@ body .tc-nav button{border-radius:6px!important;font-size:12px}
 
 .tc-beta-version{margin-top:20px;padding-top:12px;border-top:1px solid var(--line)}
 #app #tcBetaDetails{width:100%;min-height:110px;margin-top:8px;font-size:12px}
+
+/* Dialogs use the visible viewport; scoped rules preserve the application header. */
+dialog.task-dialog{box-sizing:border-box;min-inline-size:0;max-inline-size:calc(100vw - 24px);max-block-size:calc(var(--tc-dialog-height,100dvh) - 24px);overflow:auto;overscroll-behavior:contain;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.task-dialog :is(form,fieldset,label,.form-pair>*,.top>h2){min-width:0}
+.task-dialog :is(input,select,textarea){box-sizing:border-box;max-width:100%}
+.task-dialog .top{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:8px;background:#fff;padding-block:6px}
+.task-dialog .top h2{flex:1;margin:0;overflow-wrap:anywhere}
+.task-dialog .top button{flex:none;min-width:36px;min-height:36px}
+.task-dialog .ec-weight-actions,.task-dialog form>button.dark{position:sticky;bottom:0;z-index:3}
+.task-dialog .ec-weight-actions{background:#fff;padding-block:8px}

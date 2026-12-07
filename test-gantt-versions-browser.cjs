@@ -10,6 +10,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
   const page=await browser.newPage({viewport:{width:1366,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
+  await page.addInitScript(()=>{
+   window.qaDialogChecks=[];
+   const check=()=>requestAnimationFrame(()=>{
+    const dialog=document.querySelector('#taskDialog[open]');if(!dialog?.isConnected)return;
+    const rect=dialog.getBoundingClientRect(),form=dialog.querySelector('form')?.id||dialog.querySelector('h2')?.textContent||'dialog';
+    if(window.qaDialogChecks.length<2000)window.qaDialogChecks.push({form,width:innerWidth,height:innerHeight,outside:Math.max(0,-rect.left,rect.right-innerWidth,-rect.top,rect.bottom-innerHeight),overflow:dialog.scrollWidth-dialog.clientWidth});
+   });
+   new MutationObserver(check).observe(document,{childList:true,subtree:true});
+   addEventListener('resize',check);
+  });
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
   const menus=await page.evaluate(()=>{
@@ -686,6 +696,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.locator('.ec-forecast-table').waitFor();
   for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Activity detail scroll remains inside its table at '+width)}
 
+
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecWeightsEdit').click();await page.locator('#ecWeightsForm').waitFor();
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const fit=await page.locator('#ecWeightsForm').evaluate(form=>{
+    const scroller=form.querySelector('.ec-table-scroll'),table=scroller.querySelector('table'),columns=[...table.querySelectorAll('thead th')],right=columns.at(-1).getBoundingClientRect().right;
+    return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width};
+   });
+   assert.equal(fit.columns,3);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);
+  }
+  await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
+  assert(await page.locator('#taskDialog').evaluate(el=>el.getBoundingClientRect().height<=innerHeight-20),'Dialog stays inside reduced viewport');
+  await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
+  const metrics=await page.evaluate(()=>window.qaDialogChecks);
+  for(const name of ['gActivityForm','dailyForm','tcTermsForm','ecMarginForm','ecWeightsForm'])assert(metrics.some(m=>m.form===name),'Missing dialog audit for '+name);
+  assert.deepEqual(metrics.filter(m=>m.outside>2||m.overflow>2),[],'Observed dialogs must not overflow the viewport horizontally');
+  console.log('PASS dialogs: '+new Set(metrics.map(m=>m.form)).size+' forms observed, weight columns visible at 320/390/1366 px, reduced viewport and unchanged global header.');
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
