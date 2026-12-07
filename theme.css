@@ -299,3 +299,22 @@ dialog.task-dialog{box-sizing:border-box;min-inline-size:0;max-inline-size:calc(
 .task-dialog .top button{flex:none;min-width:36px;min-height:36px}
 .task-dialog .ec-weight-actions,.task-dialog form>button.dark{position:sticky;bottom:0;z-index:3}
 .task-dialog .ec-weight-actions{background:#fff;padding-block:8px}
+
+/* Approved compact report history: three real-data columns at every width. */
+.tc-parts-history .tc-filter-bar{display:flex;flex-wrap:wrap;gap:6px}
+.tc-parts-history .tc-filter-bar>*{min-width:0;max-width:100%;flex:1 1 130px}
+.tc-parts-history .tc-filter-bar .tc-search{flex:2 1 180px}
+.tc-parts-history .tc-report-table{border-collapse:collapse;table-layout:fixed;width:100%;min-width:0}
+.tc-parts-history .tc-report-table th,.tc-parts-history .tc-report-table td{box-sizing:border-box;padding:9px 6px;border-bottom:1px solid #dfe5ec;vertical-align:top;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.tc-parts-history .tc-report-table th{background:#f3f5f8;color:#34465e;font-weight:600}
+.tc-parts-history .tc-report-table th:first-child{width:72px}
+.tc-parts-history .tc-report-table th:last-child{width:34%}
+.tc-parts-history .tc-report-table time{white-space:nowrap;font-size:12px}
+.tc-parts-history .tc-report-table tbody tr[data-report-id]{cursor:pointer}
+.tc-parts-history .tc-report-table tbody tr[data-report-id]:is(:focus-visible,:hover){background:#f0f4f9;outline:2px solid #315d8b;outline-offset:-2px}
+.tc-parts-history .tc-report-work,.tc-parts-history .tc-report-resources small{display:block}
+.tc-parts-history .tc-report-work{margin-bottom:3px}
+.tc-parts-history .tc-report-resources{font-size:12px}
+.tc-parts-history .tc-report-resources>div+div{margin-top:5px}
+.tc-parts-history .tc-report-resources small{color:#607086}
+@media(max-width:420px){.tc-parts-history .tc-report-table th,.tc-parts-history .tc-report-table td{padding:7px 4px}.tc-parts-history .tc-report-table th:first-child{width:65px}}
