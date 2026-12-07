@@ -92,6 +92,56 @@ function approximatePlan(points){
  const first=values[0].planned,last=values.at(-1).planned,lo=smoothed[0].planned,span=smoothed.at(-1).planned-lo;
  return smoothed.map(p=>({...p,planned:span>0?first+(p.planned-lo)/span*(last-first):p.planned}));
 }
+// Distribute future direct cost only when all remaining cents can be reconciled.
+function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){
+ const cents=n=>n===null||n===undefined||n===''||!VALID(Number(n))?null:Math.round(Number(n)*100);
+ const rows=leaves(plan.phases||[]),byId=new Map(rows.map(row=>[row.id,row]));
+ const end=rows.map(row=>row.end).filter(d=>Number.isFinite(day(d))).sort().at(-1);
+ const ac=cents(actual),total=cents(forecast?.total_cost);
+ if(!end||end<=date||total===null||ac!==null&&total<ac)return null;
+ const result={end,total:total/100,points:[]};
+ if(ac===null)return result;
+ const remaining=total-ac;
+ let lines=forecast.activity_costs||[];
+ if(worksheet){
+  const input=worksheet.worksheet_meta.input;
+  if(input.actual_mode!=='records')return result;
+  const spent=new Map();
+  for(const entry of entries){
+   if(entry.kind!=='actual'||entry.entry_date>date)continue;
+   const amount=cents(entry.amount);
+   if(amount===null)return result;
+   spent.set(entry.activity_id??null,(spent.get(entry.activity_id??null)||0)+amount);
+  }
+  if(spent.has(null)||[...spent.keys()].some(id=>!byId.has(id))||[...spent.values()].reduce((a,b)=>a+b,0)!==ac)return result;
+  lines=input.rows.map(row=>{
+   const value=cents(row.updated),cost=spent.get(row.activity_id)||0;
+   return {activity_id:row.activity_id,remaining_cost:value===null||value<cost?null:(value-cost)/100};
+  });
+ }else if(cents(forecast.actual_cost)!==ac||cents(forecast.remaining_cost)!==remaining)return result;
+ const from=day(date),finish=day(end);
+ if(!Number.isFinite(from)||finish-from>3660||!lines.length)return result;
+ const seen=new Set(),balance=[];
+ let assigned=0;
+ for(const line of lines){
+  const amount=cents(line.remaining_cost),row=byId.get(line.activity_id);
+  if(amount===null||seen.has(line.activity_id))return result;
+  seen.add(line.activity_id);
+  if(!amount)continue;
+  if(!row||!Number.isFinite(day(row.start))||!Number.isFinite(day(row.end))||row.end<=date||row.end<row.start)return result;
+  balance.push({start:iso(Math.max(from+1,day(row.start))),end:row.end,amount});
+  assigned+=amount;
+ }
+ if(assigned!==remaining)return result;
+ const fraction=scheduleFraction(plan.working_calendar,balance);
+ if(balance.some(row=>!Number.isFinite(fraction(row,row.start))))return result;
+ result.points.push({date,value:ac/100});
+ for(let n=from+1;n<=finish;n++){
+  const d=iso(n),cost=balance.reduce((sum,row)=>sum+row.amount*fraction(row,d),0);
+  result.points.push({date:d,value:(ac+Math.round(cost))/100});
+ }
+ return result;
+}
 function graph(data,amountScale=null){
  const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
@@ -127,17 +177,18 @@ function graph(data,amountScale=null){
  for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
   svg+=`<path d="${path(kind,kind==='planned'?approximatePlan(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
+ if(data.updated?.length)svg+=`<path data-series="updated" d="${path('updated',data.updated)}" stroke="#7540a5" fill="none" stroke-width="2.4" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
  if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
  svg+='</svg>';
  for(const p of points){
-  for(const [key,color] of [['real','#16835d'],['forecast','#bf610f']]){
+  for(const [key,color] of [['real','#16835d'],['forecast','#7540a5']]){
    if(!Number.isFinite(p[key]))continue;
    svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${color}"><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}</title></circle>`;
   }
  }
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan};
+if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan,costProjection};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o pesos');
@@ -167,8 +218,9 @@ function costCard(data,margin){
   for(const snapshot of [...root.TCCostSheet.history(forecasts,date)].reverse())if(snapshot.worksheet_meta.input.actual_mode==='manual'&&snapshot.worksheet_meta.actual_cost!==null)checkpoints.set(snapshot.as_of,snapshot.worksheet_meta.actual_cost);
   let previous=0;for(const [cut,value] of [...checkpoints].sort((a,b)=>a[0].localeCompare(b[0]))){actual.set(cut,value-previous);previous=value}
  }
- const end=leaves(plan.phases||[]).map(row=>row.end).sort().at(-1);
- const final=end>date&&margin.forecast?Number(margin.forecast.total_cost):null;
+ const realAtCut=actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
+ const projection=costProjection({plan,date,actual:realAtCut,forecast:margin.forecast,worksheet:data.worksheet,entries});
+ const end=projection?.end,final=projection?.total??null;
  const dates=new Set([...actual.keys(),date]);
  if(final!==null)dates.add(end);
  if(hasPlan){
@@ -183,11 +235,14 @@ function costCard(data,margin){
  });
  const max=Math.max(1,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite));
  const scale=n=>Number.isFinite(n)?n/max*100:null;
- const chart=hasPlan||actual.size||final!==null?graph({points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),trend:[]},max):'';
+ const chart=hasPlan||actual.size||final!==null?graph({
+  points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),
+  updated:projection?.points.map(p=>({date:p.date,updated:scale(p.value)})),trend:[]
+ },max):'';
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
  <dl class="ec-lead-values"><div><dt>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'Real acumulado manual':'Real registrado'}</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
- ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
- <p class="ec-source">${final!==null?'Previsión a '+workDateLabel(end)+' · '+euro(final)+' · Sin reparto intermedio':'Sin previsión de coste con fecha de fin'}</p></section>`;
+ ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}${final!==null?'<span><i class="ec-color-violet"></i>Plan actualizado</span>':''}</div>
+ <p class="ec-source">Corte: ${escape(workDateLabel(date))} · ${final!==null?'Cierre previsto: '+escape(workDateLabel(end))+' · '+euro(final)+(projection.points.length?' · Reparto por calendario de partidas':' · Sin reparto intermedio verificable'):'Sin previsión de coste con fecha de fin'}</p></section>`;
 }
 function comparison(title,values,format){
  const min=Math.min(0,...values.filter(Number.isFinite)),max=Math.max(0,...values.filter(Number.isFinite)),span=max-min||1,base=-min/span*100;

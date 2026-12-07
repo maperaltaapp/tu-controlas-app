@@ -24,6 +24,7 @@
 .ec-progress .ec-lead-values>div:first-child dd {color:#17684f}
 .ec-card .ec-difference {color:#415b69;font-size:.8125rem;margin:8px 0 10px}
 .ec-plot {padding:10px 10px 23px 50px}
+.ec-cost .ec-plot {padding-left:70px}
 .ec-chart {display:block;width:100%;height:clamp(115px,10vw,155px);overflow:visible}
 .ec-chart text {font:12px system-ui;fill:#486173}
 .ec-no-graph {min-height:72px;padding:12px;display:grid;place-items:center;text-align:center;font-size:.875rem;color:#4c6172;background:#f4f7f9;border-radius:6px}
@@ -32,6 +33,7 @@
 .ec-legend i {width:15px;height:3px;border-radius:2px}
 .ec-color-blue {background:#246c9e}.ec-color-green {background:#16835d}
 .ec-color-orange {background:repeating-linear-gradient(90deg,#b9781e 0 5px,transparent 5px 8px)}
+.ec-color-violet {background:repeating-linear-gradient(90deg,#7540a5 0 5px,transparent 5px 8px)}
 .ec-amounts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:0 20px;margin:12px 0 0}
 .ec-amounts>div {display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #e1e8ed}
 .ec-amounts dt,.ec-metric>span {font-size:.875rem;color:#40596b}
