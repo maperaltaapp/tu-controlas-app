@@ -49,15 +49,16 @@ function curve(plan,asOf){
   const a=samples[i-1],b=samples[i+1],t=(day(p.date)-day(a.date))/(day(b.date)-day(a.date));
   return {date:p.date,real:(p.real+a.real+(b.real-a.real)*t)/2};
  });
- // Extend only a positive measured pace; projected values remain outside actual points.
+ // Estimate the date at which the measured pace reaches 100%, not the planned end.
  let projection=null;
- const finish=Math.max(...actual.map(row=>day(row.end))),last=samples.at(-1),recent=samples.slice(-3);
- if(recent.length===3&&recent.every((p,i)=>!i||p.real>=recent[i-1].real)&&last.real<100&&finish>day(last.date)&&finish-from<=3660){
+ const last=samples.at(-1),recent=samples.slice(-3);
+ if(recent.length===3&&recent.every((p,i)=>!i||p.real>=recent[i-1].real)&&last.real<100){
   const origin=day(recent[0].date),xs=recent.map(p=>day(p.date)-origin),meanX=xs.reduce((a,b)=>a+b,0)/3,meanY=recent.reduce((n,p)=>n+p.real,0)/3;
   const variance=xs.reduce((n,x)=>n+(x-meanX)**2,0),rate=variance?recent.reduce((n,p,i)=>n+(xs[i]-meanX)*(p.real-meanY),0)/variance:0;
-  if(rate>0){
-   const start=day(last.date);
-   for(let n=start+1;n<=finish;n++)trend.push({date:iso(n),real:Math.min(100,last.real+rate*(n-start))});
+  const start=day(last.date),finish=rate>0?start+Math.ceil((100-last.real)/rate):NaN;
+  if(finish>day(asOf)&&finish-from<=3660){
+   for(let n=start+1;n<=finish;n++)trend.push({date:iso(n),real:n===finish?100:Math.min(100,last.real+rate*(n-start))});
+   for(let n=to+1;n<=finish;n++)points.push({date:iso(n),planned:planned(plan,iso(n),fraction,baseline),real:null});
    projection={from:last.date,to:iso(finish)};
   }
  }
@@ -142,6 +143,14 @@ function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){
  }
  return result;
 }
+function rateCostProjection({actual,pmi,physicalAtCut,displayedPhysical,date,sameBaseline}){
+ const end=physicalAtCut?.to;
+ const total=pmi?.eacTrend;
+ if(!sameBaseline||!pmi?.validBaseline||!VALID(actual)||actual<=0||!VALID(total)||total<actual||total>1e10||
+  !VALID(pmi.ac)||Math.round(pmi.ac*100)!==Math.round(actual*100)||!end||end<=date||
+  displayedPhysical?.from!==physicalAtCut.from||displayedPhysical?.to!==end)return null;
+ return {end,total,points:[{date,real:actual},{date:end,real:total}]};
+}
 function graph(data,amountScale=null){
  const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
@@ -161,7 +170,7 @@ function graph(data,amountScale=null){
   }
   return line;
  };
- const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curva S de coste planificado y coste real acumulado';
+ const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curva S de coste planificado y coste real acumulado'+(data.trend.length?', con tendencia de coste por CPI':'');
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of [0,25,50,75,100]){
   const caption=amountScale===null?tick+'%':new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(amountScale*tick/100)+' €';
@@ -188,7 +197,7 @@ function graph(data,amountScale=null){
  }
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan,costProjection};
+if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan,costProjection,rateCostProjection};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o pesos');
@@ -201,7 +210,7 @@ function inputCell(data,kind,activity,value,name='obra'){
  const sources=data.entries.filter(e=>e.kind===kind&&(e.activity_id||null)===(activity||null)),locked=data.demo||sources.some(e=>e._covered||e.source_name!=='Entrada manual'||e.entry_date>data.date);
  return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':sources.some(e=>e._derived||e._covered)?'Modifica la valoración de origen en Costes de partes':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
 }
-function costCard(data,margin){
+function costCard(data,margin,pmi,displayedPhysical){
  const {entries,date,plan,forecasts}=data;
  const original=data.originalPlan||plan;
  const v0=(original.reference_versions||[]).find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved'&&v.approved_date<=date);
@@ -221,8 +230,12 @@ function costCard(data,margin){
  const realAtCut=actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
  const projection=costProjection({plan,date,actual:realAtCut,forecast:margin.forecast,worksheet:data.worksheet,entries});
  const end=projection?.end,final=projection?.total??null;
+ const estimate=rateCostProjection({date,actual:realAtCut,pmi,
+  physicalAtCut:displayedPhysical&&curve(plan,date).projection,displayedPhysical,
+  sameBaseline:!!initial&&(initial===margin.baseline||!!initial.id&&initial.id===margin.baseline?.id)});
  const dates=new Set([...actual.keys(),date]);
  if(final!==null)dates.add(end);
+ if(estimate)dates.add(estimate.end);
  if(hasPlan){
   const a=Math.min(...rows.map(row=>day(row.start)))-1,b=Math.max(...rows.map(row=>day(row.end)));
   if(b-a<=3660)for(let d=a;d<=b;d++)dates.add(iso(d));
@@ -233,24 +246,26 @@ function costCard(data,margin){
   return {date:d,planned:hasPlan?rows.reduce((n,row)=>n+costs.get(row.id)*fraction(row,d),0):null,
    real:actual.has(d)||d===date&&actual.size?sum:null,forecast:d===end?final:null};
  });
- const max=Math.max(1,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite));
+ const max=Math.max(1,estimate?.total??0,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite));
  const scale=n=>Number.isFinite(n)?n/max*100:null;
  const chart=hasPlan||actual.size||final!==null?graph({
   points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),
-  updated:projection?.points.map(p=>({date:p.date,updated:scale(p.value)})),trend:[]
+  updated:projection?.points.map(p=>({date:p.date,updated:scale(p.value)})),
+  trend:estimate?.points.map(p=>({date:p.date,real:scale(p.real)}))??[]
  },max):'';
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
  <dl class="ec-lead-values"><div><dt>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'Real acumulado manual':'Real registrado'}</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
  ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}${final!==null?'<span><i class="ec-color-violet"></i>Plan actualizado</span>':''}</div>
- <p class="ec-source">Corte: ${escape(workDateLabel(date))} · ${final!==null?'Cierre previsto: '+escape(workDateLabel(end))+' · '+euro(final)+(projection.points.length?' · Reparto por calendario de partidas':' · Sin reparto intermedio verificable'):'Sin previsión de coste con fecha de fin'}</p></section>`;
+ <p class="ec-source">Corte: ${escape(workDateLabel(date))} · ${final!==null?'Cierre previsto: '+escape(workDateLabel(end))+' · '+euro(final)+(projection.points.length?' · Reparto por calendario de partidas':' · Sin reparto intermedio verificable'):'Sin previsión de coste con fecha de fin'}</p>
+ ${estimate?`<p class="ec-source"><i class="ec-color-orange ec-trend-key"></i> Tendencia CPI · ${euro(estimate.total)} al ${escape(workDateLabel(estimate.end))} · Trayectoria orientativa</p>`:''}</section>`;
 }
 function comparison(title,values,format){
  const min=Math.min(0,...values.filter(Number.isFinite)),max=Math.max(0,...values.filter(Number.isFinite)),span=max-min||1,base=-min/span*100;
  return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div><b>${v===null?'—':format(v)}</b><div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan inicial','Plan actualizado'][i]}</small></div>`).join('')}</div></section>`;
 }
-function progressCard(data){
+function progressCard(data,chart=curve(data.plan,data.date)){
  const {plan,date}=data,actual=physical(plan,date),target=planned(plan,date),delta=actual===null||target===null?null:actual-target;
- const rows=leaves(plan.phases||[]),chart=curve(plan,date),measured=rows.filter(r=>observed(r,date)!==null).length;
+ const rows=leaves(plan.phases||[]),measured=rows.filter(r=>observed(r,date)!==null).length;
  const last=rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
  const coverage=rows.length?`Medición en ${measured} de ${rows.length} partidas`:'Sin partidas en el Gantt';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
@@ -262,7 +277,7 @@ function progressCard(data){
   ${gap?`<p class="ec-difference">${gap}</p>`:''}
   ${graph(chart)}
   ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
-  ${chart.projection?`<p class="ec-source">Tendencia hasta ${escape(workDateLabel(chart.projection.to))} según el ritmo de las tres últimas mediciones, por días naturales.</p>`:''}
+ ${chart.projection?`<p class="ec-source">Fin estimado al 100 %: ${escape(workDateLabel(chart.projection.to))} · Ritmo de las tres últimas mediciones, por días naturales.</p>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
   ${milestone?`<p class="ec-source">Próximo hito · ${escape(milestone.name)} · ${escape(workDateLabel(milestone.end))}</p>`:''}
  </section>`;
@@ -312,9 +327,11 @@ function renderSummary(body,data){
  ];
  if(progressData.progressPlan!==progressData.plan){
   progressData.progressPlan=progressData.plan;
-  progressData.progressHtml=progressCard(progressData);
+  const chart=curve(progressData.plan,progressData.date);
+  progressData.progressProjection=chart.projection;
+  progressData.progressHtml=progressCard(progressData,chart);
  }
- body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costCard(data,margin)+'</div>'+
+ body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costCard(data,margin,pmi,progressData.progressProjection)+'</div>'+
   '<section class="ec-card comparison"><h2>Previsión de cierre</h2>'+(worksheet?'<p class="ec-source">Corte económico: '+escape(workDateLabel(data.date))+'</p>':'')+'<div class="compare-pair">'+
   comparison('Márgenes',[margin.offerMargin,margin.initialMargin,margin.forecast?margin.currentMargin:null],percent)+
   comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div>'+indirects+'</section>'+
@@ -469,7 +486,8 @@ async function show(id=DEMO,page='summary'){
  const data={work,date,demo,plan:sample?.plan||(root.TCGanttVersions?.activePlan(planOf(id),date)||planOf(id)),entries:[],forecasts:[],entriesError:false,forecastError:false};
  data.originalPlan=demo?data.plan:planOf(id);
  if(!demo&&root.tcCalendarForWork)data.plan={...data.plan,working_calendar:root.tcCalendarForWork(id)};
- data.progressPlan=data.plan;data.progressHtml=progressCard(data);
+ const chart=curve(data.plan,data.date);
+ data.progressPlan=data.plan;data.progressProjection=chart.projection;data.progressHtml=progressCard(data,chart);
  if(!demo){
   $('ecBody').innerHTML='<div class="ec-overview">'+data.progressHtml+'<section class="ec-card"><p role="status">Cargando costes y previsiones…</p></section></div>';
  }
