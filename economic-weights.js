@@ -17,16 +17,16 @@ function allocate(costs){
 }
 function equalAdjust(current,index,desired){
  if(!Array.isArray(current)||!current.length||current.length>100||!Number.isInteger(index)||index<0||index>=current.length)throw Error('Selecciona una partida válida.');
- const toCents=n=>{if(typeof n!=='number'||!Number.isFinite(n)||n<0||n>100)throw Error('Peso no válido: debe estar entre 0 % y 100 %.');return Math.round(n*100)};
+ const toCents=n=>{if(typeof n!=='number'||!Number.isFinite(n)||n<0||n>100)throw Error('Ponderación no válida: debe estar entre 0 % y 100 %.');return Math.round(n*100)};
  const originalSum=current.reduce((a,b)=>a+b,0);
- if(Math.abs(originalSum-100)>.01)throw Error('Primero normaliza los pesos para que sumen 100 %.');
+ if(Math.abs(originalSum-100)>.01)throw Error('Primero ajusta la ponderación total al 100 %.');
  const now=allocate(current).map(toCents);
  const wanted=toCents(desired);if(now.length===1){if(wanted!==10000)throw Error('La única partida debe pesar 100 %.');return [100];}
  const diff=wanted-now[index],others=now.map((_,i)=>i).filter(i=>i!==index);
  if(diff>0){
   let toRemove=diff,available=others.filter(i=>now[i]>0);
   while(toRemove>0){
-   if(!available.length)throw Error('No se pueden reducir más los pesos restantes.');
+   if(!available.length)throw Error('No se pueden reducir más la ponderación de las otras partidas.');
    const equal=Math.max(1,Math.floor(toRemove/available.length));
    for(const i of available){
     if(!toRemove)break;
@@ -42,11 +42,11 @@ function equalAdjust(current,index,desired){
   for(let i=0;i<give;i++)now[others[i]]++;
  }
  now[index]=wanted;
- if(now.reduce((a,b)=>a+b,0)!==10000)throw Error('La suma de pesos no es 100,00 %.');
+ if(now.reduce((a,b)=>a+b,0)!==10000)throw Error('La ponderación total no es 100,00 %.');
  return now.map(v=>v/100);
 }
 function proportionalAdjust(current,index,desired){
- if(!Array.isArray(current)||!current.length||current.length>100||!Number.isInteger(index)||index<0||index>=current.length||current.some(n=>!validAmount(n)||n>100)||!Number.isFinite(desired)||desired<0||desired>100||Math.abs(current.reduce((n,x)=>n+x,0)-100)>.01)throw Error('Revisa pesos e importe: la suma debe ser 100 %.');
+ if(!Array.isArray(current)||!current.length||current.length>100||!Number.isInteger(index)||index<0||index>=current.length||current.some(n=>!validAmount(n)||n>100)||!Number.isFinite(desired)||desired<0||desired>100||Math.abs(current.reduce((n,x)=>n+x,0)-100)>.01)throw Error('Revisa la ponderación y el importe: la suma debe ser 100 %.');
  if(current.length===1){if(desired!==100)throw Error('La única partida debe pesar 100 %.');return [100]}
  const target=Math.round(desired*100),others=current.map((n,i)=>({n,i})).filter(x=>x.i!==index),sum=others.reduce((n,x)=>n+x.n,0),raw=others.map(x=>({...x,cents:(10000-target)*(sum?x.n/sum:1/others.length)})),out=current.map(()=>0);out[index]=target;
  for(const row of raw)out[row.i]=Math.floor(row.cents+1e-8);
@@ -71,13 +71,13 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  const stored=rows.map(r=>Number(r.weight));
  const validStored=stored.every(n=>validAmount(n)&&n<=100)&&Math.abs(stored.reduce((a,b)=>a+b,0)-100)<.005;
  const manualSaved=respectManual&&rows.every(r=>r.weight_source==='manual')&&validStored;
- const unavailable=(reason,costs=[])=>manualSaved?{rows,weights:stored,source:'manual',reason:'Pesos manuales guardados. '+reason,costs}:{rows,weights:validStored?stored:null,source:'unavailable',reason,costs};
+ const unavailable=(reason,costs=[])=>manualSaved?{rows,weights:stored,source:'manual',reason:'Ponderación manual guardada. '+reason,costs}:{rows,weights:validStored?stored:null,source:'unavailable',reason,costs};
  if(snapshots.some(r=>r.snapshot_type==='worksheet')){
   const versions=typeof window!=='undefined'?window.TCGanttVersions:require('./gantt-version-model.js');
   const source=versions?.weightSource(plan.phases,snapshots,entries,date,versions.activePlan(plan,date).reference_scope??null);
   if(source){
    const costs=source.amounts,weights=allocate(costs),label={forecast:'Plan actualizado',planned:'Plan inicial',offer:'Oferta'}[source.kind];
-   if(manualSaved)return {rows,weights:stored,source:'manual',costs,reason:'Pesos manuales guardados. '+label+' disponible para recalcular.'};
+   if(manualSaved)return {rows,weights:stored,source:'manual',costs,reason:'Ponderación manual guardada. '+label+' disponible para recalcular.'};
    return {rows,weights,source:'worksheet_'+source.kind,costs,reason:label+' · '+source.date+(source.pending?' · Se conserva la fuente completa anterior.':'')};
   }
  }
@@ -96,19 +96,19 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
   const budget=(entries||[]).filter(e=>e.kind==='budget'&&e.entry_date<=date&&e.activity_id&&validAmount(Number(e.amount)));
   for(const entry of budget)byId.set(entry.activity_id,(byId.get(entry.activity_id)||0)+Number(entry.amount));
   for(const p of rows)costs.push(byId.get(p.id));
-  if(costs.some(n=>n===undefined))return unavailable('Completa el coste previsto de todas las partidas para calcular pesos automáticamente.');
+  if(costs.some(n=>n===undefined))return unavailable('Completa el coste previsto de todas las partidas para calcular la ponderación automática.');
  }
  try {
   const weights=allocate(costs);
-  if(manualSaved)return {rows,weights:stored,source:'manual',reason:'Pesos ajustados manualmente y guardados en el Gantt.',costs};
-  return {rows,weights,source:completeForecast?'forecast':approved?'approved':'budget',reason:completeForecast?'Pesos calculados sobre la previsión completa al cierre por actividad.':approved?'Pesos calculados sobre los costes planificados de referencia.':'Pesos provisionales calculados sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
+  if(manualSaved)return {rows,weights:stored,source:'manual',reason:'Ponderación manual de Gantt.',costs};
+  return {rows,weights,source:completeForecast?'forecast':approved?'approved':'budget',reason:completeForecast?'Ponderación calculada sobre la previsión completa al cierre por actividad.':approved?'Ponderación calculada sobre los costes planificados de referencia.':'Ponderación provisional calculada sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
  }catch(e){return unavailable(e.message,costs);}
 }
 function apply(plan,rows,weights,mode){
- if(!['manual','cost'].includes(mode))throw Error('Modo de pesos no válido.');
+ if(!['manual','cost'].includes(mode))throw Error('Método de ponderación no válido.');
  if(rows.length!==weights.length)throw Error('Las partidas no coinciden.');
  const cents=weights.map(w=>Math.round(Number(w)*100));
- if(cents.some(n=>!Number.isFinite(n)||n<0||n>10000)||cents.reduce((a,b)=>a+b,0)!==10000)throw Error('Los pesos deben sumar exactamente 100,00 %.');
+ if(cents.some(n=>!Number.isFinite(n)||n<0||n>10000)||cents.reduce((a,b)=>a+b,0)!==10000)throw Error('La ponderación total debe sumar exactamente 100,00 %.');
  const copy=structuredClone(plan?.phases||[]),map=new Map(rows.map((p,i)=>[p.id,weights[i]]));
  if(map.size!==rows.length||leaves(copy).length!==rows.length||leaves(copy).some(p=>!map.has(p.id)))throw Error('Las partidas cambiaron durante la edición.');
  for(const p of copy)if(map.has(p.id)){p.weight=map.get(p.id);p.weight_source=mode;}
