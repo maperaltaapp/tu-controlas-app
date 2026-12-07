@@ -56,6 +56,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(await page.locator('.gv-planned').count()>0,'Leaving comparison restores the previous reference visibility');
   assert.equal(await page.locator('.g-grid-row .g-name b').first().evaluate(el=>getComputedStyle(el).userSelect),'none');
   await page.setViewportSize({width:390,height:900});
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const compact=await page.evaluate(()=>{
+    const compare=document.querySelector('.gv-reference-menu summary'),progress=document.querySelector('#gvProgressSwitch');
+    const a=compare.getBoundingClientRect(),b=progress.getBoundingClientRect();
+    return {sameRow:Math.abs(a.top-b.top),height:Math.abs(a.height-b.height),width:b.width,available:progress.parentElement.clientWidth,weight:getComputedStyle(progress).fontWeight,compareWeight:getComputedStyle(compare).fontWeight};
+   });
+   assert(compact.sameRow<=2,'Comparison and progress share one toolbar row at '+width);
+   assert(compact.height<=3,'Secondary actions have coherent height at '+width);
+   assert(compact.width<compact.available-20,'Progress action is compact at '+width);
+   assert.equal(compact.weight,compact.compareWeight);
+   await page.screenshot({path:path.join(dir,'gantt-toolbar-'+width+'.png')});
+  }
+  await page.setViewportSize({width:390,height:900});
   const headerHeight=await page.locator('.elite-header').evaluate(el=>el.offsetHeight);
   assert(headerHeight<=106,'Mobile header exceeds two compact rows');
   await page.evaluate(()=>eliteNavigate('tasks'));
