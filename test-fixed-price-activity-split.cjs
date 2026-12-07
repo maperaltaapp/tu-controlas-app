@@ -27,7 +27,7 @@ assert.equal(C.fixedBasis(split,['g','c',CO,CON]),null);
  const baselineSheet=fs.readFileSync('cost-sheet.sql','utf8');
  await db.exec(baselineSheet.slice(baselineSheet.indexOf('create function public.tc_cost_sheet_context'),baselineSheet.indexOf('create function elite_private.tc_check_cost_sheet')));
  const candidate=fs.readFileSync('fixed-price-activity-split.sql','utf8');
- assert.equal(candidate,fs.readFileSync('supabase/migrations/20261207180200_fixed_price_activity_split.sql','utf8'),'QA must test the migration byte for byte');
+ assert.equal(candidate,fs.readFileSync('supabase/migrations/20261207194608_fixed_price_activity_split.sql','utf8'),'QA must test the migration byte for byte');
  await db.exec(candidate);
  await db.exec(candidate); // A second deployment of the identical migration must be a no-op on data.
  await db.query('insert into auth.users values($1),($2)',[A,OTHER]);
