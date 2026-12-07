@@ -792,7 +792,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-sheet-column="updated"]').first().fill('99000');await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
   const sheets=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).filter(r=>r.snapshot_type==='worksheet'),cutoffWork);
   assert.equal(sheets.length,2);assert.equal(sheets[0].worksheet_meta.actual_cost,63500);assert.equal(sheets[0].worksheet_meta.remaining_cost,35500);assert.equal(sheets[0].worksheet_meta.totals.updated,99000);assert.equal(sheets[1].worksheet_meta.totals.updated,105000,'Earlier revision preserved');
-  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.waitForFunction(()=>document.querySelector('#ecForecast')?.textContent.includes('63.500'));assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
   const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,45000,'Manual checkpoint never duplicates actual ledger expenses');
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
