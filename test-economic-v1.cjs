@@ -151,3 +151,24 @@ assert.equal(E.rateCostProjection({...cpiCtx,actual:79.99}),null);
 assert.equal(E.rateCostProjection({...cpiCtx,pmi:{...pmi,eacTrend:79}}),null);
 assert.equal(E.rateCostProjection({...cpiCtx,physicalAtCut:null}),null);
 console.log('PASS: the CPI forecast uses the same physically estimated date, unchanged precision and compatible original cost basis.');
+
+const partialRows=Array.from({length:26},(_,i)=>({id:'partial-'+i,start:'2026-12-01',end:'2026-12-18',weight:i===25?5:3.8,observations:i<14?[
+ {date:'2026-12-04',percent:40},{date:'2026-12-07',percent:50}
+]:[]}));
+const partialPlan={phases:partialRows,baseline:partialRows,baseline_at:'2026-12-01'};
+const originalPartial=JSON.stringify(partialPlan),mPart=E.physicalMeasurement(partialPlan,'2026-12-07');
+assert.equal(mPart.count,14);assert.equal(mPart.total,26);assert.equal(mPart.complete,false);
+assert(Math.abs(mPart.coverage-53.2)<1e-8);
+assert(Math.abs(mPart.value-26.6)<1e-8,'Known weighted contribution, not normalized to measured rows or a guessed total');
+assert.equal(E.physical(partialPlan,'2026-12-07'),null,'Do not silently replace the official full-coverage metric');
+assert.equal(E.physicalMeasurement(partialPlan,'2026-12-01').value,null);
+const partPlot=E.curve(partialPlan,'2026-12-07');
+assert.equal(partPlot.trend.length,0);assert.equal(partPlot.projection,null);
+assert.equal(partPlot.points.filter(p=>p.partial&&p.real!==null).length,2);
+assert.match(E.graph(partPlot),/Avance confirmado parcial/);
+assert.equal(JSON.stringify(partialPlan),originalPartial);
+const knots=E.plannedPlotPoints(pause);
+for(const i of [0,2,3,4,7,8])assert(knots.some(x=>x.date===pause[i].date&&x.planned===pause[i].planned));
+const many=Array.from({length:18},(_,i)=>({date:'2026-12-'+String(i+1).padStart(2,'0'),planned:i*5}));
+assert(E.plannedPlotPoints(many).length<many.length,'Smooth path uses representative knots');
+console.log('PASS: partial 14/26 is visible with coverage, official totals stay unchanged, no partial projection, and the approximation retains pause boundaries.');

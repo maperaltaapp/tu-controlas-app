@@ -6,7 +6,16 @@ const DEMO='__prueba__',DAY=86400000,VALID=n=>typeof n==='number'&&Number.isFini
 const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString().slice(0,10);
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
 const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
-function physical(plan,date){const rows=leaves(plan.phases||[]),weight=rows.reduce((a,b)=>a+b.weight,0);if(!rows.length||Math.abs(weight-100)>.01)return null;const measured=rows.map(r=>observed(r,date));if(measured.some(v=>v===null))return null;return measured.reduce((n,v,i)=>n+rows[i].weight*v/100,0)}
+function physicalMeasurement(plan,date,rows=leaves(plan.phases||[])){
+ const measured=rows.map(r=>observed(r,date)),count=measured.filter(v=>v!==null).length;
+ const result={value:null,count,total:rows.length,coverage:null,complete:count>0&&count===rows.length};
+ const weight=rows.reduce((n,r)=>n+Number(r.weight),0);
+ if(!count||!rows.every(r=>VALID(r.weight))||Math.abs(weight-100)>.01)return result;
+ let contribution=0,coverage=0;
+ measured.forEach((v,i)=>{if(v!==null){coverage+=rows[i].weight;contribution+=rows[i].weight*v/100;}});
+ return {...result,coverage:Math.min(100,coverage),value:coverage>0?Math.min(100,contribution):null};
+}
+function physical(plan,date){const m=physicalMeasurement(plan,date);return m.complete?m.value:null;}
 function scheduleFraction(calendar,rows){
  const dates=rows.flatMap(row=>[day(row.start),day(row.end)]),start=Math.min(...dates),end=Math.max(...dates);
  const counts=[0];
@@ -40,9 +49,10 @@ function curve(plan,asOf){
  const fraction=scheduleFraction(plan.working_calendar,baseline),points=[];
  if(to-from<=3660)for(let n=from;n<=to;n++){
   const date=iso(n);
-  points.push({date,planned:planned(plan,date,fraction,baseline),real:measured.has(date)?physical(plan,date):null});
+  const m=measured.has(date)?physicalMeasurement(plan,date,actual):null;
+  points.push({date,planned:planned(plan,date,fraction,baseline),real:m?.value??null,partial:!!m&&!m.complete});
  }
- const samples=points.filter(p=>p.real!==null);
+ const samples=points.filter(p=>p.real!==null&&!p.partial);
  // Smooth each interior observation towards the local slope, respecting unequal intervals.
  const trend=samples.length<3?[]:samples.map((p,i)=>{
   if(!i||i===samples.length-1)return p;
@@ -109,6 +119,17 @@ function approximatePlan(points){
   }
  }
  return out;
+}
+function plannedPlotPoints(points){
+ const fitted=approximatePlan(points);
+ if(fitted.length<5)return fitted;
+ // Show an approximation from representative dates, not a daily vertex at each payment or task.
+ // Keep both boundaries of every plateau so the drawing never invents planned work during a pause.
+ const knots=new Set([0,fitted.length-1]);
+ for(let i=1;i<fitted.length;i++)if(fitted[i].planned===fitted[i-1].planned){knots.add(i-1);knots.add(i);}
+ const bounds=[...knots].sort((a,b)=>a-b);
+ for(let i=1;i<bounds.length;i++)for(let n=bounds[i-1]+3;n<bounds[i];n+=3)knots.add(n);
+ return [...knots].sort((a,b)=>a-b).map(i=>fitted[i]);
 }
 // Distribute future direct cost only when all remaining cents can be reconciled.
 function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){
@@ -201,7 +222,7 @@ function graph(data,amountScale=null){
  // Only the line geometry scales. Axis labels keep the same readable size at every width.
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
  for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
-  svg+=`<path d="${path(kind,kind==='planned'?approximatePlan(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  svg+=`<path d="${path(kind,kind==='planned'?plannedPlotPoints(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
  if(data.updated?.length)svg+=`<path data-series="updated" d="${path('updated',data.updated)}" stroke="#7540a5" fill="none" stroke-width="2.4" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
  if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
@@ -209,12 +230,13 @@ function graph(data,amountScale=null){
  for(const p of points){
   for(const [key,color] of [['real','#16835d'],['forecast','#7540a5']]){
    if(!Number.isFinite(p[key]))continue;
-   svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${color}"><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}</title></circle>`;
+   const partial=key==='real'&&p.partial;
+   svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${partial?'white':color}"${partial?' stroke="'+color+'" stroke-width="1.5"':''}><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}${partial?' · Avance confirmado parcial':''}</title></circle>`;
   }
  }
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan,costProjection,rateCostProjection};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximatePlan,plannedPlotPoints,costProjection,rateCostProjection};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o pesos');
@@ -294,8 +316,9 @@ function comparison(title,values,format){
  return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div>${comparisonValue(v,format)}<div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${labels[i]}</small></div>`).join('')}</div></section>`;
 }
 function progressCard(data,chart=curve(data.plan,data.date)){
- const {plan,date}=data,actual=physical(plan,date),target=planned(plan,date),delta=actual===null||target===null?null:actual-target;
- const rows=leaves(plan.phases||[]),measured=rows.filter(r=>observed(r,date)!==null).length;
+ const {plan,date}=data,measurement=physicalMeasurement(plan,date),actual=measurement.value,target=planned(plan,date);
+ const partial=actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
+ const rows=leaves(plan.phases||[]),measured=measurement.count;
  const last=rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
  const coverage=rows.length?`Medición en ${measured} de ${rows.length} partidas`:'Sin partidas en el Gantt';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
@@ -303,10 +326,11 @@ function progressCard(data,chart=curve(data.plan,data.date)){
  const hasCurve=chart.points.some(p=>p.planned!==null||p.real!==null);
  return `<section class="ec-card ec-progress" aria-labelledby="ecProgressTitle">
   <h2 id="ecProgressTitle">Avance físico</h2><small class="ec-source">${plan.baseline_at?'Planificación V'+(Number(plan.reference_version)||0):'Sin planificación aprobada'}</small>
-  <dl class="ec-lead-values"><div><dt>Real medido</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
+ <dl class="ec-lead-values"><div><dt>${partial?'Avance confirmado (parcial)':'Real medido'}</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
+ ${partial?`<p class="ec-source">Medido el ${percent(measurement.coverage)} del peso de la obra. El porcentaje mostrado suma solo el avance confirmado.</p>`:''}
   ${gap?`<p class="ec-difference">${gap}</p>`:''}
   ${graph(chart)}
-  ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${measured&&actual!==null?'<span><i class="ec-color-green"></i>Real medido</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
+ ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${actual!==null?'<span><i class="ec-color-green"></i>'+ (partial?'Avance confirmado':'Real medido') +'</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
  ${chart.projection?`<p class="ec-source">Fin estimado al 100 %: ${escape(workDateLabel(chart.projection.to))} · Ritmo de las tres últimas mediciones, por días naturales.</p>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
   ${milestone?`<p class="ec-source">Próximo hito · ${escape(milestone.name)} · ${escape(workDateLabel(milestone.end))}</p>`:''}
