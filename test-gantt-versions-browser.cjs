@@ -769,6 +769,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.setViewportSize({width,height:900});
    assert(await page.locator('.ec-cost-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cost worksheet fits at '+width);
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Cost worksheet keeps page width at '+width);
+   const headings=await page.locator('.ec-cost-sheet thead th').evaluateAll(cells=>cells.map(cell=>{const box=cell.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(cell);return {text:cell.textContent,overflow:Math.max(0,...Array.from(range.getClientRects(),r=>Math.max(box.left-r.left,r.right-box.right)))}}));assert(headings.every(h=>h.overflow<=1),'Worksheet headings fully readable at '+width+': '+JSON.stringify(headings));
    await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
   }
   await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
@@ -817,12 +818,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
   await page.locator('#ecMarginForm').waitFor({state:'detached'});
   const savedK=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(row=>row.snapshot_type==='k_setting'),cutoffWork);
-  assert.equal(Number(savedK.k_indirect_pct),8);
+  assert.equal(Number(savedK.k_indirect_pct),8);assert.equal(savedK.as_of,'2026-11-24','K applies to the same economic cut as the current worksheet');
   await page.locator('#ecEntryToggle').click();
   await page.locator('#ecIndirects>summary').click();
   assert.equal(await page.getByText('Referencias e indirectos',{exact:true}).count(),0);
   assert.deepEqual(await page.locator('.compare-bars').first().locator('small').allTextContents(),['Oferta','Plan inicial','Plan actualizado']);
-  assert((await page.locator('#ecIndirects').innerText()).includes('113.400'));
+  assert((await page.locator('#ecIndirects').innerText()).includes('106.920'));assert((await page.locator('#ecIndirects').innerText()).includes('11.080'));assert((await page.locator('#ecIndirects').innerText()).includes('9,4'));
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    for(const stage of await page.locator('.ec-indirect-version').all())assert(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Indirect results fit at '+width);

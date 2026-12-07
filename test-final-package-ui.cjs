@@ -216,7 +216,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  toggle();assert.equal(el('ecWork').value,id);assert(!el('ecBody').querySelector('input'));
  toggle();el('ecDirects').onclick();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(document.querySelector('[data-sheet-column="offer"]').value,'1250');
  el('ecEntryBack').onclick();el('ecWeightsEdit').onclick();assert(el('ecWeightsForm'));run('closeTaskDialog()');
- el('ecKEdit').onclick();assert.equal(el('ecMarginKind').value,'k_setting');run('closeTaskDialog()');
+ sheetRecord.as_of='2026-11-24';el('ecKEdit').onclick();assert.equal(el('ecMarginKind').value,'k_setting');el('ecMarginK').value='8';let kPayload;const sheetWriter=ctx.eliteRequest;ctx.eliteRequest=async(_path,opts)=>{kPayload=JSON.parse(opts.body);throw Error('Validación de corte QA')};await el('ecMarginForm').onsubmit({preventDefault(){}});assert.equal(kPayload.as_of,'2026-11-24','K saves at the worksheet economic cut');ctx.eliteRequest=sheetWriter;run('closeTaskDialog()');
  await ctx.tcEconomyPrueba();assert.match(el('ecPanel').textContent,/Datos de ejemplo/);toggle();assert(el('ecEntryFields').hasAttribute('disabled'));assert.equal(costWrites,1);
  ctx.readAll=async()=>{throw Error('offline')};await ctx.tcOpenEconomy(id);assert.equal(el('ecRetry').hidden,false);toggle();assert(el('ecEntryFields').hasAttribute('disabled'));
  ctx.readAll=loadPanel;await el('ecRetry').onclick();assert(!el('ecEntryFields').hasAttribute('disabled'));

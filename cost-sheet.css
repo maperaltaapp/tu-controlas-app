@@ -2,3 +2,5 @@
 
 .ec-sheet-table select{box-sizing:border-box;width:100%;min-width:0;font:inherit}.ec-sheet-history td{font-variant-numeric:tabular-nums}
 .ec-sheet-table :is(th,td){font-size:inherit}.ec-sheet-top>label{flex:0 1 190px}.ec-sheet-top>div{flex:0 1 auto;min-width:110px}@media(max-width:400px){.ec-sheet-table{font-size:12px}.ec-sheet-table thead th{font-size:10.5px;word-break:normal;overflow-wrap:normal}.ec-sheet-top>label{flex-basis:125px}}
+
+.ec-sheet-heading{display:block;font-size:inherit}@media(max-width:400px){#app .ec-sheet-heading,.task-dialog .ec-sheet-heading{font-size:10.5px;line-height:1.35;overflow-wrap:normal;word-break:normal}.ec-sheet-top>label{flex-basis:140px}}

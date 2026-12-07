@@ -515,7 +515,8 @@ function openWeightsForm(view,plan,entries,forecasts){
 
 function openMarginForm(view,plan,records,forecasts,presetKind=null){
  if(!validView(view)||view.saving)return;
- const info={id:view.id,plan,date:planningToday(),finance:finance(plan,records,planningToday()),forecasts,financeAt:date=>finance(plan,records,date)};
+ const economicCut=presetKind==='k_setting'?(root.TCCostSheet.history(forecasts,planningToday())[0]?.as_of||planningToday()):planningToday();
+ const info={id:view.id,plan,date:economicCut,finance:finance(plan,records,economicCut),forecasts,financeAt:date=>finance(plan,records,date)};
  dialogForm(presetKind==='k_setting'?marginLib.kFormHTML(forecasts,info.date):marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
  const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;if(presetKind!=='k_setting')marginLib.configureForm(form,info);
  form.onsubmit=async e=>{
