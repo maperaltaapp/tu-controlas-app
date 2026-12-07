@@ -539,8 +539,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await progressByDay.count(),2);
   assert.equal(await progressByDay.first().inputValue(),'');
   await progressByDay.first().fill('15');await progressByDay.last().fill('30');
+  const batchCreateRoute='**/rest/v1/rpc/tc_create_daily_report_batch',batchEditRoute='**/rest/v1/rpc/tc_update_daily_report_batch';
+  let batchCreates=0,batchEdits=0;
+  await page.route(batchCreateRoute,async route=>{
+   batchCreates++;
+   if(batchCreates===1){const response=await route.fetch();assert(response.ok());return route.abort('failed')}
+   return route.continue();
+  });
   await page.locator('#dailyBatchSave').click();
-  await page.locator('#dailyBatchForm').waitFor({state:'detached'});
+  await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
+  assert.equal(await progressByDay.first().inputValue(),'15');
+  assert.equal(await progressByDay.last().inputValue(),'30');
+  await page.locator('#dailyBatchSave').click();
+  try{await page.locator('#dailyBatchForm').waitFor({state:'detached',timeout:4500});}
+  catch(error){throw Error('Lote confirmado sin respuesta: '+await page.locator('#dailyBatchError').textContent(),{cause:error})}
+  assert.equal(batchCreates,1,'Confirmed create never sends a second write');
+  await page.unroute(batchCreateRoute);
   const lot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
   assert.equal(lot.length,2);
   assert.equal(new Set(lot.map(row=>row.batch_id)).size,1);
@@ -554,12 +568,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await workersByDay.count(),2);
   await workersByDay.first().fill('4');
   await workersByDay.last().fill('5');
-  await page.getByRole('button',{name:'Guardar jornadas elegidas',exact:true}).click();
+  await page.route(batchEditRoute,async route=>{
+   batchEdits++;
+   if(batchEdits===1)return route.abort('failed');
+   if(batchEdits===2){const response=await route.fetch();assert(response.ok());return route.abort('failed')}
+   return route.continue();
+  });
+  const saveBatchEdit=page.getByRole('button',{name:'Guardar jornadas elegidas',exact:true});
+  await saveBatchEdit.click();
+  await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
+  const beforeRetry=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
+  assert(beforeRetry.every(row=>row.activities[0].workers===3));
+  assert.equal(await workersByDay.first().inputValue(),'4');
+  await saveBatchEdit.click();
+  await page.waitForFunction(()=>!document.querySelector('#dailyBatchSave').disabled);
+  assert.equal(batchEdits,2);
+  await workersByDay.first().fill('6');
+  await saveBatchEdit.click();
+  await page.locator('#dailyBatchError').filter({hasText:/no coincide/}).waitFor();
+  assert.equal(batchEdits,2,'A changed draft cannot overwrite a batch already saved');
+  assert.equal(await workersByDay.first().inputValue(),'6');
+  await workersByDay.first().fill('4');
+  await saveBatchEdit.click();
   await page.locator('#dailyBatchForm').waitFor({state:'detached'});
+  assert.equal(batchEdits,2,'Confirmed edit recovers without a third write');
+  await page.unroute(batchEditRoute);
   const editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
   assert.equal(editedLot.length,2);
   assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
   assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
+  console.log('PASS batch retry: original draft preserved, known create and edit verified without a repeated write, changed draft protected.');
   const copyDay=new Date(Date.parse(editedLot[0].report_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:copyDay});
   await page.locator('#dailyCopyLast').click();
