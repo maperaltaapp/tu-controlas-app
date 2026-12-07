@@ -18,3 +18,28 @@ for(const paper of ['A3','A4']){
 }
 const short=layout(rows.slice(0,3),{scale:'fit'});
 assert(short.pages[0].rows.every(row=>row.fontScale===1),'Small schedules retain normal text size');
+
+// Both active comparisons must stay below the blue interval in the same row.
+// Folded rows are passed through to the PDF together with outlying reference dates.
+const comparison=[{id:'p',name:'Fase general',start:'2026-12-01',end:'2026-12-28',is_group:true},
+ {id:'p1',parent_id:'p',level:2,name:'Última actividad',start:'2026-12-10',end:'2026-12-18'}];
+const refs=[{kind:'contractual',version:2,status:'approved',phases:[{id:'p1',start:'2026-11-25',end:'2026-12-16'}]},
+ {kind:'planned',version:1,status:'approved',phases:[{id:'p1',start:'2026-12-08',end:'2027-01-03'}]}];
+const cOpts={paper:'A3',scale:'fit',title:'Comparativa QA',references:refs};
+const cModel=layout(comparison,cOpts), cPdf=new TextDecoder().decode(pdf({name:'QA'},comparison,cOpts));
+assert.equal(cModel.pages.length,1);
+assert.equal(cModel.lo,Date.parse('2026-11-25')/86400000);
+assert.equal(cModel.hi,Date.parse('2027-01-04')/86400000);
+assert(cPdf.includes('(1.1 '));
+const [,blueX,blueY,blueWidth,blueHeight]=cPdf.match(/0\.36 0\.59 0\.82 rg ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re f/).map(Number);
+const dimensions=color=>cPdf.split('\n').filter(l=>l.startsWith(color+' RG')).map(l=>{
+ const [,start,y,end,yy]=l.match(/w ([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) l S/).map(Number);return {start,y,end,yy};
+}).filter(p=>p.y===p.yy);
+const [red]=dimensions('0.75 0.18 0.15'),[orange]=dimensions('0.83 0.42 0.07');
+assert.equal(dimensions('0.75 0.18 0.15').length,1);
+assert.equal(dimensions('0.83 0.42 0.07').length,1);
+assert(blueY>red.y&&red.y>orange.y,'Both references must sit below the main bar');
+assert(red.start<orange.start&&orange.start<blueX&&red.end<blueX+blueWidth&&orange.end>blueX+blueWidth);
+assert.equal(blueHeight,8);
+const cOnly=new TextDecoder().decode(pdf({name:'QA'},comparison,{...cOpts,references:refs.slice(0,1)}));
+assert(!cOnly.includes('0.83 0.42 0.07 RG')&&!cOnly.includes('Naranja: planificada'));
