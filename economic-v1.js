@@ -356,6 +356,7 @@ function showPage(view,page,focus=false){
  if(page!=='entry'&&view.sheetDirty){if(!confirm('Hay cambios de costes sin guardar. ¿Descartarlos y volver al resumen?'))return;view.sheetDirty=false;}
  view.page=page;
  const entry=page==='entry',body=$('ecBody'),toggle=$('ecEntryToggle'),data=view.data;
+ const cutLabel=view.host.querySelector('.ec-cutoff');if(cutLabel)cutLabel.hidden=entry;
  toggle.className=entry?'light':'dark';
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
  if(entry)body.innerHTML=entryPage(data);else renderSummary(body,data);
@@ -403,7 +404,7 @@ async function show(id=DEMO,page='summary'){
  $('content').innerHTML=`<section class="ec-panel-root" id="ecPanel"><div class="tc-tool-sticky">${controlPanelTabs(true)}
   <div class="ec-actions"><label>Obra<select id="ecWork">${options.map(w=>`<option value="${escape(w.id)}" ${w.id===id?'selected':''}>${escape(w.name)}</option>`).join('')}</select></label>
   <button type="button" id="ecEntryToggle" class="dark" aria-controls="ecBody" disabled>Ingresar datos</button></div></div>
-  <div class="ec-context"><span class="ec-cutoff">Fecha de corte <time datetime="${date}">${workDateLabel(date)}</time></span>${demo?'<span class="ec-demo-label">Datos de ejemplo · Solo lectura</span>':''}</div>
+  <div class="ec-context"><span class="ec-cutoff">Avance físico al <time datetime="${date}">${workDateLabel(date)}</time></span>${demo?'<span class="ec-demo-label">Datos de ejemplo · Solo lectura</span>':''}</div>
   <div id="ecLoadStatus" role="status"></div><button type="button" id="ecRetry" class="light" hidden>Actualizar datos</button>
   <div id="ecBody"><p role="status">Cargando el avance de la obra…</p></div></section>`;
  const view={id,owner:session?.user?.id,epoch:sessionEpoch,host:$('ecPanel'),page:page==='weights'?'entry':page,saving:false};
