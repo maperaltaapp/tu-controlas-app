@@ -161,6 +161,7 @@ body>.elite-header{background:var(--navy);border-bottom:1px solid #324861}
 .compare-bars>div{flex:1}
 .compare-bars .ec-bar-number-compact{display:none}
 .compare-bars .ec-bar-label-short{display:none;text-decoration:none}
+#app .comparison .compare-bars b :is(.ec-bar-number,.ec-bar-unit){font-size:inherit}
 .bar-space{position:relative;height:68px;margin:6px 0}
 .bar-space:after{content:'';background:#8997a3;position:absolute;bottom:var(--zero);left:0;right:0;height:1px}
 .bar-space i{position:absolute;left:30%;width:40%;border-radius:5px}
