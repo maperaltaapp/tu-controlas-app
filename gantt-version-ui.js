@@ -101,7 +101,10 @@ gDrag=function(e,element){
  const work=G2.work,epoch=sessionEpoch,s=context(),kind=s.kind,version=s.selected,revision=planOf(work).revision,id=element.dataset.bar,original=gRows().find(p=>p.id===id);
  if(!original||TCGantt.isGroup(gRows(),original))return;
  if(isUpdated()&&(original.actual_end||original.activity_status==='done')){gMessage('Reabre la actividad antes de cambiar sus fechas.',true);return}
- const rows=copy(gRows()),calendar=tcCalendarForWork(work),edge=e.target.dataset.edge,x=e.clientX,px=Number(document.querySelector('.g-sheet').dataset.px);
+ // Touch targeting may snap to a nearby handle even when the finger is on the center.
+ const hit=e.pointerType==='touch'?document.elementFromPoint(e.clientX,e.clientY):e.target;
+ const edge=element.contains(hit)?hit.closest('[data-edge]')?.dataset.edge:null;
+ const rows=copy(gRows()),calendar=tcCalendarForWork(work),x=e.clientX,px=Number(document.querySelector('.g-sheet').dataset.px);
  const gesture={element,width:element.style.width,cancelled:false};
  let delta=null,placement=null,placementError=null;
  const update=event=>{

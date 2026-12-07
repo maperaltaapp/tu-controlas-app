@@ -1118,6 +1118,29 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal((await draggedDates()).lag,0);
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),referencesBeforeDrag,'Dragging preserves approved references');
   console.log('PASS Gantt pointer: nonworking day, duration, linked successor and undo');
+  await page.setViewportSize({width:390,height:844});
+  const ganttTouch=await page.context().newCDPSession(page);
+  await ganttTouch.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+  const tapOrDrag=(type,points)=>ganttTouch.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y])=>({x,y}))});
+  const touchPosition=()=>page.locator('[data-bar="'+dragFixture.id+'"]').evaluate(el=>{
+   el.scrollIntoView({block:'center',inline:'center'});
+   const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);
+   return {x,y,step:Number(document.querySelector('.g-sheet').dataset.px),hit:hit?.closest('[data-bar]')===el&&!hit.closest('[data-edge]')};
+  });
+  await page.keyboard.press('Escape');
+  const toSelect=await touchPosition();
+  assert(toSelect.hit,'Touch can hit the center of a short bar: '+JSON.stringify(toSelect));
+  await tapOrDrag('touchStart',[[toSelect.x,toSelect.y]]);await tapOrDrag('touchEnd',[]);
+  await page.waitForFunction(id=>G2.selected===id,dragFixture.id,{timeout:3500});
+  const toMove=await touchPosition();assert(toMove.hit);
+  await tapOrDrag('touchStart',[[toMove.x,toMove.y]]);
+  for(let n=1;n<=5;n++)await tapOrDrag('touchMove',[[toMove.x+n*toMove.step*2/5,toMove.y]]);
+  await tapOrDrag('touchEnd',[]);await waitDate(dragFixture.after);
+  assert.equal((await draggedDates()).duration,2,'Mobile touch on the center moves rather than resizing');
+  assert.equal((await draggedDates()).lag,0);
+  await ganttTouch.detach();
+  console.log('PASS Gantt touch at 390 px: tap and move from the center of a short bar, without resizing');
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
