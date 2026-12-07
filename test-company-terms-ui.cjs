@@ -17,5 +17,12 @@ function reset(){ctx.assignment={id:'assignment',user_id:A,work_id:work,name:'Em
  reset();let writes=0;ctx.eliteRequest=async()=>{writes++;return []};const submit=get('tcTermsForm').onsubmit,oldBack=get('closeTask').onclick;run("sessionEpoch++;session={access_token:'B',user:{id:'"+B+"'}}");oldBack();assert.equal(get('taskDialog'),null,'A stale dialog can be closed without reopening its old view');await submit({preventDefault(){}});assert.equal(writes,0);
  reset();let release;ctx.eliteRequest=()=>new Promise(r=>release=r);const old=get('tcTermsForm').onsubmit({preventDefault(){}});run("sessionEpoch++;session={access_token:'B',user:{id:'"+B+"'}};WORK_CONTRACTORS=[];closeTaskDialog();dialogForm('<div id=\"closeTask\"></div><p>Vista nueva</p>')");const next=get('taskDialog');release([{...ctx.assignment,economic_terms:[]}]);await old;assert.equal(get('taskDialog'),next);assert.equal(run('WORK_CONTRACTORS.length'),0);
  reset();ctx.eliteRequest=async()=>[];await get('tcTermsForm').onsubmit({preventDefault(){}});assert(get('tcTermsError').textContent.includes('cambió'));assert.equal(get('tcTermsSave').disabled,false);
+ reset();run("assignment.economic_terms=[{mode:'unit',unit:'h',price:45,valid_from:'2000-12-01',reference:'',note:'Tarifa anterior'},{mode:'unit',unit:'h',price:49,valid_from:'2099-01-01',reference:'',note:'Tarifa futura'}];TCCompanyTerms.open(assignment)");
+ const dialog=get('taskDialog'),current=dialog.querySelector('[data-terms-rate=current]'),future=dialog.querySelector('[data-terms-rate=future]');
+ assert(current.textContent.includes('45,00')&&future.textContent.includes('49,00'));
+ assert.equal(current.querySelector('time').getAttribute('datetime'),'2000-12-01');
+ assert.equal(future.querySelector('time').getAttribute('datetime'),'2099-01-01');
+ assert.equal(get('tcTermsEditor').hasAttribute('open'),false);
+ assert.equal(dialog.querySelector('.tc-terms-history').hasAttribute('open'),false);
  console.log('PASS: terms verify returned keys independent of JSONB ordering, reject old forms and concurrent revisions, and ignore late cross-account responses.');
 })().catch(e=>{console.error(e);process.exit(1)});

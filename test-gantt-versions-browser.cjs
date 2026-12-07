@@ -564,6 +564,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#tcTermsNote','Condiciones originales');
   await page.locator('#tcTermsSave').click();
   await page.getByText('Revisiones (1)',{exact:true}).waitFor();
+  assert.equal(await page.locator('#tcTermsForm').isVisible(),false);
+  assert.equal(await page.locator('[data-terms-rate=current] time').getAttribute('datetime'),'2026-11-01');
+  await page.locator('#tcTermsEditor summary').click();
   await page.selectOption('#tcTermsMode','fixed');
   await page.fill('#tcTermsPrice','1000');
   await page.fill('#tcTermsDate','2026-12-01');
@@ -585,11 +588,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(termRows[0].economic_terms[1].mode,'fixed');
   // Price actual quantities on a work without Gantt, using a dated unit revision.
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#tcTermsEditor summary').click();
   await page.fill('#tcTermsPrice','40.125');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Tarifa para partes QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (3)',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   const costReport=editedLot.at(-1);
   await page.evaluate(id=>editDailyReport(id),costReport.id);
-  await page.selectOption('#daCompany0',companyId);await page.selectOption('#daConcept0',{label:'Bomba estacionaria QA · h'});await page.fill('#daQuantity0','2.5');await page.locator('#dailySave').click();await page.locator('#dailyForm').waitFor({state:'detached'});
+  await page.selectOption('#daCompany0',companyId);await page.selectOption('#daConcept0',{label:'Bomba estacionaria QA · h'});assert.equal(await page.getByLabel('Cantidad ejecutada (h)',{exact:true}).count(),1);assert.equal(await page.getByLabel('Importe (€)',{exact:true}).count(),0);await page.fill('#daQuantity0','2.5');await page.locator('#dailySave').click();await page.locator('#dailyForm').waitFor({state:'detached'});
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecReportCosts').click();
   await page.getByRole('button',{name:'Valorar',exact:true}).first().click();
   assert((await page.locator('#costValueTotal').innerText()).includes('100,31'));
@@ -866,6 +870,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#tcTermsEditor summary').click();
   await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','1000');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Contrato cerrado aprobado QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (4)',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
