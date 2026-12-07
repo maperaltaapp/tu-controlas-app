@@ -773,6 +773,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.setViewportSize({width,height:900});
    assert(await page.locator('.ec-indirect-table').evaluate(table=>table.scrollWidth<=table.clientWidth+2),'Indirect comparison fits at '+width);
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Indirects do not overflow the page at '+width);
+   await page.locator('#ecIndirects').scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});
   }
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
