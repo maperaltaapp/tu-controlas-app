@@ -775,7 +775,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Indirects do not overflow the page at '+width);
    const wholeWords=await page.locator('.compare-bars small').evaluateAll(labels=>labels.every(label=>{
     const style=getComputedStyle(label),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;
-    return label.textContent.trim().split(/\s+/).every(word=>context.measureText(word).width<=label.clientWidth+1);
+    return label.textContent.trim().split(/\s+/).every(word=>context.measureText(word).width<=label.getBoundingClientRect().width+1);
    }));
    assert(wholeWords,'Comparison category words fit without overlap at '+width);
 
