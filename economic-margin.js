@@ -8,6 +8,7 @@ const money=n=>Number.isFinite(n)?new Intl.NumberFormat('es-ES',{style:'currency
 const pct=n=>Number.isFinite(n)?new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %':'Sin datos';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'')?Date.parse(s+'T00:00:00Z')/86400000:NaN;
+const displayDate=value=>Number.isFinite(day(value))?new Intl.DateTimeFormat('es-ES',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'}).format(new Date(value+'T12:00Z')):String(value??'');
 const leaves=rows=>{const parents=new Set((rows||[]).map(r=>r.parent_id).filter(Boolean));return (rows||[]).filter(r=>r.id&&!r.is_group&&!r.milestone&&!parents.has(r.id))};
 function latest(records,kind,cutoff){
  const rows=(records||[]).filter(x=>x.snapshot_type===kind&&day(x.as_of)<=day(cutoff));
@@ -40,7 +41,7 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   const record=key=>{
    const total=meta.totals?.[key];if(total===null||total===undefined||!valid(Number(total)))return null;
    return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:valid(contract)?contract:null,
-    actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:'Planilla · '+worksheet.as_of,_worksheet:true};
+    actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:null,_worksheet:true};
   };
   offer=record('offer');initial=record('initial');forecast=record('updated');
  }
@@ -111,10 +112,10 @@ function indirectHTML(inputs,s=summary(inputs)){
  const stages=rows.map(row=>{
   if(!row.record)return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">Sin datos</p></section>';
   const values=[['Indirectos añadidos',row.included?'Incluidos de origen':!row.record?'Sin datos':s.hasK?money(row.indirect):'Sin K'],['Coste total',money(row.total)],['Beneficio',money(row.benefit)],['Margen',pct(row.margin)]];
-  const source=row.record?esc(row.record._worksheet?row.record.source_note:referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(row.record.as_of):'Sin datos';
-  return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">'+source+'</p><dl>'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl></section>';
+  const source=row.record&&!row.record._worksheet?esc(referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(displayDate(row.record.as_of)):'';
+  return '<section class="ec-indirect-version"><h3>'+row.label+'</h3>'+(source?'<p class="ec-source">'+source+'</p>':'')+'<dl>'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl></section>';
  }).join('');
- return '<details id="ecIndirects" class="ec-indirects"><summary>Costes indirectos</summary><p class="ec-source">'+(s.hasK?'Factor K: '+pct(s.kPercent):'Sin factor K. No se han añadido costes indirectos.')+' · Corte: '+esc(inputs.date)+'</p><div class="ec-indirect-versions">'+stages+'</div>'+(warning?'<p class="ec-source">'+warning+'</p>':'')+'</details>';
+ return '<details id="ecIndirects" class="ec-indirects"><summary>Costes indirectos</summary><p class="ec-source">'+(s.hasK?'Factor K: '+pct(s.kPercent):'Sin factor K. No se han añadido costes indirectos.')+' · Corte: '+esc(displayDate(inputs.date))+'</p><div class="ec-indirect-versions">'+stages+'</div>'+(warning?'<p class="ec-source">'+warning+'</p>':'')+'</details>';
 }
 function kFormHTML(records,date){
  const k=latestK(records,date);

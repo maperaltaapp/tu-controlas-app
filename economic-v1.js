@@ -455,7 +455,7 @@ function openWeightsForm(view,plan,entries,forecasts){
  const formatter=n=>new Intl.NumberFormat('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
  const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td>'+((base.costs||[])[i]===undefined?'—':euro(base.costs[i]))+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Peso de '+escape(p.name)+'"></td></tr>').join('');
  const message=base.source==='unavailable'?base.reason:'Cambia el peso de una partida y se redistribuirá la diferencia entre las demás.';
- dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Pesos físicos por partida</h2><button id="closeTask" type="button" class="light">✕</button></div><p class="small">'+escape(message)+'</p><div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste previsto</th><th>Peso %</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Recalcular por costes</button><button type="submit" class="dark" id="ecWeightsSave">Guardar pesos en Gantt</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
+ dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div><p class="small">'+escape(message)+'</p><div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste previsto</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Recalcular por costes</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
  const form=$('ecWeightsForm');if(!form)return;const inputs=[...form.querySelectorAll('[data-w-index]')];
  const alive=()=>validView(view)&&$('ecWeightsForm')===form&&planOf(view.id).revision===current.revision;
  const messageEl=$('ecWeightsError');
@@ -491,7 +491,7 @@ function openWeightsForm(view,plan,entries,forecasts){
    next=ElitePlanning.derive(next);ElitePlanning.validate(next);
    if((current.phases||[]).some(p=>!p.task_id&&!p.is_group&&!current.phases.some(c=>c.parent_id===p.id))
      &&!confirm('Este Gantt contiene actividades sin tarea vinculada. Guardarlo puede crear tareas vinculadas. ¿Continuar?'))return;
-   if(!confirm('¿Guardar estos pesos en el Gantt? Se actualizará el avance ponderado, conservando la planificación inicial.'))return;
+   if(!confirm('¿Guardar esta ponderación? Se actualizará el avance de la obra, conservando la planificación inicial.'))return;
   }catch(err){messageEl.textContent=err.message;return}
   view.saving=true;$('ecWeightsSave').disabled=true;
   try{
