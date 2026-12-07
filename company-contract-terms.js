@@ -30,7 +30,7 @@ function validate(item){
  return item;
 }
 function forDate(items,date){return (items||[]).map((item,i)=>({item,i})).filter(({item})=>item.valid_from<=date).sort((a,b)=>a.item.valid_from.localeCompare(b.item.valid_from)||a.i-b.i).at(-1)?.item||null}
-function open(assignment,{guard=()=>true,onBack=null}={}){
+function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===assignment.work_id);
  if(!owner||!session?.access_token||!work||work.user_id!==owner||assignment.user_id!==owner||!guard())return;
  const terms=assignment.economic_terms||[],editable=!work.archived_at&&!assignment.unlinked_at,esc=root.esc||((s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
@@ -41,7 +41,7 @@ function open(assignment,{guard=()=>true,onBack=null}={}){
  const savedAllocations=last?.activity_allocations||[],savedAmounts=new Map(savedAllocations.map(r=>[r.activity_id,r.amount]));
  const partNames=new Map(phases.map(p=>[p.id,p.name]));
  const editableRows=[...parts,...savedAllocations.filter(r=>!parts.some(p=>p.id===r.activity_id)).map(r=>({id:r.activity_id,name:'Partida retirada'}))];
- const allocationPanel=editableRows.length?`<details id="tcAllocationPanel" hidden><summary>Repartir entre partidas</summary><div class="tc-allocation-rows">${editableRows.map(p=>`<label class="form-pair"><span>${esc(p.name)}</span><input type="number" min="0" max="10000000000" step="0.01" inputmode="decimal" aria-label="Importe de ${esc(p.name)}" data-tc-allocation="${esc(p.id)}" value="${savedAmounts.get(p.id)??''}"></label>`).join('')}</div><dl class="tc-allocation-totals"><div><dt>Contratado</dt><dd id="tcAllocationTotal">—</dd></div><div><dt>Asignado</dt><dd id="tcAllocationAssigned">—</dd></div><div><dt>Sin asignar</dt><dd id="tcAllocationRemaining">—</dd></div></dl><p id="tcAllocationError" class="status err" role="status"></p></details>`:'';
+ const allocationPanel=splitReady&&editableRows.length?`<details id="tcAllocationPanel" hidden><summary>Repartir entre partidas</summary><div class="tc-allocation-rows">${editableRows.map(p=>`<label class="form-pair"><span>${esc(p.name)}</span><input type="number" min="0" max="10000000000" step="0.01" inputmode="decimal" aria-label="Importe de ${esc(p.name)}" data-tc-allocation="${esc(p.id)}" value="${savedAmounts.get(p.id)??''}"></label>`).join('')}</div><dl class="tc-allocation-totals"><div><dt>Contratado</dt><dd id="tcAllocationTotal">—</dd></div><div><dt>Asignado</dt><dd id="tcAllocationAssigned">—</dd></div><div><dt>Sin asignar</dt><dd id="tcAllocationRemaining">—</dd></div></dl><p id="tcAllocationError" class="status err" role="status"></p></details>`:'';
  const description=item=>(item.mode==='fixed'?'Precio cerrado: ':'Tarifa: ')+money(item.price)+(item.mode==='fixed'?'':' / '+item.unit);
  const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p>${item.activity_allocations?.length?`<details><summary>Reparto</summary><ul>${item.activity_allocations.map(r=>`<li>${esc(partNames.get(r.activity_id)||'Partida retirada')} · ${esc(money(r.amount))}</li>`).join('')}</ul></details>`:''}</li>`).reverse().join('');
  const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Contrato y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}</p><p>${last?esc(description(last)):'Sin condiciones vigentes'}</p>${history?`<details><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<form id="tcTermsForm"><h3>${terms.length?'Nueva revisión':'Condiciones económicas'}</h3><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${planningToday()}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form>`:''}</div>`);
@@ -68,7 +68,7 @@ function open(assignment,{guard=()=>true,onBack=null}={}){
   inputs.forEach(input=>input.disabled=!fixed);summary();
  };
  field('tcTermsPrice').oninput=summary;inputs.forEach(input=>input.oninput=summary);
- if(last?.mode==='fixed'){field('tcTermsMode').value='fixed';field('tcTermsPrice').value=String(last.price);field('tcTermsReference').value=last.reference;}
+ if(splitReady&&savedAllocations.length&&last?.mode==='fixed'){field('tcTermsMode').value='fixed';field('tcTermsPrice').value=String(last.price);field('tcTermsReference').value=last.reference;}
  field('tcTermsMode').onchange();
  field('tcTermsForm').onsubmit=async e=>{
   e.preventDefault();if(!current()||saving)return;
@@ -83,7 +83,7 @@ function open(assignment,{guard=()=>true,onBack=null}={}){
    if(!current())return;
    if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==assignment.id||rows[0].user_id!==owner||(!Array.isArray(rows[0].economic_terms)||rows[0].economic_terms.length!==next.length||!next.every((item,i)=>Object.keys(item).every(k=>(k==='activity_allocations'?sameAllocation(item[k],rows[0].economic_terms[i]?.[k]):item[k]===rows[0].economic_terms[i]?.[k])))))throw Error('La asignación cambió. Vuelve a abrirla antes de guardar.');
    WORK_CONTRACTORS=WORK_CONTRACTORS.map(row=>row.id===assignment.id?rows[0]:row);
-   open(rows[0],{guard,onBack});
+   open(rows[0],{guard,onBack,splitReady});
   }catch(error){if(current())field('tcTermsError').textContent=error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
  };
 }

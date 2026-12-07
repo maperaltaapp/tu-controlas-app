@@ -2,7 +2,8 @@ begin;
 do $check$
 begin
  if (select md5(prosrc) from pg_proc where oid='elite_private.tc_check_assignment_terms()'::regprocedure) is distinct from 'd84a764f07531d9e375cb995474051b3'
-  or (select md5(prosrc) from pg_proc where oid='elite_private.tc_execution_cost_guard()'::regprocedure) is distinct from '74bbcd88c1e19c9501be0d63f9c0346c' then
+  or (select md5(prosrc) from pg_proc where oid='elite_private.tc_execution_cost_guard()'::regprocedure) is distinct from '74bbcd88c1e19c9501be0d63f9c0346c'
+  or (select md5(prosrc) from pg_proc where oid='public.tc_cost_sheet_context(uuid)'::regprocedure) is distinct from '8fc3cf9134ab9900f52dd9d342cc608a' then
   raise exception 'La validación de contratos o valoraciones cambió. Revisar antes de migrar.';
  end if;
 end $check$;
@@ -189,8 +190,7 @@ begin
  new.source_name:='Partes valorados';new.source_line:=new.id::text;new.created_at:=statement_timestamp();return new;
 end $$;
 
-drop function public.tc_value_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric);
-create function public.tc_value_report_resource(operation_id uuid,target_report uuid,target_assignment uuid,activity_key jsonb,expected_report timestamptz,expected_assignment timestamptz,terms_id uuid,previous_id uuid,covered boolean,covered_by uuid,cancel_valuation boolean,reason text,fixed_percent numeric default null,activity_cost_basis numeric default null)
+create function public.tc_value_split_report_resource(operation_id uuid,target_report uuid,target_assignment uuid,activity_key jsonb,expected_report timestamptz,expected_assignment timestamptz,terms_id uuid,previous_id uuid,covered boolean,covered_by uuid,cancel_valuation boolean,reason text,fixed_percent numeric default null,activity_cost_basis numeric default null)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare uid uuid:=auth.uid();input jsonb;r public.elite_work_economic_entries;wid uuid;
 begin
@@ -210,7 +210,20 @@ begin
  insert into public.elite_work_economic_entries(id,user_id,work_id,kind,amount,source_name,source_line,valuation) values(operation_id,uid,wid,'accrual',0,'Partes valorados',operation_id::text,jsonb_build_object('input',input)) returning * into r;
  return to_jsonb(r);
 end $$;
-revoke all on function public.tc_value_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric,numeric) from public,anon;
-grant execute on function public.tc_value_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric,numeric) to authenticated;
+revoke all on function public.tc_value_split_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric,numeric) from public,anon;
+grant execute on function public.tc_value_split_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric,numeric) to authenticated;
+create or replace function public.tc_cost_sheet_context(target_work uuid) returns jsonb
+language plpgsql security invoker set search_path='' as $$
+declare w public.elite_works; p jsonb; e text; s text; c text;
+begin
+ if auth.uid() is null then raise exception 'Inicia sesión.';end if;
+ select * into w from public.elite_works where id=target_work and user_id=auth.uid();
+ if w.id is null then raise exception 'Obra no disponible.';end if;
+ select to_jsonb(t) into p from public.elite_work_plans t where work_id=target_work and user_id=auth.uid();
+ select md5(coalesce(jsonb_agg(to_jsonb(t) order by id),'[]')::text) into e from public.elite_work_economic_entries t where work_id=target_work and user_id=auth.uid();
+ select md5(coalesce(jsonb_agg(to_jsonb(t) order by id),'[]')::text) into s from public.tc_cost_forecast_snapshots t where work_id=target_work and user_id=auth.uid();
+ select md5(coalesce(jsonb_agg(jsonb_build_array(t.id,t.unlinked_at,t.economic_terms) order by t.id),'[]')::text) into c from public.elite_work_contractors t where t.work_id=target_work and t.user_id=auth.uid() and t.economic_terms is not null;
+ return jsonb_build_object('contracts',c,'work',w.updated_at,'plan',md5(coalesce(p,'null')::text),'entries',e,'snapshots',s);
+end $$;
 notify pgrst,'reload schema';
 commit;

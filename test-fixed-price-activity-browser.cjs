@@ -46,6 +46,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.click('#costValueSave');await page.getByRole('button',{name:'Revisar valoración',exact:true}).waitFor();
   const valuation=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).find(r=>r.kind==='accrual'),WORK);
   assert.equal(Number(valuation.amount),3000);assert.equal(Number(valuation.valuation.snapshot.price),12000);
+  await page.locator('#taskDialog #closeTask').click();
+  await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  await page.locator('[data-sheet-contracts]').click();
+  const forecast=page.locator('#tcCostSplitDraft');
+  await forecast.waitFor();
+  const text=await forecast.innerText();
+  assert.match(text,/9000 €|9\.000 €/);assert.match(text,/8000 €|8\.000 €/);
+  await forecast.locator('[data-contract-extra]').nth(0).fill('0');await forecast.locator('[data-contract-extra]').nth(1).fill('0');
+  await forecast.getByRole('button',{name:'Aplicar al borrador',exact:true}).click();
+  const updated=page.locator('[data-sheet-column="updated"]');
+  assert.equal(await updated.nth(0).inputValue(),'12000');
+  assert.equal(await updated.nth(1).inputValue(),'8000');
+  const persisted=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).length,WORK);
+  assert.equal(persisted,0,'Applying to the draft does not publish a worksheet');
+  for(const col of ['offer','initial','updated'])await page.locator('[data-sheet-column="'+col+'"]').evaluateAll((els)=>els.filter(e=>!e.value).forEach(e=>{e.value='0';e.dispatchEvent(new Event('input',{bubbles:true}))}));
+  await page.locator('[data-sheet-save]').click();
+  await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  const worksheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),WORK);
+  assert.equal(worksheet.worksheet_meta.totals.updated,20000);
+  assert.equal(worksheet.worksheet_meta.actual_cost,3000);
+  assert.equal(worksheet.worksheet_meta.remaining_cost,17000);
   assert.deepEqual(errors,[]);
   console.log('PASS: save and reload of 20,000 € split, no accrual, overflow protection, screenshots '+dir);
  }finally{if(browser)await browser.close();server.kill()}
