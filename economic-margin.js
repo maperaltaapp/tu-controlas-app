@@ -84,6 +84,36 @@ function chart(records,offerMargin,date,k){
  obs.forEach((p,i)=>{out+='<circle cx="'+xpos(i).toFixed(1)+'" cy="'+ypos(p.margin).toFixed(1)+'" r="4" fill="#16835d"/>';if(i===0||i===obs.length-1||obs.length<5)out+='<text x="'+xpos(i).toFixed(1)+'" y="207" text-anchor="middle">'+p.date.slice(8)+'/'+p.date.slice(5,7)+'</text>';});
  return out+'</svg><div class="ec-margin-legend"><span>━━ Margen previsto al cierre</span><span>┄ Margen de oferta</span></div>';
 }
+function indirectRows(s){
+ return [['Oferta',s.offer],['Plan inicial',s.initial],['Plan actualizado',s.forecast]].map(([label,record])=>{
+  const b=forecastBreakdown(record,s.kPercent),rawRevenue=record?.forecast_revenue;
+  const revenue=rawRevenue===null||rawRevenue===undefined||String(rawRevenue).trim()===''?null:Number(rawRevenue);
+  return {label,record,total:b.final,indirect:isIncluded(record)?null:b.indirect,
+   benefit:positive(revenue)&&valid(b.final)?Math.round((revenue-b.final)*100)/100:null,
+   margin:margin(revenue,b.final),included:isIncluded(record)};
+ });
+}
+function indirectHTML(inputs,s=summary(inputs)){
+ const rows=indirectRows(s),referenceLabels={'Oferta':inputs.offerReferenceLabel,'Plan inicial':inputs.plannedReferenceLabel,'Plan actualizado':inputs.forecastReferenceLabel},values=[
+  ['Referencia',row=>row.record?esc(referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(row.record.as_of):'Sin datos'],
+  ['Indirectos añadidos',row=>row.included?'Incluidos de origen':!row.record?'Sin datos':s.hasK?money(row.indirect):'Sin K'],
+  ['Coste total',row=>money(row.total)],['Beneficio',row=>money(row.benefit)],['Margen',row=>pct(row.margin)]
+ ];
+ const scopes=rows.filter(row=>row.record).map(row=>String(({Oferta:inputs.offerScope,'Plan inicial':inputs.plannedScope,'Plan actualizado':inputs.forecastScope})[row.label]||'').trim());
+ const warning=new Set(scopes.filter(Boolean)).size>1?'Cambios de alcance entre referencias. Lee cada margen por separado.':scopes.length>1&&scopes.some(scope=>!scope)?'Alcance sin confirmar para alguna referencia. La comparación es orientativa.':'';
+ return '<details id="ecIndirects" class="ec-indirects"><summary>Costes indirectos</summary><p class="ec-source">'+
+  (s.hasK?'Factor K: '+pct(s.kPercent):'Sin factor K. No se han añadido costes indirectos.')+' · Corte: '+esc(inputs.date)+
+  '</p><table class="ec-indirect-table"><thead><tr><th scope="col">Concepto</th>'+rows.map(row=>'<th scope="col">'+row.label+'</th>').join('')+
+  '</tr></thead><tbody>'+values.map(([label,format])=>'<tr><th scope="row">'+label+'</th>'+rows.map(row=>'<td>'+format(row)+'</td>').join('')+'</tr>').join('')+
+  '</tbody></table>'+(warning?'<p class="ec-source">'+warning+'</p>':'')+'</details>';
+}
+function kFormHTML(records,date){
+ const k=latestK(records,date);
+ return '<form id="ecMarginForm"><div class="top"><h2>Costes indirectos</h2><button id="closeTask" type="button" class="light">✕</button></div>'+
+  '<input id="ecMarginKind" type="hidden" value="k_setting"><input id="ecMarginNote" type="hidden" value="">'+
+  '<label>Factor K (%)<input id="ecMarginK" type="number" min="0" max="100" step="0.001" value="'+(k===null?'':k)+'"></label>'+
+  '<div id="ecMarginError" class="status err" role="alert"></div><button id="ecMarginSave" class="dark">Guardar</button></form>';
+}
 function render(inputs, s=summary(inputs)){
  const review=s.forecast||s.initial;
  const dateLabel=record=>new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z'));
@@ -298,5 +328,5 @@ function parseForm(form,info){
  const note=form.querySelector('#ecMarginNote').value.trim();
  return {work_id:info.id,snapshot_type:kind,as_of:asOf,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
-return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm};
+return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm};
 });

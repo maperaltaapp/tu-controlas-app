@@ -755,6 +755,32 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Activity detail scroll remains inside its table at '+width)}
 
 
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
+  await page.locator('#ecKEdit').click();
+  assert.equal(await page.locator('#ecMarginForm input:visible').count(),1);
+  assert.equal(await page.locator('#ecMarginForm select').count(),0);
+  assert.equal(await page.locator('#ecMarginForm input[type=checkbox]').count(),0);
+  await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
+  await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  const savedK=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(row=>row.snapshot_type==='k_setting'),cutoffWork);
+  assert.equal(Number(savedK.k_indirect_pct),8);
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecIndirects>summary').click();
+  assert.equal(await page.getByText('Referencias e indirectos',{exact:true}).count(),0);
+  assert.deepEqual(await page.locator('.compare-bars').first().locator('small').allTextContents(),['Oferta','Plan inicial','Plan actualizado']);
+  assert((await page.locator('#ecIndirects').innerText()).includes('113.400'));
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.locator('.ec-indirect-table').evaluate(table=>table.scrollWidth<=table.clientWidth+2),'Indirect comparison fits at '+width);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Indirects do not overflow the page at '+width);
+   await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});
+  }
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
+  assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
+  await page.fill('#ecMarginK','');await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecIndirects>summary').click();
+  assert((await page.locator('#ecIndirects').innerText()).includes('Sin factor K'));
+
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecWeightsEdit').click();await page.locator('#ecWeightsForm').waitFor();
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});

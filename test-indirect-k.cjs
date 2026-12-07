@@ -44,4 +44,25 @@ const html=fs.readFileSync('index.html','utf8');
 assert.match(fs.readFileSync('economic-v1.js','utf8'),/ecKEdit/);
 assert.match(fs.readFileSync('economic-margin.css','utf8'),/ec-k-warning/);
 assert.match(html,/economic-margin.js/);
-console.log('PASS: K optional/zero/change/unset, indirect double-count guard, BAC/AC base remains untouched, offer and PM margin, chart and K form');
+const approvedExample=[
+ {snapshot_type:'offer',as_of:'2026-11-01',total_cost:90000,forecast_revenue:118000},
+ {snapshot_type:'pm_initial',as_of:'2026-11-02',total_cost:94000,forecast_revenue:118000},
+ {snapshot_type:'forecast',as_of:R,total_cost:99000,forecast_revenue:118000,actual_cost:63500,remaining_cost:35500},
+ {snapshot_type:'k_setting',as_of:R,total_cost:0,k_indirect_pct:8}
+];
+const originalExample=JSON.stringify(approvedExample),comparison=M.indirectRows(f(approvedExample));
+assert.deepEqual(comparison.map(row=>row.total),[97200,101520,106920]);
+assert.equal(comparison[2].benefit,11080);
+assert(Math.abs(comparison[2].margin-9.389830508474576)<1e-10);
+assert.deepEqual(comparison.map(row=>row.indirect),[7200,7520,7920]);
+assert.equal(JSON.stringify(approvedExample),originalExample);
+const legacyComparison=M.indirectRows(f(included.concat(withK.slice(-1))));
+assert.equal(legacyComparison[2].total,127000);assert.equal(legacyComparison[2].indirect,null);
+assert(M.indirectHTML({records:included.concat(withK.slice(-1)),date:R}).includes('Incluidos de origen'));
+assert(M.indirectHTML({records:base,date:R}).includes('Sin K'));
+assert.equal(M.indirectRows(f([]))[2].total,null);
+const kOnly=M.kFormHTML(approvedExample,R);
+assert(kOnly.includes('value="8"'));assert(!kOnly.includes('<select'));assert(!kOnly.includes('checkbox'));
+assert.equal((kOnly.match(/type="number"/g)||[]).length,1);
+assert.equal(M.indirectRows(f(base.map(row=>({...row,forecast_revenue:null}))))[0].benefit,null);
+console.log('PASS: K optional/zero/change/unset, no double count, three-stage indirect comparison, missing revenue, approved 8% example, immutable records and minimal K form');

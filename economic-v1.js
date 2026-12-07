@@ -185,7 +185,7 @@ function costCard(data,margin){
 }
 function comparison(title,values,format){
  const min=Math.min(0,...values.filter(Number.isFinite)),max=Math.max(0,...values.filter(Number.isFinite)),span=max-min||1,base=-min/span*100;
- return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div><b>${v===null?'—':format(v)}</b><div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan','Cierre'][i]}</small></div>`).join('')}</div></section>`;
+ return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div><b>${v===null?'—':format(v)}</b><div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan inicial','Plan actualizado'][i]}</small></div>`).join('')}</div></section>`;
 }
 function progressCard(data){
  const {plan,date}=data,actual=physical(plan,date),target=planned(plan,date),delta=actual===null||target===null?null:actual-target;
@@ -231,7 +231,7 @@ function renderSummary(body,data){
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
  const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline);
  const pending='<p>Previsiones pendientes de cargar.</p>';
- const closing=data.forecastError?'<section class="ec-card"><h2>Previsión de cierre</h2>'+pending+'</section>':marginLib.render(inputs,margin);
+ const indirects=data.forecastError?pending:marginLib.indirectHTML(inputs,margin);
  const sections=[
   ['ecForecast','Desglose de la previsión de cierre',()=>data.forecastError?pending:marginLib.forecastDetail(margin.forecast,margin.kPercent)],
   ['ecParts','Avance, pesos y costes por partida',()=>partsDetail(data,f)],
@@ -245,7 +245,7 @@ function renderSummary(body,data){
  body.innerHTML='<div class="ec-overview">'+data.progressHtml+costCard(data,margin)+'</div>'+
   '<section class="ec-card comparison"><h2>Previsión de cierre</h2><div class="compare-pair">'+
   comparison('Márgenes',[margin.offerMargin,margin.initialMargin,margin.forecast?margin.currentMargin:null],percent)+
-  comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div><details><summary>Referencias e indirectos</summary>'+closing+'</details></section>'+
+  comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div>'+indirects+'</section>'+
   '<section class="ec-card"><h2>Plazo y coste</h2><div class="brief-values">'+metric('Plazo · SPI',decimal(pmi.spi))+metric('Coste · CPI',decimal(pmi.cpi))+'</div></section>'+
   '<section class="ec-card"><h2>Certificación y contrato</h2><div class="brief-values">'+metric('Precio de venta',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),f.contract>0&&f.certified!=null?percent(f.certified/f.contract*100):'')+'</div></section>'+
   sections.map(([id,title])=>`<details id="${id}" class="ec-card ec-fold"><summary>${title}</summary><div></div></details>`).join('');
@@ -492,12 +492,12 @@ function openWeightsForm(view,plan,entries,forecasts){
 function openMarginForm(view,plan,records,forecasts,presetKind=null){
  if(!validView(view)||view.saving)return;
  const info={id:view.id,plan,date:planningToday(),finance:finance(plan,records,planningToday()),forecasts,financeAt:date=>finance(plan,records,date)};
- dialogForm(marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
- const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;marginLib.configureForm(form,info);
+ dialogForm(presetKind==='k_setting'?marginLib.kFormHTML(forecasts,info.date):marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
+ const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;if(presetKind!=='k_setting')marginLib.configureForm(form,info);
  form.onsubmit=async e=>{
   e.preventDefault();if(!validView(view)||view.saving||$('ecMarginForm')!==form)return;
   let payload;try{payload=marginLib.parseForm(form,info)}catch(err){$('ecMarginError').textContent=err.message;return}
-  if(!confirm('¿Guardar esta previsión? Se añadirá una versión histórica y no se sobrescribirán los datos anteriores.'))return;
+  if(presetKind!=='k_setting'&&!confirm('¿Guardar esta previsión? Se añadirá una versión histórica y no se sobrescribirán los datos anteriores.'))return;
   view.saving=true;$('ecMarginSave').disabled=true;
   try{
    const created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});
