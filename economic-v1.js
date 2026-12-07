@@ -290,7 +290,8 @@ function comparisonValue(value,format){
 }
 function comparison(title,values,format){
  const min=Math.min(0,...values.filter(Number.isFinite)),max=Math.max(0,...values.filter(Number.isFinite)),span=max-min||1,base=-min/span*100;
- return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div>${comparisonValue(v,format)}<div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${['Oferta','Plan inicial','Plan actualizado'][i]}</small></div>`).join('')}</div></section>`;
+ const labels=['Oferta','Plan inicial','<span class="ec-bar-label-full">Plan actualizado</span><abbr class="ec-bar-label-short" title="Plan actualizado">Previsto</abbr>'];
+ return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div>${comparisonValue(v,format)}<div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${labels[i]}</small></div>`).join('')}</div></section>`;
 }
 function progressCard(data,chart=curve(data.plan,data.date)){
  const {plan,date}=data,actual=physical(plan,date),target=planned(plan,date),delta=actual===null||target===null?null:actual-target;
