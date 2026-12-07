@@ -853,9 +853,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.setViewportSize({width,height:900});
    const fit=await page.locator('#ecWeightsForm').evaluate(form=>{
     const scroller=form.querySelector('.ec-table-scroll'),table=scroller.querySelector('table'),columns=[...table.querySelectorAll('thead th')],right=columns.at(-1).getBoundingClientRect().right;
-    return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width};
+    const heading=columns.at(-1).querySelector('span')||columns.at(-1),style=getComputedStyle(heading),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;const widest=Math.max(...heading.textContent.trim().split(/\s+/).map(word=>context.measureText(word).width));
+    return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width,headingWidth:heading.getBoundingClientRect().width,widest,headingFont:style.font};
    });
-   assert.equal(fit.columns,3);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);
+   assert.equal(fit.columns,3);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);assert(fit.widest<=fit.headingWidth+1,'Weight heading words remain whole at '+width+': '+JSON.stringify(fit));
    await page.screenshot({path:path.join(dir,'ponderacion-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
