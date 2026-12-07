@@ -12,7 +12,7 @@ assert.equal(m.contract,118000);assert.equal(m.certified,42000);
 assert.equal(m.rows.length,4);assert.equal(m.rows.reduce((s,x)=>s+x.weight,0),100);
 assert(chart.points.length>30);assert(chart.points.some(x=>x.date===d.date&&x.real===57));
 assert(chart.trend.some(p=>p.date===d.date&&p.real===57));
-assert.equal(chart.trend.at(-1).date,'2026-12-07');
+assert.equal(chart.trend.at(-1).date,'2026-12-27');
 assert.equal(chart.trend.at(-1).real,100);
 assert(chart.projection);
 const costPoints=[0,0,0,10,50,80,100,100,100].map((planned,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),planned}));
@@ -174,3 +174,5 @@ const actualFit=E.approximateSeries(partPlot.points,'real');
 assert.equal(actualFit.length,2,'Only two known dates do not produce unmeasured slopes');
 assert.equal(actualFit[1][0],Date.parse('2026-12-07')/86400000);
 console.log('PASS: weighted 14/26 coverage, honest observed time range, continuous approximation and no green circles in physical chart.');
+
+assert.equal(E.costAxisLimit(113264),125000,'Cost ticks are readable rounded figures above all endpoints');

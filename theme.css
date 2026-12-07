@@ -324,3 +324,20 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
 .tc-parts-history .tc-report-resources>div+div{margin-top:5px}
 .tc-parts-history .tc-report-resources small{color:#607086}
 @media(max-width:420px){.tc-parts-history .tc-report-table th,.tc-parts-history .tc-report-table td{padding:7px 4px}.tc-parts-history .tc-report-table th:first-child{width:65px}}
+
+/* The cost card keeps the three closure references aligned above a full-width plot. */
+#app .ec-cost{display:block}
+#app .ec-cost .ec-lead-values{gap:8px 26px;margin-top:8px}
+#app .ec-cost .ec-lead-values dt{display:flex;align-items:center;gap:5px}
+#app .ec-cost .ec-lead-values i,#app .ec-cost-endpoint i{display:inline-block;width:12px;height:3px;flex:none;border-radius:2px}
+#app .ec-cost .ec-cost-cut-date{margin-top:5px}
+#app .ec-cost .ec-chart{height:clamp(170px,23vw,245px)}
+#app .ec-cost .ec-plot{padding-left:70px}
+#app .ec-cost-endpoints{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:12px 0 7px}
+#app .ec-cost-endpoint{min-width:0;border-top:2px solid currentColor;padding-top:6px;line-height:1.2}
+#app .ec-cost-endpoint[data-cost-key="planned"]{color:#246c9e}
+#app .ec-cost-endpoint[data-cost-key="updated"]{color:#7540a5}
+#app .ec-cost-endpoint[data-cost-key="cpi"]{color:#a6550a}
+#app .ec-cost-endpoint dt{display:flex;align-items:center;gap:4px;font-size:clamp(10px,2.7vw,13px)}
+#app .ec-cost-endpoint dd{margin:3px 0;font-weight:700;font-size:clamp(13px,3.8vw,20px);overflow-wrap:anywhere}
+#app .ec-cost-endpoint small{display:block;color:#465b6e;font-variant-numeric:tabular-nums}
