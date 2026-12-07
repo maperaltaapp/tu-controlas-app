@@ -314,8 +314,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const exported=fs.readFileSync(await csvDownload.path(),'utf8');
   assert(exported.includes('Aridos QA'));
   assert(exported.includes('"Bomba estacionaria QA";"2,5";"h"'));
-  await page.getByText('Totales de recursos',{exact:true}).click();
-  assert((await page.locator('.tc-report-resource-totals').innerText()).includes('2,5 h'));
+  assert((await page.locator('.tc-report-resources').innerText()).includes('2,5 h'));
+  assert.equal(await page.getByText('Totales de recursos',{exact:true}).count(),0);
+  assert.deepEqual(await page.locator('.tc-report-table th').allTextContents(),['Fecha','Descripción','Recursos']);
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const fit=await page.locator('.tc-report-table').evaluate(table=>{
+    const rect=table.getBoundingClientRect();
+    return {right:rect.right,viewport:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,columns:table.querySelectorAll('th').length};
+   });
+   assert.equal(fit.columns,3);assert(fit.right<=fit.viewport+2);assert(fit.overflow<=2);
+  }
+  await page.selectOption('#reportWork',daily.work);
+  assert.equal(await page.locator('.tc-report-work').count(),0);
+  assert.match(await page.locator('[data-report-id] time').innerText(),/^\d{2}\/\d{2}\/\d{2}$/);
+  await page.locator('[data-report-id]').click();
+  await page.locator('#dailyForm').waitFor();
+  assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
+  await page.locator('#closeTask').click();
+  await page.selectOption('#reportWork','');
 
 
   await page.selectOption('#reportCompany','');

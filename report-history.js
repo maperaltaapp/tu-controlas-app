@@ -55,7 +55,31 @@ function resourceTotals(rows,company=''){
   return {company,resource,unit,quantity:integer.format(milli/1000n)+(decimals?','+decimals:'')};
  });
 }
-root.TCReportHistory={bounds,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals};
+
+function shortDate(day){return /^\d{4}-\d{2}-\d{2}$/.test(day||'')?day.slice(8,10)+'/'+day.slice(5,7)+'/'+day.slice(2,4):String(day||'');}
+function reportResources(report,company=''){
+ const number=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3});
+ return (report.activities||[]).filter(a=>!company||a.contractor_id===company).map(a=>{
+  const parts=[];
+  if(Number.isFinite(a.actual_quantity)&&a.actual_quantity>=0&&a.concept_unit)
+   parts.push(number.format(a.actual_quantity)+' '+a.concept_unit+(a.concept_name?' · '+a.concept_name:''));
+  if(Number.isFinite(a.workers)&&a.workers>0)parts.push(number.format(a.workers)+' '+(a.workers===1?'operario':'operarios'));
+  if(Number.isFinite(a.machines)&&a.machines>0)parts.push(number.format(a.machines)+' '+(a.machines===1?'máquina':'máquinas'));
+  return {activity:a.activity_name||'',text:parts.join(' · ')};
+ }).filter(row=>row.text);
+}
+function reportTable(rows,works,workId,company){
+ return '<table class="tc-report-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Descripción</th><th scope="col">Recursos</th></tr></thead><tbody>'+rows.map(r=>{
+  const work=works.find(w=>w.id===r.work_id),activities=(r.activities||[]).filter(a=>!company||a.contractor_id===company);
+  const names=[...new Set(activities.map(a=>a.contractor_name).filter(Boolean))].join(', ');
+  const description=(r.notes||r.progress_note||activities.map(a=>a.activity_name).filter(Boolean).join(' · ')||'Parte de obra').trim();
+  const summary=[names,description].filter(Boolean).join(' · '),resources=reportResources(r,company);
+  const resourceView=resources.map(item=>'<div>'+(resources.length>1&&item.activity?'<small>'+esc(item.activity)+'</small>':'')+esc(item.text)+'</div>').join('')||'—';
+  return '<tr data-hold-kind="report" data-hold-id="'+esc(r.id)+'" data-report-id="'+esc(r.id)+'" tabindex="0" aria-label="'+esc('Abrir parte del '+shortDate(r.report_date)+' de '+(work?.name||'Obra'))+'"><td><time datetime="'+esc(r.report_date)+'">'+shortDate(r.report_date)+'</time></td><td>'+(!workId?'<b class="tc-report-work">'+esc(work?.name||'Obra')+'</b>':'')+'<span>'+esc(summary)+'</span></td><td class="tc-report-resources">'+resourceView+'</td></tr>';
+ }).join('')+'</tbody></table>'+(rows.length?'':'<p class="small">No hay partes para estos filtros.</p>');
+}
+
+root.TCReportHistory={bounds,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
 const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;query='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
 openFollowup=async function(){
@@ -77,9 +101,9 @@ renderFollowup=function(){
  const companies=companiesInReports(DAILY_REPORTS);
  if(filters.company&&!companies.some(([id])=>id===filters.company))filters.company='';
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||DAILY_REPORTS.some(r=>r.work_id===w.id)),shown=filterReports(DAILY_REPORTS,followWork,filters).filter(r=>tcSearchMatches(query,works.find(w=>w.id===r.work_id)?.name,r.notes,r.progress_note,(r.activities||[]).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))),error=bounds(filters).error;
- const totals=resourceTotals(shown,filters.company);
- const totalsView=totals.length?`<details class="tc-report-resource-totals"><summary>Totales de recursos</summary><ul>${totals.map(row=>`<li><span><b>${esc(row.resource)}</b><small>${esc(row.company)}</small></span><strong>${esc(row.quantity)} ${esc(row.unit)}</strong></li>`).join('')}</ul></details>`:'';
- $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row">${shown.length?'<button id="reportExportCsv" type="button" class="light">Descargar CSV</button>':''}<div id="followError" role="status class="status ${error?'err':''}">${error?esc(error):shown.length+' '+(shown.length===1?'parte':'partes')}</div></div></div>${totalsView}<div class="tc-report-history">${shown.map(r=>{const work=works.find(w=>w.id===r.work_id),companies=[...new Set((r.activities||[]).map(a=>a.contractor_name).filter(Boolean))].join(', '),activitySummary=(r.notes||r.progress_note||r.activities?.map(a=>a.activity_name).filter(Boolean).join(' · ')||'Parte de obra').trim(),summary=[companies,activitySummary].filter(Boolean).join(' · ');return `<button class="tc-report-item" data-hold-kind="report" data-hold-id="${r.id}" data-report-id="${r.id}"><b>${esc(work?.name||'Obra')}</b><time>${workDateLabel(r.report_date)}</time><span>${esc(summary.slice(0,120))}</span><i aria-hidden="true">›</i></button>`}).join('')||(!error?'<p class="small">No hay partes para estos filtros.</p>':'')}</div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
+ $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row">${shown.length?'<button id="reportExportCsv" type="button" class="light">Descargar CSV</button>':''}<div id="followError" role="status" class="status ${error?'err':''}">${error?esc(error):shown.length+' '+(shown.length===1?'parte':'partes')}</div></div></div><div class="tc-report-history">${reportTable(shown,works,followWork,filters.company)}</div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
+ $('reportWork').value=followWork;
+ $('reportWork').onchange=e=>{followWork=e.target.value;renderFollowup()};
  $('reportDateKind').value=filters.kind;
  const exportButton=$('reportExportCsv'),owner=session?.user?.id,epoch=sessionEpoch,company=filters.company;
  if(exportButton)exportButton.onclick=()=>{
@@ -95,10 +119,10 @@ renderFollowup=function(){
   $('reportCompany').value=filters.company;
   $('reportCompany').onchange=e=>{filters.company=e.target.value;renderFollowup();$('reportCompany')?.focus()};
  }
- $('reportSearch').oninput=e=>{const position=e.target.selectionStart;query=e.target.value;followWork='';renderFollowup();const input=$('reportSearch');input.focus();input.setSelectionRange?.(position,position)};
+ $('reportSearch').oninput=e=>{const position=e.target.selectionStart;query=e.target.value;renderFollowup();const input=$('reportSearch');input.focus();input.setSelectionRange?.(position,position)};
  $('reportDateKind').onchange=e=>{filters.kind=e.target.value;renderFollowup()};
  for(const [id,key]of [['reportDay','day'],['reportFrom','from'],['reportTo','to']])if($(id))$(id).onchange=e=>{filters[key]=e.target.value;renderFollowup()};
 
- document.querySelectorAll('[data-report-id]').forEach(button=>button.onclick=()=>editDailyReport(button.dataset.reportId));
+ document.querySelectorAll('[data-report-id]').forEach(row=>{row.onclick=()=>editDailyReport(row.dataset.reportId);row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();editDailyReport(row.dataset.reportId)}}});
 };
 })(window);
