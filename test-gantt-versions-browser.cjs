@@ -727,6 +727,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#workSale').inputValue(),'54000');await page.locator('#closeTask').click();
   assert.equal(await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada').length,manualWork),3);
 
+  const originalPlans=await page.evaluate(()=>structuredClone(WORK_PLANS));
+  const progressCard=page.locator('.ec-progress');
+  for(const [kind,expected] of [['empty',[]],['planned',['planned']],['real',['recorded']],['both',['planned','recorded']]]){
+   await page.evaluate(async ({id,kind})=>{
+    const row={id:'fixture-physical',name:'Partida QA',weight:100,start:'2026-10-01',end:'2026-12-30',
+     observations:['real','both'].includes(kind)?[{date:'2026-10-15',percent:20},{date:'2026-11-18',percent:35}]:[]};
+    const hasPlan=['planned','both'].includes(kind);
+    WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==id).concat({work_id:id,revision:0,phases:kind==='empty'?[]:[row],
+     baseline:hasPlan?[{...row,observations:[]}]:[],baseline_at:hasPlan?'2026-10-01':null});
+    await tcOpenEconomy(id);
+   },{id:noGanttWork,kind});
+   await progressCard.waitFor();
+   assert.deepEqual(await progressCard.locator('[data-series]').evaluateAll(nodes=>nodes.map(el=>el.dataset.series)),expected);
+   assert.equal(await progressCard.locator('svg.ec-chart').count(),expected.length?1:0);
+   assert.equal(await progressCard.getByText('Sin planificación aprobada',{exact:true}).count(),['empty','real'].includes(kind)?1:0);
+   assert.equal(await progressCard.getByText('Sin mediciones',{exact:true}).count(),['empty','planned'].includes(kind)?1:0);
+   if(['real','both'].includes(kind))assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'35%');
+   assert(!((await progressCard.innerText()).includes('Para ver las curvas')));
+  }
+  await page.evaluate(plans=>{WORK_PLANS=plans},originalPlans);
+
   await page.evaluate(()=>tcOpenEconomy('__prueba__'));
   await page.locator('.ec-progress').waitFor();
   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');

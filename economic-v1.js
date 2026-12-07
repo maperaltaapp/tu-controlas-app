@@ -187,7 +187,7 @@ function costAxisLimit(value){
  return unit*base*5;
 }
 function graph(data,amountScale=null){
- const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
+ const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
  const xDay=n=>Number(((n-lo)/Math.max(1,hi-lo)*100).toFixed(3)),x=date=>xDay(day(date)),y=value=>Number((100-value).toFixed(3));
  const path=(kind,source=points,fit=false)=>{
@@ -331,10 +331,10 @@ function progressCard(data,chart=curve(data.plan,data.date)){
  const partial=actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
  const rows=leaves(plan.phases||[]),measured=measurement.count;
  const last=rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
- const coverage=rows.length?`Medición en ${measured} de ${rows.length} partidas`:'Sin partidas en el Gantt';
+ const coverage=measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
  const milestone=(plan.phases||[]).filter(p=>p.milestone&&p.end>=date&&p.activity_status!=='done').sort((a,b)=>a.end.localeCompare(b.end))[0];
- const hasCurve=chart.points.some(p=>p.planned!==null||p.real!==null);
+ const hasCurve=chart.points.some(p=>Number.isFinite(p.planned)||Number.isFinite(p.real));
  return `<section class="ec-card ec-progress" aria-labelledby="ecProgressTitle">
   <h2 id="ecProgressTitle">Avance físico</h2><small class="ec-source">${plan.baseline_at?'Planificación V'+(Number(plan.reference_version)||0):'Sin planificación aprobada'}</small>
  <dl class="ec-lead-values"><div><dt>${partial?'Avance confirmado (parcial)':'Real medido'}</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
