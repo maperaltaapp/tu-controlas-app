@@ -38,11 +38,13 @@ assert.match(source,/if\(drag&&e.pointerId!==drag.pointer\)return/);
 assert.match(source,/d\.epoch!==sessionEpoch\|\|d\.owner!==owner\(\)\|\|d\.work!==G2\.work\|\|d\.revision!==planOf\(G2\.work\)\.revision/);
 assert.match(source,/G2\.busy\|\|G2\.draft\)return;const rows=gHydrate\(gRows\(\)\),next=reorder/);
 
-// TC-051: contractor line is conditional, accessible, and wraps 2 lines.
-assert.ok(source.includes('class="g-contractor" title='));
-assert.match(css,/\.g-clean \.g-contractor\{[^}]*-webkit-line-clamp:2/);
-assert.match(css,/\.g-clean \.g-grid-row\.has-contractor\{min-height:76px\}/);
-assert.doesNotMatch(source,/<small class="g-contractor">Sin subcontrata/);
+// TC-051: planning stays compact; registered companies are shown in execution view.
+const execution=fs.readFileSync(__dirname+'/gantt-version-ui.js','utf8');
+assert.doesNotMatch(source,/<small class="g-contractor"/);
+assert.doesNotMatch(source,/class="tc-row-progress"/);
+assert.ok(execution.includes("CONTRACTORS.find(c=>c.id===row.contractor_id)"));
+assert.ok(execution.includes("company?.name||'—'"));
+assert.ok(execution.includes('Avances y Subcontratas'));
 
 // TC-050: exercise deletion without server calls using an isolated sandbox.
 const start=source.indexOf('async function removeSelected(){'),end=source.indexOf('\n// One transactional endpoint',start);
