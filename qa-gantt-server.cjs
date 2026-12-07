@@ -12,6 +12,7 @@ if(!(await db.query("select exists(select 1 from pg_proc p join pg_namespace n o
 if(!(await db.query("select to_regprocedure('public.tc_value_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'fixed-price-valuations.sql'),'utf8'));
 if(!(await db.query("select to_regprocedure('public.tc_set_manual_cost(uuid,text,text,jsonb,numeric)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'final-package-schema.sql'),'utf8'));
 if(!(await db.query("select to_regprocedure('public.tc_save_work_editor(uuid,timestamptz,jsonb,jsonb,numeric)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'work-editor.sql'),'utf8'));
+if(!(await db.query("select to_regprocedure('public.tc_save_cost_sheet(uuid,uuid,date,jsonb,jsonb)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'cost-sheet.sql'),'utf8'));
 await db.query("insert into elite_work_economic_entries(user_id,work_id,kind,amount,entry_date,source_name,source_line) values($1,$2,'contract',118000,'2026-01-01','Ejemplo','1') on conflict do nothing",[u,w]);
 const withoutSchedule='88888888-8888-4888-8888-888888888888';
 await db.query("insert into elite_works(id,user_id,name,execution_state) values($1,$2,'Sin planificación QA','execution') on conflict(id) do nothing",[withoutSchedule,u]);
