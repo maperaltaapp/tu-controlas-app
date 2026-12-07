@@ -747,6 +747,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    assert(await costsCard.evaluate(card=>card.scrollWidth<=card.clientWidth+1),'Cost chart must fit at '+width);
+   const amountsFit=await costsCard.locator('.ec-cost-endpoints').evaluate(list=>{
+    const probe=list.cloneNode(true);list.after(probe);
+    try{
+     return [...probe.querySelectorAll('dd')].every((dd,i)=>{
+      dd.textContent=['8.742.000.000 €','9.207.000.000 €','10.533.576.642 €'][i];
+      dd.dataset.longAmount='';
+      const box=dd.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(dd);
+      const lines=[...range.getClientRects()];
+      return lines.length===1&&lines[0].left>=box.left-1&&lines[0].right<=box.right+1;
+     });
+    }finally{probe.remove()}
+   });
+   assert(amountsFit,'The three closure figures fit without split digits at '+width+'px');
    await costsCard.screenshot({path:path.join(dir,'tres-costes-'+width+'.png')});
   }
   for(const width of [320,360,390,1366]){

@@ -304,7 +304,7 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
   updated:projection?.points.map(p=>({date:p.date,updated:scale(p.value)})),
   trend:estimate?.points.map(p=>({date:p.date,real:scale(p.real)}))??[]
  },max):'';
- const endpoint=(key,label,amount,date,secondary='')=>`<div class="ec-cost-endpoint" data-cost-key="${key}"><dt><i class="ec-color-${key==='planned'?'blue':key==='updated'?'violet':'orange'}"></i>${label}</dt><dd>${euro(amount)}</dd>${date||secondary?`<small>${date?`<time datetime="${date}">${escape(workDateLabel(date))}</time>`:''}${date&&secondary?' · ':''}${secondary}</small>`:''}</div>`;
+ const endpoint=(key,label,amount,date,secondary='')=>`<div class="ec-cost-endpoint" data-cost-key="${key}"><dt><i class="ec-color-${key==='planned'?'blue':key==='updated'?'violet':'orange'}"></i>${label}</dt><dd${Number.isFinite(amount)&&euro(amount).length>=13?' data-long-amount':''}>${euro(amount)}</dd>${date||secondary?`<small>${date?`<time datetime="${date}">${escape(workDateLabel(date))}</time>`:''}${date&&secondary?' · ':''}${secondary}</small>`:''}</div>`;
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
  <dl class="ec-lead-values"><div><dt><i class="ec-color-green"></i>Real acumulado</dt><dd>${euro(realAtCut)}</dd></div><div><dt>Plan inicial al corte</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
  <p class="ec-source ec-cost-cut-date">Fecha de corte: <time datetime="${date}">${escape(workDateLabel(date))}</time></p>
