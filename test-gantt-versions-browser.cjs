@@ -856,6 +856,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width};
    });
    assert.equal(fit.columns,3);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);
+   await page.screenshot({path:path.join(dir,'ponderacion-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
   assert(await page.locator('#taskDialog').evaluate(el=>el.getBoundingClientRect().height<=innerHeight-20),'Dialog stays inside reduced viewport');
