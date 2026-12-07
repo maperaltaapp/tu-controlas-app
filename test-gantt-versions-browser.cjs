@@ -771,8 +771,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert((await page.locator('#ecIndirects').innerText()).includes('113.400'));
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
-   assert(await page.locator('.ec-indirect-table').evaluate(table=>table.scrollWidth<=table.clientWidth+2),'Indirect comparison fits at '+width);
+   for(const stage of await page.locator('.ec-indirect-version').all())assert(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Indirect results fit at '+width);
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Indirects do not overflow the page at '+width);
+   const wholeWords=await page.locator('.compare-bars small').evaluateAll(labels=>labels.every(label=>{
+    const style=getComputedStyle(label),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;
+    return label.textContent.trim().split(/\s+/).every(word=>context.measureText(word).width<=label.clientWidth+1);
+   }));
+   assert(wholeWords,'Comparison category words fit without overlap at '+width);
+
    await page.locator('#ecIndirects').scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});
   }

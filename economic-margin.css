@@ -34,21 +34,20 @@
 .ec-margin-negative { color:#ab2e37; }
 .ec-margin-neutral,.ec-margin-missing { color:#526575; }
 .ec-margin-comparison-row .ec-source { margin:0; overflow-wrap:anywhere; }
-/* A single indirect-cost comparison, kept legible inside the available width. */
+/* Compact indirect results stay readable without a horizontal table. */
 .ec-indirects{margin-top:12px;min-width:0}
 .ec-indirects>summary{cursor:pointer;font-weight:600}
-.ec-indirect-table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;font-size:12px}
-.ec-indirect-table th,.ec-indirect-table td{padding:7px 4px;vertical-align:top;overflow-wrap:anywhere;white-space:normal;border-bottom:1px solid #dfe5ec;text-align:right}
-.ec-indirect-table th:first-child{text-align:left;width:26%}
-.ec-indirect-table thead th{background:#f3f5f8}
-#app .ec-indirect-table th,#app .ec-indirect-table td{font-size:var(--tc-caption,12px);line-height:1.35}
-.ec-indirect-table th:first-child{width:24%}
-.ec-indirect-table th:nth-child(2){width:19%}
-.ec-indirect-table th:nth-child(3){width:24%}
-.ec-indirect-table th:nth-child(4){width:33%;overflow-wrap:normal;word-break:normal}
+.ec-indirect-version{border-top:1px solid #dfe5ec;padding:9px 0;min-width:0}
+.ec-indirect-version h3{margin:0 0 3px}
+.ec-indirect-version .ec-source{margin:3px 0 7px}
+.ec-indirect-version dl{margin:0}
+.ec-indirect-version dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:3px 0}
+.ec-indirect-version dt{min-width:0}
+.ec-indirect-version dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
 @media(max-width:600px){
- .comparison .compare-bars>div:nth-child(1){flex:.7}
+ .comparison .compare-bars>div:nth-child(1){flex:.8}
  .comparison .compare-bars>div:nth-child(2){flex:.8}
- .comparison .compare-bars>div:nth-child(3){flex:1.5}
- .comparison .compare-bars small{display:block;overflow-wrap:normal;word-break:normal;hyphens:none}
+ .comparison .compare-bars>div:nth-child(3){flex:1.4}
+ .comparison .compare-bars{column-gap:4px}
+ #app .comparison .compare-bars small{display:block;font-size:var(--tc-caption,12px);line-height:1.2;overflow-wrap:normal;word-break:normal;hyphens:none}
 }

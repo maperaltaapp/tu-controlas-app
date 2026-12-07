@@ -94,18 +94,16 @@ function indirectRows(s){
  });
 }
 function indirectHTML(inputs,s=summary(inputs)){
- const rows=indirectRows(s),referenceLabels={'Oferta':inputs.offerReferenceLabel,'Plan inicial':inputs.plannedReferenceLabel,'Plan actualizado':inputs.forecastReferenceLabel},values=[
-  ['Referencia',row=>row.record?esc(referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(row.record.as_of):'Sin datos'],
-  ['Indirectos añadidos',row=>row.included?'Incluidos de origen':!row.record?'Sin datos':s.hasK?money(row.indirect):'Sin K'],
-  ['Coste total',row=>money(row.total)],['Beneficio',row=>money(row.benefit)],['Margen',row=>pct(row.margin)]
- ];
+ const rows=indirectRows(s),referenceLabels={'Oferta':inputs.offerReferenceLabel,'Plan inicial':inputs.plannedReferenceLabel,'Plan actualizado':inputs.forecastReferenceLabel};
  const scopes=rows.filter(row=>row.record).map(row=>String(({Oferta:inputs.offerScope,'Plan inicial':inputs.plannedScope,'Plan actualizado':inputs.forecastScope})[row.label]||'').trim());
  const warning=new Set(scopes.filter(Boolean)).size>1?'Cambios de alcance entre referencias. Lee cada margen por separado.':scopes.length>1&&scopes.some(scope=>!scope)?'Alcance sin confirmar para alguna referencia. La comparación es orientativa.':'';
- return '<details id="ecIndirects" class="ec-indirects"><summary>Costes indirectos</summary><p class="ec-source">'+
-  (s.hasK?'Factor K: '+pct(s.kPercent):'Sin factor K. No se han añadido costes indirectos.')+' · Corte: '+esc(inputs.date)+
-  '</p><table class="ec-indirect-table"><thead><tr><th scope="col">Concepto</th>'+rows.map(row=>'<th scope="col">'+row.label+'</th>').join('')+
-  '</tr></thead><tbody>'+values.map(([label,format])=>'<tr><th scope="row">'+label+'</th>'+rows.map(row=>'<td>'+format(row)+'</td>').join('')+'</tr>').join('')+
-  '</tbody></table>'+(warning?'<p class="ec-source">'+warning+'</p>':'')+'</details>';
+ const stages=rows.map(row=>{
+  if(!row.record)return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">Sin datos</p></section>';
+  const values=[['Indirectos añadidos',row.included?'Incluidos de origen':!row.record?'Sin datos':s.hasK?money(row.indirect):'Sin K'],['Coste total',money(row.total)],['Beneficio',money(row.benefit)],['Margen',pct(row.margin)]];
+  const source=row.record?esc(referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(row.record.as_of):'Sin datos';
+  return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">'+source+'</p><dl>'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl></section>';
+ }).join('');
+ return '<details id="ecIndirects" class="ec-indirects"><summary>Costes indirectos</summary><p class="ec-source">'+(s.hasK?'Factor K: '+pct(s.kPercent):'Sin factor K. No se han añadido costes indirectos.')+' · Corte: '+esc(inputs.date)+'</p><div class="ec-indirect-versions">'+stages+'</div>'+(warning?'<p class="ec-source">'+warning+'</p>':'')+'</details>';
 }
 function kFormHTML(records,date){
  const k=latestK(records,date);
