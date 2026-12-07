@@ -835,7 +835,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();
   await page.locator('#ecIndirects>summary').click();
   assert.equal(await page.getByText('Referencias e indirectos',{exact:true}).count(),0);
-  assert.deepEqual(await page.locator('.compare-bars').first().locator('small').allTextContents(),['Oferta','Plan inicial','Plan actualizado']);
+  await page.setViewportSize({width:1366,height:900});
+  const barLabels=async()=>page.locator('.compare-bars').first().locator('small').allInnerTexts();
+  assert.deepEqual(await barLabels(),['Oferta','Plan inicial','Plan actualizado']);
+  await page.setViewportSize({width:320,height:900});
+  assert.deepEqual(await barLabels(),['Oferta','Plan inicial','Previsto']);
+  assert.equal(await page.locator('.compare-bars').first().locator('.ec-bar-label-short').getAttribute('title'),'Plan actualizado');
   assert((await page.locator('#ecIndirects').innerText()).includes('106.920'));assert((await page.locator('#ecIndirects').innerText()).includes('11.080'));assert((await page.locator('#ecIndirects').innerText()).includes('9,4'));
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
