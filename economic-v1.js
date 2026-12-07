@@ -215,7 +215,8 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  const original=data.originalPlan||plan;
  const v0=(original.reference_versions||[]).find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved'&&v.approved_date<=date);
  const rows=leaves(v0?.phases||original.baseline||[]);
- const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):marginLib.first(forecasts,'baseline',date);
+ const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):
+  marginLib.worksheetInitialBaseline(v0,forecasts,date)||marginLib.first(forecasts,'baseline',date);
  const costs=new Map((initial?.activity_costs||[]).map(c=>[c.activity_id,Number(c.amount)]));
  const hasPlan=(v0||original.baseline_at)&&rows.length&&costs.size===rows.length&&rows.every(row=>VALID(costs.get(row.id)));
  const fraction=scheduleFraction(plan.working_calendar,rows);
@@ -256,6 +257,7 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
  <dl class="ec-lead-values"><div><dt>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'Real acumulado manual':'Real registrado'}</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
  ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}${final!==null?'<span><i class="ec-color-violet"></i>Plan actualizado</span>':''}</div>
+ ${hasPlan&&initial?._worksheetV0?`<p class="ec-source">Plan inicial V0 de la planilla del ${escape(workDateLabel(initial.as_of))}.</p>`:''}
  <p class="ec-source">Corte: ${escape(workDateLabel(date))} · ${final!==null?'Cierre previsto: '+escape(workDateLabel(end))+' · '+euro(final)+(projection.points.length?' · Reparto por calendario de partidas':' · Sin reparto intermedio verificable'):!scope.allowSchedule?'Calendario no comparable con la previsión guardada':'Sin previsión de coste con fecha de fin'}</p>
  ${estimate?`<p class="ec-source"><i class="ec-color-orange ec-trend-key"></i> Tendencia CPI · ${euro(estimate.total)} al ${escape(workDateLabel(estimate.end))} · Trayectoria orientativa</p>`:''}</section>`;
 }

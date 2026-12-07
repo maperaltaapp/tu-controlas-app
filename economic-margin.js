@@ -44,6 +44,28 @@ function worksheetComparison(worksheet,versions=[],activeScope=null){
  const note=notes.join(' ')||null;
  return {label:'Planificación V'+reference.version,scope:scope||null,initialScope:initialScope||null,initialRelation,allowSchedule,note};
 }
+function worksheetInitialBaseline(v0,records,date){
+ if(!v0?.id||v0.legacy||v0.kind!=='planned'||v0.status!=='approved'||v0.version!==0||v0.economic_id)return null;
+ const ids=new Set(leaves(v0.phases).map(row=>row.id));
+ if(!ids.size)return null;
+ const moneyCents=value=>typeof value==='number'&&valid(value)?Math.round(value*100):null;
+ const saved=(records||[]).filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=date&&r.as_of>=(v0.approved_date||'')).sort((a,b)=>
+  String(a.created_at||a.as_of).localeCompare(String(b.created_at||b.as_of))||a.as_of.localeCompare(b.as_of)||String(a.id).localeCompare(String(b.id)));
+ for(const r of saved){
+  const m=r.worksheet_meta,ref=m?.planning,lines=m?.input?.rows;
+  if(ref?.reference_id!==v0.id||ref.reference_version!==0||String(ref.reference_scope??'').trim()!==String(v0.scope??'').trim()||
+   !Array.isArray(lines)||lines.length!==ids.size)continue;
+  const expected=moneyCents(m.totals?.initial),found=new Map();
+  for(const item of lines){
+   const cents=moneyCents(item.initial);
+   if(cents===null||!ids.has(item.activity_id)||found.has(item.activity_id))break;
+   found.set(item.activity_id,cents);
+  }
+  if(expected===null||found.size!==ids.size||[...found.values()].reduce((sum,n)=>sum+n,0)!==expected)continue;
+  return {id:r.id+':initial-v0',as_of:r.as_of,total_cost:expected/100,activity_costs:[...found].map(([activity_id,amount])=>({activity_id,amount:amount/100})),_worksheetV0:true};
+ }
+ return null;
+}
 function effectiveCost(raw,k,included){
  if(!valid(raw))return null;
  return included===true||!validK(k)?raw:Math.round(raw*(1+k/100)*100)/100;
@@ -362,5 +384,5 @@ function parseForm(form,info){
  const note=form.querySelector('#ecMarginNote').value.trim();
  return {work_id:info.id,snapshot_type:kind,as_of:asOf,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
-return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison};
+return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison,worksheetInitialBaseline};
 });

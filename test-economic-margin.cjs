@@ -122,3 +122,27 @@ const legacy={...saved,worksheet_meta:{...saved.worksheet_meta,planning:null}};
 assert.equal(M.worksheetComparison(legacy,versions,'Inicial').initialRelation,'unknown');
 assert.equal(JSON.stringify(saved),original);
 console.log('PASS: worksheet provenance identifies the saved approved version, separates scope changes without rewriting costs, and rejects mismatched or future pointers.');
+
+const initialRef={...versions[0],phases:[{id:'a'},{id:'b'}]};
+const initialSheet=(id,as_of,created_at,amountA,amountB,pointer='p0')=>({id,snapshot_type:'worksheet',as_of,created_at,worksheet_meta:{
+ planning:{reference_id:pointer,reference_version:0,reference_scope:'Inicial'},
+ input:{rows:[{activity_id:'a',initial:amountA,offer:70000,updated:72000},{activity_id:'b',initial:amountB,offer:40000,updated:45000}]},
+ totals:{initial:amountA+amountB}
+}});
+const firstValid=initialSheet('first','2026-11-06','2026-11-06T09:00:00Z',60000,34000);
+const laterBackdated=initialSheet('later','2026-11-05','2026-11-12T09:00:00Z',70000,37000);
+const noPrice=initialSheet('blank','2026-11-01','2026-11-01T10:00:00Z',null,34000);
+const different=initialSheet('v1','2026-11-02','2026-11-02T10:00:00Z',50000,30000,'p1');
+const wrongCent=initialSheet('wrong','2026-11-03','2026-11-03T10:00:00Z',50000,30000);
+wrongCent.worksheet_meta.totals.initial+=.01;
+const testRecords=[laterBackdated,different,noPrice,firstValid,wrongCent];
+const snapshot0=JSON.stringify(testRecords);
+const initialFromSheet=M.worksheetInitialBaseline(initialRef,testRecords,'2026-11-20');
+assert.equal(initialFromSheet.id,'first:initial-v0');
+assert.equal(initialFromSheet.total_cost,94000);
+assert.deepEqual(initialFromSheet.activity_costs,[{activity_id:'a',amount:60000},{activity_id:'b',amount:34000}]);
+assert.equal(JSON.stringify(testRecords),snapshot0);
+assert.equal(M.worksheetInitialBaseline({...initialRef,economic_id:'approved'},testRecords,date),null,'Never replace an explicitly approved economic record');
+assert.equal(M.worksheetInitialBaseline(initialRef,testRecords,'2026-11-04'),null,'Do not read a later cutoff');
+assert.equal(M.worksheetInitialBaseline({...initialRef,phases:[{id:'a'},{id:'c'}]},testRecords,date),null,'No inference from names or a shared total');
+console.log('PASS: V0 can read the first complete, explicitly linked worksheet without using offer, updated totals or later revisions.');
