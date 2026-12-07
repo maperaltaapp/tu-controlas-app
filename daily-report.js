@@ -116,6 +116,15 @@ function openDailyBatch(){
  <div id="dailyBatchDates" class="tc-daily-batch-dates" aria-label="Días del lote"></div><div id="dailyBatchDays"></div><div id="dailyBatchError" class="status err" role="status"></div>
  <button id="dailyBatchSave" type="submit" class="dark">${editing?'Guardar jornadas elegidas':'Guardar lote'}</button></form>`);
  const form=$('dailyBatchForm'),save=$('dailyBatchSave'),error=$('dailyBatchError'),close=$('closeTask');
+ const previousReports=new Map(batchReports.map(row=>[row.id,row]));
+ let pendingBatch=null;
+ const sameActivities=(submitted,saved,exact=true)=>Array.isArray(saved)&&submitted.length===saved.length&&submitted.every((activity,i)=>{
+  const row=saved[i],keys=exact?new Set([...Object.keys(activity),...Object.keys(row)]):Object.keys(activity);
+  return [...keys].every(key=>storedLabels.has(key)||(activity[key]??null)===(row[key]??null));
+ });
+ const belongs=(row,day)=>row?.id===day.id&&row.batch_id===batchId&&row.work_id===work&&row.report_date===day.date&&row.format_version===2;
+ const readDays=days=>Promise.all(days.map(day=>readAll('elite_daily_reports','id=eq.'+day.id)));
+ const retryConflict='El lote guardado no coincide con este borrador. Consulta el historial antes de volver a guardar.';
  const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&$('dailyBatchForm')===form;
  close.onclick=()=>{if(current()&&!busy)renderFollowEditor()};
  dialog.addEventListener('cancel',event=>{event.preventDefault();if(current()&&!busy)renderFollowEditor()});
@@ -164,24 +173,52 @@ function openDailyBatch(){
   event.preventDefault();
   if(!current()||busy||selected.size<2||!form.reportValidity())return;
   collectDays();
-  const days=[...selected].sort().map(date=>entries.get(date));
+  const days=structuredClone([...selected].sort().map(date=>entries.get(date)));
   if(days.some(day=>day.activities.some(row=>typeof row.progress_pct!=='number'))){error.textContent='Revisa el avance de cada jornada.';return}
-  busy=followBusy=true;
+  busy=followBusy=true;error.textContent='';
   const controls=[...form.querySelectorAll('button,input,textarea')].filter(el=>!el.disabled);
   controls.forEach(el=>el.disabled=true);
   try{
-   const endpoint=editing?'tc_update_daily_report_batch':'tc_create_daily_report_batch';
-   const result=await eliteRequest('/rest/v1/rpc/'+endpoint,{method:'POST',body:JSON.stringify({target_work:work,target_batch:batchId,days,expected_plan_revision:plan?.revision||0})});
+   let result=null,recoveredBatch=false;
+   // If the previous response was lost, verify only that exact submitted set before any further write.
+   if(pendingBatch){
+    const checked=await readDays(pendingBatch);if(!current())return;
+    const untouched=checked.every((rows,i)=>{
+     const day=pendingBatch[i];
+     return editing?rows.length===1&&belongs(rows[0],day)&&rows[0].updated_at===day.updated_at:rows.length===0;
+    });
+    if(!untouched){
+     const identical=days.length===pendingBatch.length&&days.every((day,i)=>day.id===pendingBatch[i].id&&day.date===pendingBatch[i].date&&sameActivities(day.activities,pendingBatch[i].activities));
+     recoveredBatch=identical&&checked.every((rows,i)=>{
+      const day=pendingBatch[i],row=rows[0];
+      return rows.length===1&&belongs(row,day)&&(!editing||row.updated_at!==day.updated_at)&&sameActivities(day.activities,row.activities);
+     });
+     if(!recoveredBatch)throw Error(retryConflict);
+    }
+   }
+   if(!recoveredBatch){
+    pendingBatch=days;
+    const endpoint=editing?'tc_update_daily_report_batch':'tc_create_daily_report_batch';
+    result=await eliteRequest('/rest/v1/rpc/'+endpoint,{method:'POST',body:JSON.stringify({target_work:work,target_batch:batchId,days,expected_plan_revision:plan?.revision||0})});
+    if(!current())return;
+   }
+   const [actual,plans,tasks]=await Promise.all([readDays(days),readAll('elite_work_plans','work_id=eq.'+work),readAll('elite_tasks','work_id=eq.'+work)]);
    if(!current())return;
-   const [actual,plans,tasks]=await Promise.all([Promise.all(days.map(day=>readAll('elite_daily_reports','id=eq.'+day.id))),readAll('elite_work_plans','work_id=eq.'+work),readAll('elite_tasks','work_id=eq.'+work)]);
-   if(!current())return;
-   if(result?.batch_id!==batchId||actual.some(([row],index)=>row?.batch_id!==batchId||row.work_id!==work||row.report_date!==days[index].date||row.activities.length!==days[index].activities.length||days[index].activities.some((activity,i)=>Object.keys(activity).some(key=>!storedLabels.has(key)&&(activity[key]??null)!==(row.activities[i][key]??null)))))throw Error('No se pudo verificar el lote. Consulta el historial antes de reintentar.');
-   if((plans[0]?.revision??0)!==result.plan_revision)throw Error('El Gantt cambió durante la comprobación. Consulta el historial.');
+   if((!recoveredBatch&&result?.batch_id!==batchId)||actual.some((rows,i)=>rows.length!==1||!belongs(rows[0],days[i])||!sameActivities(days[i].activities,rows[0].activities,recoveredBatch)))throw Error('No se pudo verificar el lote. Consulta el historial antes de reintentar.');
+   const actualPlan=plans[0];
+   if(!recoveredBatch&&(actualPlan?.revision??0)!==result.plan_revision)throw Error('El Gantt cambió durante la comprobación. Consulta el historial.');
+   if(recoveredBatch&&days.some(day=>day.activities.some(activity=>{
+    if(!activity.activity_id||previousReports.get(day.id)?.activities?.some(row=>row.activity_id===activity.activity_id&&row.progress_pct===activity.progress_pct))return false;
+    const phase=actualPlan?.phases?.find(row=>row.id===activity.activity_id);
+    return !phase?.observations?.some(row=>row.date===day.date&&row.report_id===day.id&&Number(row.percent)===activity.progress_pct);
+   })))throw Error('El lote está guardado, pero sus mediciones no coinciden con el Gantt. Revisa el historial antes de reintentar.');
+   if(recoveredBatch&&actualPlan?.phases?.some(phase=>phase.task_id&&!tasks.some(task=>task.id===phase.task_id&&!task.deleted_at&&task.status===(phase.activity_status||'pending')&&Number(task.progress_pct??-1)===Number((phase.activity_status==='done'?100:progress(phase,planningToday()))??-1))))throw Error('No se pudo verificar el avance de las tareas. Actualiza el historial.');
+   pendingBatch=null;
    WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat(plans);
    OWN_TASKS=OWN_TASKS.filter(row=>row.work_id!==work).concat(tasks);
    closeTaskDialog();await openFollowup();
    if(epoch===sessionEpoch&&session?.user?.id===owner)statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
-  }catch(failure){if(current())error.textContent=failure.message}
+  }catch(failure){if(current())error.textContent=failure instanceof TypeError&&pendingBatch?'Guardado sin confirmar. Cuando vuelva la conexión, vuelve a guardar para comprobar el lote.':failure.message}
   finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current())controls.forEach(el=>el.disabled=false)}}
  };
  renderDays();
