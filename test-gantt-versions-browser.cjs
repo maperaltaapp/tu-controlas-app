@@ -321,16 +321,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const daily=await page.evaluate(async()=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
    const model=planOf(work.id);
-   const date=TCDailyActivities.leaves(model).map(row=>row.start).find(day=>day<=planningToday()&&TCDailyActivities.scheduled(model,day).length===1);
-   if(!date)throw Error('Falta fecha QA con una única actividad prevista');
+   const date=planningToday(),scheduled=TCDailyActivities.scheduled(model,date);
+   const usable=row=>row.task_id&&!row.actual_end&&row.activity_status!=='done';
+   const picked=scheduled.find(usable)||TCDailyActivities.leaves(model).find(usable);
+   if(!picked)throw Error('Falta actividad QA abierta con tarea vinculada');
    await editDailyReport(null,work.id,date);
-   return {work:work.id,date,activity:TCDailyActivities.scheduled(model,date)[0].id};
+   return {work:work.id,date,activity:picked.id,preselected:scheduled.length===1?scheduled[0].id:null};
   });
   const dailyPicker=page.locator('.tc-daily-picker');
+  if(daily.preselected!==daily.activity){
+   await dailyPicker.locator('summary').click();
+   await page.selectOption('#dailyActivity',daily.activity);
+   if(daily.preselected)await page.selectOption('#dailyActivityAction','0');
+   await page.locator('#dailyAdd').click();
+  }
   await dailyPicker.getByText('Elegir otra actividad',{exact:true}).waitFor();
   assert.equal(await page.locator('#dailyActivity').isVisible(),false);
   assert.equal(await page.locator('#dailySave').isEnabled(),true);
-  await page.fill('#daPercent0','12');
+  await page.fill('#daPercent0','70');
   await page.fill('#daNote0','Seguimiento del parte QA');
   await page.selectOption('#daCompany0',companyId);
   await page.selectOption('#daConcept0',{label:'Bomba estacionaria QA · h'});
@@ -349,8 +357,56 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
   await page.locator('[data-remove-activity="1"]').click();
   assert.equal(await page.locator('#dailyActivity').isVisible(),false);
+  // Same editor and report ID: cut before server receipt, then lose the committed response.
+  let sent=0,committedPlanRevision,attemptId;
+  const reportRpc='**/rest/v1/rpc/elite_save_daily_activities';
+  await page.route(reportRpc,async route=>{
+   sent++;
+   const request=route.request().postDataJSON();
+   attemptId??=request.target_report;assert.equal(request.target_report,attemptId);
+   if(sent===1)return route.abort('internetdisconnected');
+   if(sent===2){
+    const response=await route.fetch();
+    assert(response.ok(),'The second request must actually commit');
+    committedPlanRevision=(await response.json()).plan.revision;
+    return route.abort('internetdisconnected');
+   }
+   await route.continue();
+  });
+  const retainedReportDraft=async()=>{
+   await page.waitForFunction(()=>document.querySelector('#dailyError')?.textContent&& !document.querySelector('#dailySave')?.disabled);
+   assert.equal(await page.locator('#daPercent0').inputValue(),'70');
+   assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
+   assert.equal(await page.locator('#daQuantity0').inputValue(),'2.5');
+  };
   await page.locator('#dailySave').click();
-  await page.locator('#dailyForm').waitFor({state:'detached'});
+  await retainedReportDraft();
+  assert.equal(await page.evaluate(async ({work,date})=>(await readAll('elite_daily_reports','work_id=eq.'+work)).filter(row=>row.report_date===date).length,daily),0);
+  await page.locator('#dailySave').click();
+  await retainedReportDraft();
+  assert.equal(await page.evaluate(async ({work,date})=>(await readAll('elite_daily_reports','work_id=eq.'+work)).filter(row=>row.report_date===date).length,daily),1);
+  await page.fill('#daNote0','Edición posterior al corte QA');
+  await page.locator('#dailySave').click();
+  await page.locator('#dailyError').getByText('El parte que quedó guardado no coincide', {exact:false}).waitFor();
+  assert.equal(await page.locator('#daNote0').inputValue(),'Edición posterior al corte QA');
+  assert.equal(sent,2,'A different draft must not overwrite an already committed part');
+  await page.fill('#daNote0','Seguimiento del parte QA');
+  await page.locator('#dailySave').click();
+  await page.locator('#dailyForm').waitFor({state:'detached',timeout:7000});
+  assert.equal(sent,2,'A committed part is recovered without a second write');
+  await page.unroute(reportRpc);
+  const reloadedReport=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  await reloadedReport.goto('http://127.0.0.1:'+port);
+  await reloadedReport.reload();
+  await reloadedReport.waitForFunction(()=>window.qaState&&qaState().plans>0);
+  const savedProgress=await reloadedReport.evaluate(async ({work,date,activity})=>{
+   const [reports,plans,tasks]=await Promise.all([readAll('elite_daily_reports','work_id=eq.'+work),readAll('elite_work_plans','work_id=eq.'+work),readAll('elite_tasks','work_id=eq.'+work)]);
+   const rows=reports.filter(r=>r.report_date===date),p=plans[0].phases.find(x=>x.id===activity);
+   return {count:rows.length,id:rows[0]?.id,progress:rows[0]?.activities[0]?.progress_pct,measurements:p.observations.filter(o=>o.date===date).map(o=>[o.percent,o.report_id]),task:Number(tasks.find(t=>t.id===p.task_id)?.progress_pct),revision:plans[0].revision};
+  },daily);
+  await reloadedReport.close();
+  assert.deepEqual(savedProgress,{count:1,id:attemptId,progress:70,measurements:[[70,attemptId]],task:70,revision:committedPlanRevision});
+  console.log('PASS report retry: draft retained, known save recovered without duplicate, changed draft protected, one measurement of 70% after reload.');
   const report=await page.evaluate(async ({work,date})=>(await readAll('elite_daily_reports','work_id=eq.'+work)).find(row=>row.report_date===date),daily);
   assert.equal(report.activities.length,1);
   assert.equal(report.activities[0].activity_id,daily.activity);

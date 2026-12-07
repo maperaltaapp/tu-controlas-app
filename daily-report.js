@@ -2,7 +2,7 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id);
-let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='';
+let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
 const scheduled=(p,day)=>leaves(p).filter(a=>a.start<=day&&a.end>=day);
 const progress=(a,day)=>(a.observations||[]).filter(o=>o.date<=day).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
@@ -17,7 +17,7 @@ function reusable(report,currentPlan,companies){
 }
 root.TCDailyActivities={leaves,scheduled,progress,reusable};
 const oldSection=selectSection;selectSection=function(...args){navigation++;return oldSection(...args)};
-const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=null;busy=followBusy=false;return oldEnd(...args)};
+const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=null;busy=followBusy=false;return oldEnd(...args)};
 editDailyReport=async function(id=null,workId=null,day=planningToday()){
  if(!session?.access_token||!nativeReady||busy)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,nav=navigation,token=++request;
@@ -29,7 +29,7 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
   const target=saved?.work_id??workId??followWork??'';
   const plans=target?await readAll('elite_work_plans','work_id=eq.'+target):[];if(!current())return;
-  DAILY_REPORTS=reports;original=saved||null;plan=plans[0]||null;copyNotice='';
+  DAILY_REPORTS=reports;original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
   // Only a single unambiguous planned activity is preselected; never invent one.
@@ -270,17 +270,44 @@ saveDailyReport=async function(event){
     throw Error('La actividad ya no existe en este Gantt. Actualiza antes de guardar.');
   }
   for(const a of draft.activities){if(!a.activity_name.trim()||!Number.isFinite(a.progress_pct)||a.progress_pct<0||a.progress_pct>100||![a.workers,a.machines].every(n=>Number.isInteger(n)&&n>=0&&n<=500))throw Error('Revisa avance, operarios y máquinas.');}
-  if(!active())return;const expected=structuredClone(draft);busy=followBusy=true;form.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
-  const result=await eliteRequest('/rest/v1/rpc/elite_save_daily_activities',{method:'POST',body:JSON.stringify({target_report:draft.id,target_work:draft.work_id,report_day:draft.report_date,new_activities:draft.activities,expected_updated_at:original?.updated_at||null,expected_plan_revision:plan?.revision||0})});
   if(!active())return;
+  const expected=structuredClone(draft),originalStamp=original?.updated_at??null;
+  busy=followBusy=true;form.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
+  const matches=(saved,exact=false)=>saved?.id===expected.id&&saved.work_id===expected.work_id&&saved.report_date===expected.report_date&&saved.format_version===2&&
+   saved.activities?.length===expected.activities.length&&expected.activities.every((a,i)=>{
+    const row=saved.activities[i],keys=exact?new Set([...Object.keys(a),...Object.keys(row)]):Object.keys(a);
+    return [...keys].every(k=>storedLabels.has(k)||(row[k]??null)===(a[k]??null));
+   });
+  let recoveredSave=false,result;
+  // A cut after commit can hide the response. Read this exact ID before trying another write.
+  if(pendingSave===expected.id){
+   const rows=await readAll('elite_daily_reports','id=eq.'+expected.id);if(!active())return;
+   const candidate=rows[0];
+   if(rows.length>1||(candidate&&candidate.updated_at!==originalStamp)){
+    if(rows.length!==1||!matches(candidate,true))throw Error('El parte que quedó guardado no coincide con este borrador. Consulta el historial antes de volver a guardar.');
+    recoveredSave=true;
+   }
+  }
+  if(!recoveredSave){
+   pendingSave=expected.id;
+   result=await eliteRequest('/rest/v1/rpc/elite_save_daily_activities',{method:'POST',body:JSON.stringify({target_report:expected.id,target_work:expected.work_id,report_day:expected.report_date,new_activities:expected.activities,expected_updated_at:originalStamp,expected_plan_revision:plan?.revision||0})});
+   if(!active())return;
+  }
   const [reports,plans,tasks]=await Promise.all([readAll('elite_daily_reports','id=eq.'+expected.id),readAll('elite_work_plans','work_id=eq.'+expected.work_id),readAll('elite_tasks','work_id=eq.'+expected.work_id)]);if(!active())return;
   const saved=reports[0];
-  if(reports.length!==1||saved.work_id!==expected.work_id||saved.report_date!==expected.report_date||saved.format_version!==2||saved.activities.length!==expected.activities.length||expected.activities.some((a,i)=>Object.keys(a).some(k=>!storedLabels.has(k)&&(saved.activities[i][k]??null)!==(a[k]??null))||[...storedLabels].some(k=>(saved.activities[i][k]??null)!==(result?.report?.activities?.[i]?.[k]??null)))||Date.parse(result?.report?.updated_at)!==Date.parse(saved.updated_at))throw Error('El parte se guardó, pero cambió durante la verificación. Actualiza antes de reintentar.');
-  if((result.plan?.revision??0)!==(plans[0]?.revision??0))throw Error('El Gantt cambió durante la verificación. Actualiza antes de continuar.');
-  const actualPlan=plans[0];if(actualPlan&&(actualPlan.phases||[]).some(p=>p.task_id&&(!tasks.some(t=>t.id===p.task_id&&!t.deleted_at&&t.status===(p.activity_status||'pending')&&Number(t.progress_pct??-1)===Number((p.activity_status==='done'?100:progress(p,planningToday()))??-1)))))throw Error('No se pudo verificar el avance de las tareas. Actualiza.');
+  if(reports.length!==1||!matches(saved,recoveredSave)||(!recoveredSave&&(expected.activities.some((_,i)=>[...storedLabels].some(k=>(saved.activities[i][k]??null)!==(result?.report?.activities?.[i]?.[k]??null)))||Date.parse(result?.report?.updated_at)!==Date.parse(saved.updated_at))))throw Error('No se pudo confirmar este parte. Consulta el historial antes de reintentar.');
+  if(!recoveredSave&&(result.plan?.revision??0)!==(plans[0]?.revision??0))throw Error('El Gantt cambió durante la verificación. Actualiza antes de continuar.');
+  const actualPlan=plans[0];
+  if(recoveredSave&&expected.activities.some(a=>{
+   if(!a.activity_id||original?.activities?.some(row=>row.activity_id===a.activity_id&&row.progress_pct===a.progress_pct))return false;
+   const activity=actualPlan?.phases?.find(row=>row.id===a.activity_id);
+   return !activity?.observations?.some(row=>row.date===expected.report_date&&row.report_id===expected.id&&Number(row.percent)===a.progress_pct);
+  }))throw Error('El parte está guardado, pero su avance no coincide con el Gantt. Revisa la medición antes de reintentar.');
+  if(actualPlan&&(actualPlan.phases||[]).some(p=>p.task_id&&(!tasks.some(t=>t.id===p.task_id&&!t.deleted_at&&t.status===(p.activity_status||'pending')&&Number(t.progress_pct??-1)===Number((p.activity_status==='done'?100:progress(p,planningToday()))??-1)))))throw Error('No se pudo verificar el avance de las tareas. Actualiza.');
+  pendingSave=null;
   DAILY_REPORTS=DAILY_REPORTS.filter(r=>r.id!==saved.id).concat(saved);WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==expected.work_id).concat(plans);OWN_TASKS=OWN_TASKS.filter(t=>t.work_id!==expected.work_id).concat(tasks);
   followWork=expected.work_id;closeTaskDialog();await openFollowup();statusMessage('Parte y avance guardados y verificados.');
- }catch(error){if(active()){renderFollowEditor();$('dailyError').textContent=error.message;}}
+ }catch(error){if(active()){renderFollowEditor();$('dailyError').textContent=error instanceof TypeError&&pendingSave===draft.id?'Guardado sin confirmar. El borrador sigue abierto. Cuando vuelva la conexión, toca Guardar parte.':error.message;}}
  finally{if(epoch===sessionEpoch&&owner===session?.user?.id){busy=followBusy=false;}}
 };
 })(window);
