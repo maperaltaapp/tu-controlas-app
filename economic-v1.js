@@ -143,7 +143,7 @@ const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o pesos');
 const validView=view=>view.host===$('ecPanel')&&view.epoch===sessionEpoch&&view.owner===session?.user?.id
  &&mode==='works'&&workDetailId===(view.id===DEMO?null:view.id);
-const readEntries=async id=>root.TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc'));
+const readEntries=async id=>{const raw=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');const active=root.TCExecutionCosts.active(raw);Object.defineProperty(active,'raw',{value:raw});return active};
 const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(id)+'&order=as_of.asc,created_at.asc');
 const metric=(name,value,description)=>'<article class="ec-metric"><span>'+escape(name)+'</span><strong>'+escape(value)+'</strong>'+(description?'<small>'+escape(description)+'</small>':'')+'</article>';
 function inputCell(data,kind,activity,value,name='obra'){
@@ -161,6 +161,12 @@ function costCard(data,margin){
  const fraction=scheduleFraction(plan.working_calendar,rows);
  const actual=new Map();
  for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
+ if(data.worksheet?.worksheet_meta.input.actual_mode==='manual'){
+  actual.clear();
+  const checkpoints=new Map();
+  for(const snapshot of [...root.TCCostSheet.history(forecasts,date)].reverse())if(snapshot.worksheet_meta.input.actual_mode==='manual'&&snapshot.worksheet_meta.actual_cost!==null)checkpoints.set(snapshot.as_of,snapshot.worksheet_meta.actual_cost);
+  let previous=0;for(const [cut,value] of [...checkpoints].sort((a,b)=>a[0].localeCompare(b[0]))){actual.set(cut,value-previous);previous=value}
+ }
  const end=leaves(plan.phases||[]).map(row=>row.end).sort().at(-1);
  const final=end>date&&margin.forecast?Number(margin.forecast.total_cost):null;
  const dates=new Set([...actual.keys(),date]);
@@ -179,7 +185,7 @@ function costCard(data,margin){
  const scale=n=>Number.isFinite(n)?n/max*100:null;
  const chart=hasPlan||actual.size||final!==null?graph({points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),trend:[]},max):'';
  return `<section class="ec-card ec-cost"><h2>Curva S de costes</h2>
- <dl class="ec-lead-values"><div><dt>Real registrado</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
+ <dl class="ec-lead-values"><div><dt>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'Real acumulado manual':'Real registrado'}</dt><dd>${euro(actual.size?sum:null)}</dd></div><div><dt>Planificado al corte · V0</dt><dd>${euro(points.find(p=>p.date===date)?.planned)}</dd></div></dl>
  ${entries.some(e=>e._derived)?'<p class="ec-source">Incluye costes incurridos estimados a partir de partes.</p>':''}${chart}<div class="ec-legend">${hasPlan?'<span><i class="ec-color-blue"></i>Plan inicial · aproximación</span>':''}${actual.size?'<span><i class="ec-color-green"></i>Real acumulado</span>':''}</div>
  <p class="ec-source">${final!==null?'Previsión a '+workDateLabel(end)+' · '+euro(final)+' · Sin reparto intermedio':'Sin previsión de coste con fecha de fin'}</p></section>`;
 }
@@ -215,21 +221,32 @@ function partsDetail(data,f){
  const rows=f.rows.map((r,i)=>`<tr><th scope="row">${escape(r.name)}</th><td>${percent(r.progress)}</td><td>${percentage(r.weight)}</td>
   ${proposed?`<td>${percentage(weights.weights[i])}</td>`:''}${approved?`<td>${euro(weights.costs[i])}</td>`:''}<td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
  const totalWeight=f.rows.reduce((n,r)=>n+r.weight,0);
- return `<p>${escape(weights.reason)}</p><div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
+ return `<p>${escape(weights.reason)}</p>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'<p class="ec-source">Real acumulado manual sin distribución por partidas.</p>':''}<div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
   <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Peso en Gantt</th>${proposed?'<th>Peso por coste</th>':''}${approved?'<th>Coste planificado</th>':''}<th>Coste de oferta</th><th>Coste real acumulado</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td>${proposed?'<td>100 %</td>':''}${approved?`<td>${euro(weights.costs.reduce((a,b)=>a+b,0))}</td>`:''}<td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
 }
 function indicators(data,f,margin){
- const {plan,entries,date}=data,pmi=marginLib.evm(plan,entries,date,margin.baseline);
+ const {plan,entries,date}=data,pmi=marginLib.evm(plan,entries,date,margin.baseline,data.worksheetActual);
  return (pmi.validBaseline?'':'<p>Indicadores pendientes de costes planificados de referencia.</p>')+'<div class="ec-stats">'+metric('SPI · Plazo',decimal(pmi.spi),'Valor ganado / planificado')+metric('CPI · Coste',decimal(pmi.cpi),'Valor ganado / coste real')+
    metric('Valor planificado (PV)',euro(pmi.pv))+metric('Valor ganado (EV)',euro(pmi.ev))+metric('Coste real acumulado',euro(f.ac))+
    metric('Coste planificado de referencia (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+metric('Coste final por tendencia',euro(pmi.eacTrend),'BAC / CPI')+
    metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified))+'</div>';
 }
 function renderSummary(body,data){
- const f=finance(data.plan,data.entries,data.date);
+ const progressData=data,worksheet=root.TCCostSheet.history(data.forecasts,data.date)[0];
+ let worksheetActual=undefined;
+ if(worksheet){
+  const cut=worksheet.as_of,raw=data.entries.raw||data.entries;
+  const entries=root.TCExecutionCosts.active(raw.filter(e=>e.entry_date<=cut));
+  worksheetActual=worksheet.worksheet_meta.input.actual_mode==='manual'?worksheet.worksheet_meta.actual_cost:root.TCCostSheet.registeredActual(raw,cut);
+  const total=worksheet.worksheet_meta.totals.updated;
+  const meta={...worksheet.worksheet_meta,actual_cost:worksheetActual,remaining_cost:worksheetActual===null||total===null||total<worksheetActual?null:Math.round((total-worksheetActual)*100)/100,
+   totals:{...worksheet.worksheet_meta.totals,updated:total!==null&&worksheetActual!==null&&total<worksheetActual?null:total}};
+  data={...data,date:cut,entries,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
+ }
+ const f=finance(data.plan,data.entries,data.date);if(worksheetActual!==undefined){f.ac=worksheetActual;f.bac=worksheet.worksheet_meta.totals.offer;for(const row of f.rows){const line=worksheet.worksheet_meta.input.rows.find(l=>l.activity_id===row.id);row.budget=line?.offer??null;if(worksheet.worksheet_meta.input.actual_mode==='manual')row.actual=null;}}
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
- const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline);
+ const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline,worksheetActual);
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const indirects=data.forecastError?pending:marginLib.indirectHTML(inputs,margin);
  const sections=[
@@ -238,12 +255,12 @@ function renderSummary(body,data){
   ['ecIndicators','Costes e indicadores de plazo y coste',()=>indicators(data,f,margin)],
   ['ecHistory','Historial de márgenes y previsiones',()=>data.forecastError?pending:marginLib.marginHistory(data.forecasts,data.date,margin)]
  ];
- if(data.progressPlan!==data.plan){
-  data.progressPlan=data.plan;
-  data.progressHtml=progressCard(data);
+ if(progressData.progressPlan!==progressData.plan){
+  progressData.progressPlan=progressData.plan;
+  progressData.progressHtml=progressCard(progressData);
  }
- body.innerHTML='<div class="ec-overview">'+data.progressHtml+costCard(data,margin)+'</div>'+
-  '<section class="ec-card comparison"><h2>Previsión de cierre</h2><div class="compare-pair">'+
+ body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costCard(data,margin)+'</div>'+
+  '<section class="ec-card comparison"><h2>Previsión de cierre</h2>'+(worksheet?'<p class="ec-source">Corte económico: '+escape(workDateLabel(data.date))+'</p>':'')+'<div class="compare-pair">'+
   comparison('Márgenes',[margin.offerMargin,margin.initialMargin,margin.forecast?margin.currentMargin:null],percent)+
   comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div>'+indirects+'</section>'+
   '<section class="ec-card"><h2>Plazo y coste</h2><div class="brief-values">'+metric('Plazo · SPI',decimal(pmi.spi))+metric('Coste · CPI',decimal(pmi.cpi))+'</div></section>'+
@@ -271,9 +288,7 @@ function entryPage(data){
   </div>
   <fieldset id="ecEntryFields"${locked?' disabled':''}><legend class="sr-only">Datos de la obra</legend>
    <div data-entry-section="costs" hidden>
-    <div class="ec-cost-tools"><button type="button" id="ecImport" class="light"${f.rows.length?'':' disabled'}>Importar Excel o PDF</button><button type="button" id="ecMarginEdit" class="light">Versiones y previsiones</button></div>
-    ${rows?`<p class="small">Importes acumulados. Los cambios se guardan al salir de la celda.</p>
-    <div class="ec-table-scroll" tabindex="0" aria-label="Editar costes por partida"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste de oferta (€)</th><th>Coste real acumulado (€)</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Las partidas aparecen al crearlas en el Gantt.</p>'}
+    ${data.demo?'<p class="small">Ejemplo de demostración. La planilla se edita dentro de una obra.</p>':'<div id="ecSheetMount"></div>'}
    </div>
    <div data-entry-section="contract" hidden>
     <div class="ec-contract-fields"><label>Precio de venta (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div>
@@ -287,7 +302,16 @@ function entrySection(view,section=null,focus=false,render=false){
  $('ecEntryTitle').textContent=titles[section]||'Ingreso de datos';
  $('ecEntryMenu').hidden=!!section;$('ecEntryBack').hidden=!section;
  document.querySelectorAll('[data-entry-section]').forEach(el=>el.hidden=el.dataset.entrySection!==section);
+ if(section==='costs')mountCostSheet(view);
  if(focus)$('ecEntryTitle').focus({preventScroll:true});
+}
+function mountCostSheet(view){
+ const host=$('ecSheetMount');if(!host||host.dataset.sheetStarted||view.data.demo||view.data.entriesError||view.data.forecastError)return;
+ host.dataset.sheetStarted='true';
+ root.TCCostSheetUI.mount(host,{workId:view.id,owner:view.owner,date:planningToday(),guard:()=>validView(view),onDirty:()=>{view.sheetDirty=true},onBusy:busy=>{view.saving=busy;if(validView(view))$('ecEntryToggle').disabled=busy},onSaved:async()=>{
+  const [entries,forecasts]=await Promise.all([readEntries(view.id),readForecasts(view.id)]);if(!validView(view))return;
+  view.data.entries=entries;view.data.forecasts=forecasts;const weighting=await root.tcReweightGantt?.(view.id,forecasts,entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);view.saving=false;view.sheetDirty=false;showPage(view,'entry');$('ecCellStatus').textContent=weighting?.error?'Costes guardados. Ponderación pendiente: '+weighting.error:weighting?.manual?'Costes guardados. Se conservan los pesos manuales.':'Costes guardados.';
+ }});
 }
 async function openWorkCompanies(view){
  if(!validView(view)||view.data.demo)return;
@@ -329,8 +353,10 @@ async function openWorkCompanies(view){
 }
 function showPage(view,page,focus=false){
  if(!validView(view))return;
+ if(page!=='entry'&&view.sheetDirty){if(!confirm('Hay cambios de costes sin guardar. ¿Descartarlos y volver al resumen?'))return;view.sheetDirty=false;}
  view.page=page;
  const entry=page==='entry',body=$('ecBody'),toggle=$('ecEntryToggle'),data=view.data;
+ const cutLabel=view.host.querySelector('.ec-cutoff');if(cutLabel)cutLabel.hidden=entry;
  toggle.className=entry?'light':'dark';
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
  if(entry)body.innerHTML=entryPage(data);else renderSummary(body,data);
@@ -345,10 +371,8 @@ function showPage(view,page,focus=false){
   entrySection(view,view.entrySection||null,false,true);
  }else view.entrySection=null;
  if(!entry||data.demo||data.entriesError||data.forecastError)return;
- $('ecMarginEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts);
  $('ecKEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts,'k_setting');
  $('ecWeightsEdit').onclick=()=>openWeightsForm(view,data.plan,data.entries,data.forecasts);
- $('ecImport').onclick=()=>importDialog(view,data.plan);
  body.querySelectorAll('[data-cost-kind]:not([readonly])').forEach(input=>input.onchange=()=>saveCell(view,input));
 }
 async function saveCell(view,input){
@@ -380,7 +404,7 @@ async function show(id=DEMO,page='summary'){
  $('content').innerHTML=`<section class="ec-panel-root" id="ecPanel"><div class="tc-tool-sticky">${controlPanelTabs(true)}
   <div class="ec-actions"><label>Obra<select id="ecWork">${options.map(w=>`<option value="${escape(w.id)}" ${w.id===id?'selected':''}>${escape(w.name)}</option>`).join('')}</select></label>
   <button type="button" id="ecEntryToggle" class="dark" aria-controls="ecBody" disabled>Ingresar datos</button></div></div>
-  <div class="ec-context"><span class="ec-cutoff">Fecha de corte <time datetime="${date}">${workDateLabel(date)}</time></span>${demo?'<span class="ec-demo-label">Datos de ejemplo · Solo lectura</span>':''}</div>
+  <div class="ec-context"><span class="ec-cutoff">Avance físico al <time datetime="${date}">${workDateLabel(date)}</time></span>${demo?'<span class="ec-demo-label">Datos de ejemplo · Solo lectura</span>':''}</div>
   <div id="ecLoadStatus" role="status"></div><button type="button" id="ecRetry" class="light" hidden>Actualizar datos</button>
   <div id="ecBody"><p role="status">Cargando el avance de la obra…</p></div></section>`;
  const view={id,owner:session?.user?.id,epoch:sessionEpoch,host:$('ecPanel'),page:page==='weights'?'entry':page,saving:false};
@@ -451,10 +475,10 @@ function openWeightsForm(view,plan,entries,forecasts){
    weights=weightLib.proportionalAdjust(weights,i,requested);method='manual';render();
   }catch(err){messageEl.textContent=err.message;field.value=formatter(weights[i]).replace(',','.')}
  });
- $('ecWeightsReset').disabled=!['approved','budget'].includes(costSnapshot.source);
+ $('ecWeightsReset').disabled=!['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'].includes(costSnapshot.source);
  $('ecWeightsReset').onclick=()=>{
   if(!alive())return;
-  if(!['approved','budget'].includes(costSnapshot.source)||!costSnapshot.weights)return;
+  if(!['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'].includes(costSnapshot.source)||!costSnapshot.weights)return;
   weights=[...costSnapshot.weights];method='cost';render();
  };
  render();
@@ -491,7 +515,8 @@ function openWeightsForm(view,plan,entries,forecasts){
 
 function openMarginForm(view,plan,records,forecasts,presetKind=null){
  if(!validView(view)||view.saving)return;
- const info={id:view.id,plan,date:planningToday(),finance:finance(plan,records,planningToday()),forecasts,financeAt:date=>finance(plan,records,date)};
+ const economicCut=presetKind==='k_setting'?(root.TCCostSheet.history(forecasts,planningToday())[0]?.as_of||planningToday()):planningToday();
+ const info={id:view.id,plan,date:economicCut,finance:finance(plan,records,economicCut),forecasts,financeAt:date=>finance(plan,records,date)};
  dialogForm(presetKind==='k_setting'?marginLib.kFormHTML(forecasts,info.date):marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
  const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;if(presetKind!=='k_setting')marginLib.configureForm(form,info);
  form.onsubmit=async e=>{

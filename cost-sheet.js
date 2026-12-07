@@ -1,0 +1,68 @@
+/* Unified direct-cost worksheet model. All money is accounted for in cents.
+   No allocation, actual expense or missing zero is inferred from progress. */
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.TCCostSheet=api})(typeof window==='undefined'?globalThis:window,function(){
+'use strict';
+const columns=['offer','initial','updated'];
+const copy=value=>JSON.parse(JSON.stringify(value));
+const leaves=rows=>{const parents=new Set((rows||[]).map(r=>r.parent_id).filter(Boolean));return (rows||[]).filter(r=>r.id&&!r.is_group&&!r.milestone&&!parents.has(r.id))};
+function cents(value){if(value===null||value===undefined||String(value).trim()==='')return null;const s=String(value);if(!/^\d+(?:\.\d{1,2})?$/.test(s)||Number(s)>1e10)throw Error('Indica un importe positivo o cero, con hasta dos decimales.');const [whole,fraction='']=s.split('.');return Number(whole)*100+Number(fraction.padEnd(2,'0'))}
+function number(value){const n=cents(value);return n===null?null:n/100}
+function sum(values){const amounts=values.map(cents);if(!amounts.length||amounts.some(n=>n===null))return null;const total=amounts.reduce((a,b)=>a+b,0);if(total>1e12)throw Error('El total supera el límite permitido.');return total/100}
+function totals(rows){return Object.fromEntries(columns.map(k=>[k,sum(rows.map(r=>r[k]))]))}
+function registeredActual(entries,date){
+ const past=entries.filter(e=>e.entry_date<=date),replaced=new Set(past.filter(e=>e.kind==='accrual').map(e=>e.valuation?.input?.previous_id).filter(Boolean));
+ const actual=past.filter(e=>e.kind==='actual'||e.kind==='accrual'&&!replaced.has(e.id)&&e.valuation?.input?.covered===false&&e.valuation?.input?.void===false);
+ return actual.length?sum(actual.map(e=>e.amount)):null;
+}
+function sale(entries,date){const rows=entries.filter(e=>e.kind==='contract'&&e.entry_date<=date);return rows.length?sum(rows.map(r=>r.amount)):null}
+function calculation(input,entries,date){
+ const amounts=totals(input.rows),actual=input.actual_mode==='manual'?number(input.manual_actual):registeredActual(entries,date);
+ if(actual!==null&&amounts.updated!==null&&amounts.updated<actual)throw Error('El plan actualizado no puede ser menor que el coste real acumulado.');
+ return {totals:amounts,actual_cost:actual,remaining_cost:actual===null||amounts.updated===null?null:(cents(amounts.updated)-cents(actual))/100,sale_total:sale(entries,date)};
+}
+function history(records,date='9999-12-31'){return records.filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=date&&r.worksheet_meta?.input).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id)))}
+function seed({plan={},entries=[],records=[],date}){
+ const activities=leaves(plan.phases),saved=history(records,date)[0],warnings=[];
+ if(saved){
+  const input=copy(saved.worksheet_meta.input),byId=new Map(activities.map(a=>[a.id,a]));
+  for(const row of input.rows)if(row.activity_id){
+   if(byId.has(row.activity_id)){row.name=byId.get(row.activity_id).name;byId.delete(row.activity_id)}
+   else{row.activity_id=null;warnings.push('Se conserva una partida retirada del Gantt: '+row.name+'. Revisa su distribución antes de guardar.')}
+  }
+  for(const activity of byId.values())input.rows.push({id:'g:'+activity.id,activity_id:activity.id,name:activity.name,offer:null,initial:null,updated:null});
+  return {input,date:saved.as_of,saved,warnings};
+ }
+ const ofKind=kind=>records.filter(r=>r.snapshot_type===kind&&r.as_of<=date).sort((a,b)=>String(a.created_at||a.as_of).localeCompare(String(b.created_at||b.as_of))||String(a.id).localeCompare(String(b.id)));
+ const source={offer:ofKind('offer')[0],initial:ofKind('pm_initial')[0],updated:ofKind('forecast').at(-1)};
+ const input={rows:activities.map(a=>({id:'g:'+a.id,activity_id:a.id,name:a.name,offer:null,initial:null,updated:null})),actual_mode:'records',manual_actual:null,includes_indirect:Object.fromEntries(columns.map(k=>[k,source[k]?.cost_includes_indirect??null]))};
+ if(!activities.length){input.rows=[{id:'custom:whole-work',activity_id:null,name:'Obra completa',...Object.fromEntries(columns.map(k=>[k,source[k]?number(source[k].total_cost):null]))}];return {input,date,saved:null,warnings}}
+ const baseline=ofKind('baseline').find(b=>source.initial&&number(b.total_cost)===number(source.initial.total_cost));
+ for(const row of input.rows){
+  const budget=entries.filter(e=>e.kind==='budget'&&e.activity_id===row.activity_id&&e.entry_date<=date);
+  row.offer=budget.length?sum(budget.map(e=>e.amount)):null;
+  row.initial=number((baseline?.activity_costs||[]).find(l=>l.activity_id===row.activity_id)?.amount);
+  row.updated=number((source.updated?.activity_costs||[]).find(l=>l.activity_id===row.activity_id)?.amount);
+ }
+ for(const k of columns){
+  const total=sum(input.rows.map(r=>r[k]));
+  if(source[k]&&(total===null||total!==number(source[k].total_cost))){
+   if(k!=='offer')for(const row of input.rows)row[k]=null;
+   warnings.push(({offer:'Oferta',initial:'Plan inicial',updated:'Plan actualizado'})[k]+': existe un total histórico sin distribución completa compatible. Se conserva en el historial; completa las partidas.');
+  }
+ }
+ return {input,date,saved:null,warnings};
+}
+function validate(input){
+ if(!input||!Array.isArray(input.rows)||!input.rows.length||input.rows.length>200)throw Error('Añade entre una y 200 partidas.');
+ const ids=new Set(),activities=new Set();
+ for(const row of input.rows){
+  if(typeof row.id!=='string'||!row.id||row.id.length>100||ids.has(row.id)||typeof row.name!=='string'||!row.name.trim()||row.name.length>500)throw Error('Revisa los nombres y las partidas duplicadas.');ids.add(row.id);
+  if(row.activity_id!==null){if(typeof row.activity_id!=='string'||!row.activity_id||row.activity_id.length>80||activities.has(row.activity_id))throw Error('Revisa las actividades de la planilla.');activities.add(row.activity_id)}
+  for(const k of columns)number(row[k]);
+ }
+ if(!['manual','records'].includes(input.actual_mode)||input.actual_mode==='records'&&input.manual_actual!==null)throw Error('Revisa el origen del coste real acumulado.');
+ number(input.manual_actual);for(const k of columns)if(input.includes_indirect?.[k]!==null&&typeof input.includes_indirect?.[k]!=='boolean')throw Error('Revisa el origen de los indirectos.');
+ totals(input.rows);return input;
+}
+return {columns,leaves,cents,number,sum,totals,registeredActual,sale,calculation,history,seed,validate};
+});

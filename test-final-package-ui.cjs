@@ -184,9 +184,11 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  box.querySelector('[data-check-item-remove="0:0"]').onclick();assert.equal(run('editorChecks[0].items.length'),0);
  // Economic cells replace totals through the validated RPC; computed fields stay read-only.
  let costs=[{id:'cost-1',work_id:id,activity_id:'leaf',kind:'budget',amount:1000,entry_date:'2026-11-01',source_name:'Entrada manual'},{id:'cost-2',work_id:id,activity_id:'leaf',kind:'actual',amount:600,entry_date:'2026-11-01',source_name:'factura.pdf'}];
- const loadPanel=async table=>table==='elite_work_economic_entries'?costs:[];
+ let sheetRecord=null;
+ costs=costs.map(r=>({...r,user_id:'A'}));
+ const loadPanel=async table=>table==='elite_work_economic_entries'?costs:table==='elite_work_plans'?[{...JSON.parse(run('JSON.stringify(planOf('+JSON.stringify(id)+'))')),user_id:'A',work_id:id}]:table==='tc_cost_forecast_snapshots'&&sheetRecord?[sheetRecord]:[];
  ctx.readAll=loadPanel;let costWrites=0;
- ctx.eliteRequest=async(path,opts)=>{costWrites++;const payload=JSON.parse(opts.body);assert(path.includes('tc_set_manual_cost'));assert.equal(payload.target_work,id);assert.equal(payload.expected_rows[0].id,'cost-1');costs=costs.map(e=>e.kind==='budget'?{...e,amount:payload.new_total}:e);return payload.new_total};
+ ctx.eliteRequest=async(path,opts)=>{const payload=JSON.parse(opts.body);if(path.endsWith('/tc_cost_sheet_context'))return {work:'v1',plan:'v1',entries:'v1',snapshots:sheetRecord?'v2':'v1'};costWrites++;assert(path.endsWith('/tc_save_cost_sheet'));assert.equal(payload.target_work,id);sheetRecord={id:payload.operation_id,user_id:'A',work_id:id,snapshot_type:'worksheet',as_of:payload.cutoff,created_at:'2026-11-24T12:00Z',worksheet_meta:{input:payload.sheet_input,...ctx.TCCostSheet.calculation(payload.sheet_input,costs,payload.cutoff)}};return sheetRecord};
  const el=id=>document.getElementById(id),toggle=()=>el('ecEntryToggle').onclick();
  await ctx.tcOpenEconomy(id);
  assert.equal(el('tcAdvanceTab').textContent,'Control de Avance');
@@ -198,7 +200,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.match(el('ecIndicators').textContent,/costes planificados de referencia/);
  el('ecParts').open=true;el('ecParts').ontoggle();assert.match(el('ecParts').textContent,/Partida/);
  toggle();assert.equal(costWrites,0);assert(!el('ecRecord'));assert(!el('ecGantt'));
- assert(el('ecImport')&&el('ecKEdit')&&el('ecMarginEdit')&&el('ecWeightsEdit')&&!el('ecReport'));
+ assert(el('ecSheetMount')&&el('ecKEdit')&&el('ecWeightsEdit')&&!el('ecMarginEdit')&&!el('ecImport')&&!el('ecReport'));
  run('const originalRefreshWorkFiles=refreshWorkFiles;refreshWorkFiles=()=>{}');el('ecWorkEdit').onclick();assert(el('workForm'));assert.equal(el('workName').value,'Obra de prueba');run('closeTaskDialog();refreshWorkFiles=originalRefreshWorkFiles');
  assert.equal(el('ecEntryMenu').hidden,false);assert.equal(document.querySelector('[data-entry-section="costs"]').hidden,true);
  el('ecDirects').onclick();assert.equal(el('ecEntryTitle').textContent,'Costes directos');assert.equal(el('ecEntryMenu').hidden,true);
@@ -206,15 +208,15 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  el('ecEntryBack').onclick();assert.equal(el('ecEntryMenu').hidden,false);
  el('ecContractValues').onclick();assert.equal(el('ecEntryTitle').textContent,'Certificación y contrato');
  el('ecEntryBack').onclick();el('ecDirects').onclick();
- assert(document.querySelector('[data-cost-kind="actual"]').hasAttribute('readonly'));
- const costInput=document.querySelector('[data-cost-kind="budget"]');costInput.value='1250';await costInput.onchange();
- assert.equal(el('ecCellStatus').textContent,'Importe guardado.');assert.equal(costWrites,1);
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert(document.querySelector('[data-sheet-actual]').readOnly);
+ const costInput=document.querySelector('[data-sheet-column="offer"]');costInput.value='1250';costInput.oninput();
+ assert.equal(costWrites,0,'Changing cells only changes a draft');await document.querySelector('.ec-cost-sheet').onsubmit({preventDefault(){}});
+ assert.match(el('ecCellStatus').textContent,/^Costes guardados/);assert.equal(costWrites,1);assert.equal(sheetRecord.worksheet_meta.totals.offer,1250);assert.equal(costs[0].amount,1000,'Historical original ledger untouched');
  toggle();assert.equal(el('ecWork').value,id);assert(!el('ecBody').querySelector('input'));
- el('ecParts').open=true;el('ecParts').ontoggle();assert.match(el('ecParts').textContent,/1250|1.250/);
- toggle();assert.equal(document.querySelector('[data-cost-kind="budget"]').value,'1250');
- el('ecWeightsEdit').onclick();assert(el('ecWeightsForm'));run('closeTaskDialog()');
- el('ecKEdit').onclick();assert.equal(el('ecMarginKind').value,'k_setting');run('closeTaskDialog()');
- el('ecImport').onclick();assert(el('ecImportForm'));run('closeTaskDialog()');
+ toggle();el('ecDirects').onclick();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(document.querySelector('[data-sheet-column="offer"]').value,'1250');
+ el('ecEntryBack').onclick();el('ecWeightsEdit').onclick();assert(el('ecWeightsForm'));run('closeTaskDialog()');
+ sheetRecord.as_of='2026-11-24';el('ecKEdit').onclick();assert.equal(el('ecMarginKind').value,'k_setting');el('ecMarginK').value='8';let kPayload;const sheetWriter=ctx.eliteRequest;ctx.eliteRequest=async(_path,opts)=>{kPayload=JSON.parse(opts.body);throw Error('Validación de corte QA')};await el('ecMarginForm').onsubmit({preventDefault(){}});assert.equal(kPayload.as_of,'2026-11-24','K saves at the worksheet economic cut');ctx.eliteRequest=sheetWriter;run('closeTaskDialog()');
  await ctx.tcEconomyPrueba();assert.match(el('ecPanel').textContent,/Datos de ejemplo/);toggle();assert(el('ecEntryFields').hasAttribute('disabled'));assert.equal(costWrites,1);
  ctx.readAll=async()=>{throw Error('offline')};await ctx.tcOpenEconomy(id);assert.equal(el('ecRetry').hidden,false);toggle();assert(el('ecEntryFields').hasAttribute('disabled'));
  ctx.readAll=loadPanel;await el('ecRetry').onclick();assert(!el('ecEntryFields').hasAttribute('disabled'));
