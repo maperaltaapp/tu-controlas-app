@@ -96,3 +96,35 @@ console.log('PASS: physical trend extends to operational finish from three measu
 
 const correction=structuredClone(trendPlan);correction.phases[0].observations=[{date:'2026-11-01',percent:0},{date:'2026-11-03',percent:80},{date:'2026-11-05',percent:70}];
 assert.equal(E.curve(correction,'2026-11-05').projection,null,'Do not extrapolate a recent downward correction even if the overall rate is positive');
+
+// Keep measured cost, original budget and future disbursement separate.
+const cutoff='2026-11-06',a='actividad-a',b='actividad-b';
+const costPlan={working_calendar:{weekdays:[1,2,3,4,5]},phases:[
+ {id:a,start:'2026-11-05',end:'2026-11-10'},
+ {id:b,start:'2026-11-12',end:'2026-11-13'}
+]};
+const spending=[{kind:'actual',activity_id:a,entry_date:cutoff,amount:246000},
+ {kind:'actual',activity_id:b,entry_date:'2026-11-12',amount:900000}];
+const worksheet={worksheet_meta:{input:{actual_mode:'records',rows:[
+ {activity_id:a,updated:306000},{activity_id:b,updated:59000}
+]}}};
+const ctx={plan:costPlan,date:cutoff,actual:246000,forecast:{total_cost:365000},worksheet,entries:spending};
+global.TCWorkCalendar={working:(date,calendar)=>calendar.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay())};
+try{
+ const frozen=JSON.stringify(ctx),p=E.costProjection(ctx),at=d=>p.points.find(x=>x.date===d).value;
+ assert.equal(at(cutoff),246000);assert.equal(at('2026-11-07'),246000);assert.equal(at('2026-11-08'),246000);
+ assert.equal(at('2026-11-09'),276000);assert.equal(at('2026-11-11'),306000);
+ assert.equal(at('2026-11-13'),365000);assert.equal(p.total,365000);assert.equal(JSON.stringify(ctx),frozen);
+ assert.match(E.graph({points:[{date:cutoff,real:60},{date:p.end,forecast:100}],updated:p.points.map(q=>({date:q.date,updated:q.value/3650})),trend:[]},365000),/data-series="updated"[^>]+stroke="#7540a5"/);
+ const manual=structuredClone(ctx);manual.worksheet.worksheet_meta.input.actual_mode='manual';
+ assert.deepEqual(E.costProjection(manual),{end:p.end,total:365000,points:[]});
+ const unassigned=structuredClone(ctx);unassigned.worksheet.worksheet_meta.input.rows[1].activity_id=null;
+ assert.equal(E.costProjection(unassigned).points.length,0);
+ const wrong=structuredClone(ctx);wrong.forecast.total_cost+=.01;
+ assert.equal(E.costProjection(wrong).points.length,0,'No allocation for a mismatch, even one cent');
+ assert.deepEqual(E.costProjection({...ctx,actual:null}),{end:p.end,total:365000,points:[]},'An estimate may show its known endpoint, never a zero-cost anchor');
+ const legacy={...ctx,worksheet:null,forecast:{total_cost:365000,actual_cost:246000,remaining_cost:119000,activity_costs:[{activity_id:a,remaining_cost:60000},{activity_id:b,remaining_cost:59000}]}};
+ assert.deepEqual(E.costProjection(legacy),p);
+ assert.equal(E.costProjection({...legacy,forecast:{...legacy.forecast,activity_costs:[]}}).points.length,0);
+}finally{delete global.TCWorkCalendar}
+console.log('PASS: forecast joins the recorded cut, distributes only reconciled costs on operational working days, and falls back to one closing point without evidence.');

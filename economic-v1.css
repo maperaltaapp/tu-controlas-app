@@ -32,6 +32,7 @@
 .ec-legend i {width:15px;height:3px;border-radius:2px}
 .ec-color-blue {background:#246c9e}.ec-color-green {background:#16835d}
 .ec-color-orange {background:repeating-linear-gradient(90deg,#b9781e 0 5px,transparent 5px 8px)}
+.ec-color-violet {background:repeating-linear-gradient(90deg,#7540a5 0 5px,transparent 5px 8px)}
 .ec-amounts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:0 20px;margin:12px 0 0}
 .ec-amounts>div {display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #e1e8ed}
 .ec-amounts dt,.ec-metric>span {font-size:.875rem;color:#40596b}
