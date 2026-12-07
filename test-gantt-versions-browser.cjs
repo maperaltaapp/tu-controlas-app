@@ -796,7 +796,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const hasPlan=['planned','both'].includes(kind);
     WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==id).concat({work_id:id,revision:0,phases:kind==='empty'?[]:[row],
      baseline:hasPlan?[{...row,observations:[]}]:[],baseline_at:hasPlan?'2026-10-01':null});
-    await tcOpenEconomy(id);
+    const load=tcOpenEconomy(id);
+    const firstCard=document.querySelector('.ec-progress'), firstHeader=document.querySelector('.tc-tool-sticky');
+    if(!firstCard||!document.querySelector('[data-ec-costs-loading]'))throw Error('El avance físico debe verse mientras cargan los costes');
+    await load;
+    if(document.querySelector('.ec-progress')!==firstCard||document.querySelector('.tc-tool-sticky')!==firstHeader)throw Error('El avance visible y su cabecera no deben reconstruirse al cargar costes');
+    if(document.querySelector('[data-ec-costs-loading]'))throw Error('El resumen económico no reemplazó el estado de carga');
    },{id:noGanttWork,kind});
    await progressCard.waitFor();
    assert.deepEqual(await progressCard.locator('[data-series]').evaluateAll(nodes=>nodes.map(el=>el.dataset.series)),expected);
