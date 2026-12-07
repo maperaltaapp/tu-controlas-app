@@ -88,48 +88,34 @@ const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(n);
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
-function approximatePlan(points){
- const values=points.filter(p=>Number.isFinite(p.planned));
+// Approximate the complete historical series, not each daily rise or pause.
+// This shape is for display only: the source points and every numeric indicator stay exact.
+function approximateSeries(points,kind){
+ const values=points.filter(p=>Number.isFinite(p[kind])).map(p=>[day(p.date),p[kind]]);
  if(values.length<3)return values;
- // Anchor both sides of each measured plateau before smoothing the working spans.
- const anchors=[0];
- for(let i=1;i<values.length;i++)if(values[i].planned===values[i-1].planned){
-  if(anchors.at(-1)!==i-1)anchors.push(i-1);
-  anchors.push(i);
+ let start=0,end=values.length-1;
+ // The baseline ends on actual planned completion, not the end of the plot or forecast.
+ if(kind==='planned'){
+  while(start+1<end&&values[start][1]===values[start+1][1])start++;
+  while(end-1>start&&values[end][1]===values[end-1][1])end--;
  }
- if(anchors.at(-1)!==values.length-1)anchors.push(values.length-1);
- const out=values.slice();
- for(let segment=1;segment<anchors.length;segment++){
-  const start=anchors[segment-1],end=anchors[segment];
-  if(end-start<2)continue;
-  const radius=Math.min(30,Math.max(2,Math.round((end-start+1)/10)));
-  const filtered=i=>{
-   let sum=0,weight=0;
-   for(let offset=-radius;offset<=radius;offset++){
-    const k=radius+1-Math.abs(offset);
-    sum+=values[Math.max(start,Math.min(end,i+offset))].planned*k;weight+=k;
-   }
-   return sum/weight;
-  };
-  const first=values[start].planned,last=values[end].planned,lo=filtered(start),span=filtered(end)-lo;
-  if(span<=0)continue;
-  for(let i=start+1;i<end;i++){
-   const planned=first+(filtered(i)-lo)/span*(last-first);
-   out[i]={...values[i],planned};
-  }
+ const left=values[start][0],right=values[end][0];
+ if(right<=left)return values.slice(start,end+1);
+ // Sample in calendar time, then fit a bounded Bernstein curve. For cumulative
+ // inputs its shape stays monotone, while short plateaus and jumps are smoothed.
+ const degree=Math.min(12,2*(end-start));
+ const control=[];let cursor=start;
+ for(let i=0;i<=degree;i++){
+  const t=left+(right-left)*i/degree;
+  while(cursor+1<end&&values[cursor+1][0]<t)cursor++;
+  const [a,u]=values[cursor],[b,v]=values[cursor+1];
+  control.push(u+(v-u)*(t-a)/(b-a));
  }
- return out;
-}
-function plannedPlotPoints(points){
- const fitted=approximatePlan(points);
- if(fitted.length<5)return fitted;
- // Show an approximation from representative dates, not a daily vertex at each payment or task.
- // Keep both boundaries of every plateau so the drawing never invents planned work during a pause.
- const knots=new Set([0,fitted.length-1]);
- for(let i=1;i<fitted.length;i++)if(fitted[i].planned===fitted[i-1].planned){knots.add(i-1);knots.add(i);}
- const bounds=[...knots].sort((a,b)=>a-b);
- for(let i=1;i<bounds.length;i++)for(let n=bounds[i-1]+3;n<bounds[i];n+=3)knots.add(n);
- return [...knots].sort((a,b)=>a-b).map(i=>fitted[i]);
+ return Array.from({length:25},(_,i)=>{
+  const t=i/24,blend=control.slice();
+  for(let n=degree;n>0;n--)for(let j=0;j<n;j++)blend[j]+=(blend[j+1]-blend[j])*t;
+  return [left+(right-left)*t,blend[0]];
+ });
 }
 // Distribute future direct cost only when all remaining cents can be reconciled.
 function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){
@@ -192,9 +178,10 @@ function rateCostProjection({actual,pmi,physicalAtCut,displayedPhysical,date,sam
 function graph(data,amountScale=null){
  const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '<div class="ec-no-graph">Para ver las curvas, guarda la planificación inicial y registra mediciones en el Gantt.</div>';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
- const x=date=>Number(((day(date)-lo)/Math.max(1,hi-lo)*100).toFixed(3)),y=value=>Number((100-value).toFixed(3));
- const path=(kind,source=points)=>{
-  const pts=source.filter(p=>Number.isFinite(p[kind])).map(p=>[x(p.date),y(p[kind])]);
+ const xDay=n=>Number(((n-lo)/Math.max(1,hi-lo)*100).toFixed(3)),x=date=>xDay(day(date)),y=value=>Number((100-value).toFixed(3));
+ const path=(kind,source=points,fit=false)=>{
+  const values=fit?approximateSeries(source,kind):source.filter(p=>Number.isFinite(p[kind])).map(p=>[day(p.date),p[kind]]);
+  const pts=values.map(([n,v])=>[xDay(n),y(v)]);
   if(!pts.length)return '';
   const slopes=pts.slice(1).map(([u,v],i)=>(v-pts[i][1])/(u-pts[i][0]));
   const tangent=i=>{
@@ -208,7 +195,7 @@ function graph(data,amountScale=null){
   }
   return line;
  };
- const label=amountScale===null?'Curva de avance previsto y real ponderado por partidas':'Curva S de coste planificado y coste real acumulado'+(data.trend.length?', con tendencia de coste por CPI':'');
+ const label=amountScale===null?'Curva de avance previsto y real por partidas':'Curva S de coste planificado y coste real acumulado'+(data.trend.length?', con tendencia de coste por CPI':'');
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of [0,25,50,75,100]){
   const caption=amountScale===null?tick+'%':new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(amountScale*tick/100)+' €';
@@ -219,27 +206,28 @@ function graph(data,amountScale=null){
   const date=iso(lo+Math.round((hi-lo)*i/Math.max(1,intervals))),anchor=i===0?'start':i===intervals?'end':'middle';
   svg+=`<text x="${x(date)}%" y="100%" dy="16" text-anchor="${anchor}">${date.slice(8,10)}/${date.slice(5,7)}</text>`;
  }
+ if(data.cut&&day(data.cut)>=lo&&day(data.cut)<=hi)svg+=`<line data-cut x1="${x(data.cut)}%" x2="${x(data.cut)}%" y2="100%" stroke="#9caabb" stroke-dasharray="4 4"><title>Corte: ${escape(data.cut)}</title></line>`;
  // Only the line geometry scales. Axis labels keep the same readable size at every width.
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
  for(const [kind,color] of [['planned','#246c9e'],['real','#16835d']]){
-  svg+=`<path d="${path(kind,kind==='planned'?plannedPlotPoints(points):points)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  svg+=`<path d="${path(kind,points,true)}" stroke="${color}" fill="none" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
  }
  if(data.updated?.length)svg+=`<path data-series="updated" d="${path('updated',data.updated)}" stroke="#7540a5" fill="none" stroke-width="2.4" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
  if(data.trend.length)svg+=`<path d="${path('real',data.trend)}" stroke="#bf610f" fill="none" stroke-width="2.4" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
  svg+='</svg>';
+ const lastReal=points.findLast(p=>Number.isFinite(p.real))?.date;
  for(const p of points){
   for(const [key,color] of [['real','#16835d'],['forecast','#7540a5']]){
-   if(!Number.isFinite(p[key]))continue;
-   const partial=key==='real'&&p.partial;
-   svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${partial?'white':color}"${partial?' stroke="'+color+'" stroke-width="1.5"':''}><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}${partial?' · Avance confirmado parcial':''}</title></circle>`;
+   if(!Number.isFinite(p[key])||key==='real'&&(amountScale===null||p.date!==lastReal))continue;
+   svg+=`<circle cx="${x(p.date)}%" cy="${y(p[key])}%" r="3.5" fill="${color}"><title>${p.date} · ${amountScale?euro(p[key]*amountScale/100):percent(p[key])}</title></circle>`;
   }
  }
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximatePlan,plannedPlotPoints,costProjection,rateCostProjection};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
-if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o pesos');
+if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
 const validView=view=>view.host===$('ecPanel')&&view.epoch===sessionEpoch&&view.owner===session?.user?.id
  &&mode==='works'&&workDetailId===(view.id===DEMO?null:view.id);
 const readEntries=async id=>{const raw=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');const active=root.TCExecutionCosts.active(raw);Object.defineProperty(active,'raw',{value:raw});return active};
@@ -288,7 +276,7 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  });
  const max=Math.max(1,estimate?.total??0,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite));
  const scale=n=>Number.isFinite(n)?n/max*100:null;
- const chart=hasPlan||actual.size||final!==null?graph({
+ const chart=hasPlan||actual.size||final!==null?graph({cut:date,
   points:points.map(p=>({date:p.date,planned:scale(p.planned),real:scale(p.real),forecast:scale(p.forecast)})),
   updated:projection?.points.map(p=>({date:p.date,updated:scale(p.value)})),
   trend:estimate?.points.map(p=>({date:p.date,real:scale(p.real)}))??[]
@@ -327,11 +315,10 @@ function progressCard(data,chart=curve(data.plan,data.date)){
  return `<section class="ec-card ec-progress" aria-labelledby="ecProgressTitle">
   <h2 id="ecProgressTitle">Avance físico</h2><small class="ec-source">${plan.baseline_at?'Planificación V'+(Number(plan.reference_version)||0):'Sin planificación aprobada'}</small>
  <dl class="ec-lead-values"><div><dt>${partial?'Avance confirmado (parcial)':'Real medido'}</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
- ${partial?`<p class="ec-source">Medido el ${percent(measurement.coverage)} del peso de la obra. El porcentaje mostrado suma solo el avance confirmado.</p>`:''}
   ${gap?`<p class="ec-difference">${gap}</p>`:''}
-  ${graph(chart)}
- ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${actual!==null?'<span><i class="ec-color-green"></i>'+ (partial?'Avance confirmado':'Real medido') +'</span>':''}${chart.trend.length?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
- ${chart.projection?`<p class="ec-source">Fin estimado al 100 %: ${escape(workDateLabel(chart.projection.to))} · Ritmo de las tres últimas mediciones, por días naturales.</p>`:''}
+  ${graph({...chart,cut:date,trend:chart.projection?chart.trend.filter(p=>p.date>=chart.projection.from):[]})}
+ ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${actual!==null?'<span><i class="ec-color-green"></i>'+ (partial?'Avance confirmado':'Real medido') +'</span>':''}${chart.projection?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
+ ${chart.projection?`<p class="ec-source">Fin estimado al 100 %: ${escape(workDateLabel(chart.projection.to))}</p>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
   ${milestone?`<p class="ec-source">Próximo hito · ${escape(milestone.name)} · ${escape(workDateLabel(milestone.end))}</p>`:''}
  </section>`;
@@ -345,8 +332,8 @@ function partsDetail(data,f){
  const rows=f.rows.map((r,i)=>`<tr><th scope="row">${escape(r.name)}</th><td>${percent(r.progress)}</td><td>${percentage(r.weight)}</td>
   ${proposed?`<td>${percentage(weights.weights[i])}</td>`:''}${approved?`<td>${euro(weights.costs[i])}</td>`:''}<td>${euro(r.budget)}</td><td>${euro(r.actual)}</td></tr>`).join('');
  const totalWeight=f.rows.reduce((n,r)=>n+r.weight,0);
- return `<p>${escape(weights.reason)}</p>${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'<p class="ec-source">Real acumulado manual sin distribución por partidas.</p>':''}<div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
-  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Peso en Gantt</th>${proposed?'<th>Peso por coste</th>':''}${approved?'<th>Coste planificado</th>':''}<th>Coste de oferta</th><th>Coste real acumulado</th></tr></thead><tbody>${rows}</tbody>
+ return `${data.worksheet?.worksheet_meta.input.actual_mode==='manual'?'<p class="ec-source">Real acumulado manual sin distribución por partidas.</p>':''}<div class="ec-table-scroll" tabindex="0" aria-label="Avance y costes por partida"><table class="ec-entry-table">
+  <thead><tr><th scope="col">Partida</th><th>Avance real</th><th>Ponderación en Gantt</th>${proposed?'<th>Ponderación por coste</th>':''}${approved?'<th>Coste planificado</th>':''}<th>Coste de oferta</th><th>Coste real acumulado</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><th scope="row">Total</th><td>${percent(physical(data.plan,data.date))}</td><td>${percentage(totalWeight)}</td>${proposed?'<td>100 %</td>':''}${approved?`<td>${euro(weights.costs.reduce((a,b)=>a+b,0))}</td>`:''}<td>${euro(f.bac)}</td><td>${euro(f.ac)}</td></tr></tfoot></table></div>`;
 }
 function indicators(data,f,margin){
@@ -379,7 +366,7 @@ function renderSummary(body,data){
  const indirects=data.forecastError?pending:marginLib.indirectHTML(inputs,margin);
  const sections=[
   ['ecForecast','Desglose de la previsión de cierre',()=>data.forecastError?pending:marginLib.forecastDetail(margin.forecast,margin.kPercent)],
-  ['ecParts','Avance, pesos y costes por partida',()=>partsDetail(data,f)],
+  ['ecParts','Avance, ponderación y costes por partida',()=>partsDetail(data,f)],
   ['ecIndicators','Costes e indicadores de plazo y coste',()=>indicators(data,f,margin)],
   ['ecHistory','Historial de márgenes y previsiones',()=>data.forecastError?pending:marginLib.marginHistory(data.forecasts,data.date,margin)]
  ];
@@ -440,7 +427,7 @@ function mountCostSheet(view){
  host.dataset.sheetStarted='true';
  root.TCCostSheetUI.mount(host,{workId:view.id,owner:view.owner,date:planningToday(),guard:()=>validView(view),onDirty:()=>{view.sheetDirty=true},onBusy:busy=>{view.saving=busy;if(validView(view))$('ecEntryToggle').disabled=busy},onSaved:async()=>{
   const [entries,forecasts]=await Promise.all([readEntries(view.id),readForecasts(view.id)]);if(!validView(view))return;
-  view.data.entries=entries;view.data.forecasts=forecasts;const weighting=await root.tcReweightGantt?.(view.id,forecasts,entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);view.saving=false;view.sheetDirty=false;showPage(view,'entry');$('ecCellStatus').textContent=weighting?.error?'Costes guardados. Ponderación pendiente: '+weighting.error:weighting?.manual?'Costes guardados. Se conservan los pesos manuales.':'Costes guardados.';
+  view.data.entries=entries;view.data.forecasts=forecasts;const weighting=await root.tcReweightGantt?.(view.id,forecasts,entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);view.saving=false;view.sheetDirty=false;showPage(view,'entry');$('ecCellStatus').textContent=weighting?.error?'Costes guardados. Ponderación pendiente: '+weighting.error:weighting?.manual?'Costes guardados. Se mantiene la ponderación manual.':'Costes guardados.';
  }});
 }
 async function openWorkCompanies(view){
@@ -584,9 +571,9 @@ function openWeightsForm(view,plan,entries,forecasts){
  let method=base.source==='manual'?'manual':'cost';
  const costSnapshot=weightLib.derive(current,entries,forecasts,on,false);
  const formatter=n=>new Intl.NumberFormat('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
- const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td>'+((base.costs||[])[i]===undefined?'—':euro(base.costs[i]))+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Peso de '+escape(p.name)+'"></td></tr>').join('');
- const message=base.source==='unavailable'?base.reason:'Cambia el peso de una partida y se redistribuirá la diferencia entre las demás.';
- dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div><p class="small">'+escape(message)+'</p><div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste previsto</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Recalcular por costes</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
+ const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td>'+((base.costs||[])[i]===undefined?'—':euro(base.costs[i]))+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Ponderación de '+escape(p.name)+'"></td></tr>').join('');
+ const message=base.source==='unavailable'?'Sin ponderación automática':'';
+ dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div>'+(message?'<p class="small">'+escape(message)+'</p>':'')+'<div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste previsto</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Recalcular por costes</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
  const form=$('ecWeightsForm');if(!form)return;const inputs=[...form.querySelectorAll('[data-w-index]')];
  const alive=()=>validView(view)&&$('ecWeightsForm')===form&&planOf(view.id).revision===current.revision;
  const messageEl=$('ecWeightsError');
@@ -596,7 +583,7 @@ function openWeightsForm(view,plan,entries,forecasts){
   $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':'Cálculo automático';
   const unavailable=weights.some(w=>!Number.isFinite(w)||w<0);
   $('ecWeightsSave').disabled=unavailable;
-  messageEl.textContent=unavailable?'Los pesos deben estar entre 0 y 100 %.':'';
+  messageEl.textContent=unavailable?'Las ponderaciones deben estar entre 0 y 100 %.':'';
  };
  inputs.forEach((field,i)=>field.onchange=()=>{
   if(!alive())return;
@@ -617,7 +604,7 @@ function openWeightsForm(view,plan,entries,forecasts){
   e.preventDefault();if(!alive()||view.saving)return;
   let next;
   try{
-   if(weights.some(w=>w<=0))throw Error('No se puede guardar una partida ejecutable con peso cero en el Gantt actual.');
+   if(weights.some(w=>w<=0))throw Error('No se puede guardar una partida ejecutable con ponderación cero en el Gantt actual.');
    next=weightLib.apply(current,currentLeaves,weights,method);
    next=ElitePlanning.derive(next);ElitePlanning.validate(next);
    if((current.phases||[]).some(p=>!p.task_id&&!p.is_group&&!current.phases.some(c=>c.parent_id===p.id))
@@ -635,7 +622,7 @@ function openWeightsForm(view,plan,entries,forecasts){
    if(!saved||saved.revision!==current.revision+1)throw Error('No se verificó la actualización del Gantt.');
    const actual=new Map(weightLib.leaves(saved.phases).map(p=>[p.id,p]));
    if(currentLeaves.some((p,i)=>!actual.has(p.id)||Math.abs(Number(actual.get(p.id).weight)-weights[i])>.001||actual.get(p.id).weight_source!==method))
-    throw Error('Los pesos guardados no coinciden. Actualiza la obra antes de volver a guardar.');
+    throw Error('Las ponderaciones guardadas no coinciden. Actualiza la obra antes de volver a guardar.');
    await fetchOwnTasks();if(!validView(view))return;
    WORK_PLANS=WORK_PLANS.map(p=>p.work_id===view.id?saved:p);
    view.data.plan=saved;closeTaskDialog();showPage(view,view.page);
@@ -662,7 +649,7 @@ function openMarginForm(view,plan,records,forecasts,presetKind=null){
    const verified=await readForecasts(view.id);
    if(!validView(view))return;
    if(!verified.some(x=>x.id===created[0].id))throw Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
-   view.data.forecasts=verified;const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se conservan los pesos manuales.');
+   view.data.forecasts=verified;const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se mantiene la ponderación manual.');
   }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
   finally{view.saving=false}
  };
@@ -681,7 +668,7 @@ async function save(info,records){
  }finally{info.saving=false}
 }
 function manual(info,plan){
- if(!validView(info))return;const rows=leaves(plan.phases||[]);if(!rows.length){statusMessage('Primero introduce las partidas y sus pesos en el Gantt.',true);return}
+ if(!validView(info))return;const rows=leaves(plan.phases||[]);if(!rows.length){statusMessage('Primero introduce las partidas en el Gantt.',true);return}
  let body='<form id="ecManualForm"><div class="top"><h2>Ingresar datos económicos</h2><button type="button" id="closeTask" class="light">✕</button></div><p class="small">Cada importe se SUMA a lo registrado. Usa 0 para registrar un coste nulo. No mezclar bases imponibles con importes IVA incluido.</p>';
  rows.forEach((p,i)=>{body+='<section class="ec-entry-row"><b>'+escape(p.name)+'</b> · '+percent(p.weight)+'<div class="form-pair"><label>Nuevo coste de oferta (€)<input id="ecB'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label><label>Nuevo coste real €<input id="ecA'+i+'" type="number" min="0" step="0.01" placeholder="Sin cambio"></label></div></section>'});
  body+='<p id="ecError" class="status err"></p><button id="ecSave" class="dark">Confirmar importes</button></form>';dialogForm(body);
@@ -723,5 +710,5 @@ function importDialog(info,plan){
 detail=function(id){show(id)};
 root.tcEconomyPrueba=()=>show(DEMO);root.tcOpenEconomy=(id,page)=>show(id||NATIVE_WORKS.find(w=>!w.archived_at&&w.execution_state==='execution')?.id||NATIVE_WORKS.find(w=>!w.archived_at)?.id||DEMO,page);
 const menu=document.getElementById('eliteMenu');if(menu&&!menu.querySelector('#ecPrueba')){const button=document.createElement('button');button.id='ecPrueba';button.textContent='Control de Avance · Prueba';button.type='button';button.onclick=()=>{menu.hidden=true;show(DEMO)};menu.append(button)}
-return {DEMO,physical,planned,curve,finance,example,graph,approximatePlan};
+return {DEMO,physical,planned,curve,finance,example,graph,approximateSeries};
 });
