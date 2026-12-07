@@ -863,6 +863,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   }
   await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
   assert(await page.locator('#taskDialog').evaluate(el=>el.getBoundingClientRect().height<=innerHeight-20),'Dialog stays inside reduced viewport');
+  const staleViewport=await page.locator('#taskDialog').evaluate(el=>{
+   const style=document.documentElement.style,previous=style.getPropertyValue('--tc-dialog-height');
+   style.setProperty('--tc-dialog-height','900px');
+   const result={height:el.getBoundingClientRect().height,limit:innerHeight-20};
+   if(previous)style.setProperty('--tc-dialog-height',previous);else style.removeProperty('--tc-dialog-height');
+   return result;
+  });
+  assert(staleViewport.height<=staleViewport.limit,'Dialog is bounded even when the visual-viewport event has not arrived');
   await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
   const metrics=await page.evaluate(()=>window.qaDialogChecks);
   for(const name of ['gActivityForm','dailyForm','tcTermsForm','ecMarginForm','ecWeightsForm'])assert(metrics.some(m=>m.form===name),'Missing dialog audit for '+name);
