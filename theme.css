@@ -357,3 +357,15 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
 .tc-allocation-totals dd{margin:0;font-weight:650;overflow-wrap:anywhere}
 #taskDialog :is(#tcTermsUnitLabel,#tcAllocationPanel,#costFixedPercentLabel,#costFixedInfo,#costValueExistingLabel)[hidden]{display:none}
 #taskDialog #tcTermsForm>.form-pair:has(#tcTermsUnitLabel[hidden]){grid-template-columns:minmax(0,1fr)}
+
+/* Conditions are read-only until opening the existing revision editor. */
+.tc-terms-rates{display:grid;gap:8px;margin:12px 0}
+.tc-terms-rate{border-inline-start:3px solid #e78246;background:#f1f5f8;padding:8px 10px}
+.tc-terms-rate[data-terms-rate="future"]{border-inline-start-color:#aab8c7}
+.tc-terms-rate dt,.tc-terms-rate time{color:#465b70;font-size:.81rem}
+.tc-terms-rate dd{margin:4px 0 0;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px}
+.tc-terms-rate strong{font-size:1.04rem;overflow-wrap:anywhere;min-width:0}
+.tc-terms-history>summary,.tc-terms #tcTermsEditor>summary{cursor:pointer;min-height:40px;padding-block:10px;box-sizing:border-box;font-weight:650}
+.tc-terms-history{border-block:1px solid #dfe6ee}
+.tc-terms #tcTermsEditor>summary{color:#224c72}
+.tc-terms #tcTermsForm{margin-top:5px}
