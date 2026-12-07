@@ -1,9 +1,13 @@
 begin;
 do $check$
+declare current_hashes text[];
 begin
- if (select md5(prosrc) from pg_proc where oid='elite_private.tc_check_assignment_terms()'::regprocedure) is distinct from 'd84a764f07531d9e375cb995474051b3'
-  or (select md5(prosrc) from pg_proc where oid='elite_private.tc_execution_cost_guard()'::regprocedure) is distinct from '74bbcd88c1e19c9501be0d63f9c0346c'
-  or (select md5(prosrc) from pg_proc where oid='public.tc_cost_sheet_context(uuid)'::regprocedure) is distinct from '8fc3cf9134ab9900f52dd9d342cc608a' then
+ select array[(select md5(prosrc) from pg_proc where oid=to_regprocedure('elite_private.tc_check_assignment_terms()')),
+  (select md5(prosrc) from pg_proc where oid=to_regprocedure('elite_private.tc_execution_cost_guard()')),
+  (select md5(prosrc) from pg_proc where oid=to_regprocedure('public.tc_cost_sheet_context(uuid)')),
+  (select md5(prosrc) from pg_proc where oid=to_regprocedure('public.tc_value_split_report_resource(uuid,uuid,uuid,jsonb,timestamptz,timestamptz,uuid,uuid,boolean,uuid,boolean,text,numeric,numeric)'))] into current_hashes;
+ if current_hashes is distinct from array['d84a764f07531d9e375cb995474051b3','74bbcd88c1e19c9501be0d63f9c0346c','8fc3cf9134ab9900f52dd9d342cc608a',null::text]
+  and current_hashes is distinct from array['d2ea55b786088337ed9607a8990929d6','0ad47cd12b8390d2a8ee4bb54ede59e0','427e9bd129132d3288afddba9960dc5d','9ba202f0cfb13883dddb554fcda5ef80'] then
   raise exception 'La validación de contratos o valoraciones cambió. Revisar antes de migrar.';
  end if;
 end $check$;
@@ -190,7 +194,7 @@ begin
  new.source_name:='Partes valorados';new.source_line:=new.id::text;new.created_at:=statement_timestamp();return new;
 end $$;
 
-create function public.tc_value_split_report_resource(operation_id uuid,target_report uuid,target_assignment uuid,activity_key jsonb,expected_report timestamptz,expected_assignment timestamptz,terms_id uuid,previous_id uuid,covered boolean,covered_by uuid,cancel_valuation boolean,reason text,fixed_percent numeric default null,activity_cost_basis numeric default null)
+create or replace function public.tc_value_split_report_resource(operation_id uuid,target_report uuid,target_assignment uuid,activity_key jsonb,expected_report timestamptz,expected_assignment timestamptz,terms_id uuid,previous_id uuid,covered boolean,covered_by uuid,cancel_valuation boolean,reason text,fixed_percent numeric default null,activity_cost_basis numeric default null)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare uid uuid:=auth.uid();input jsonb;r public.elite_work_economic_entries;wid uuid;
 begin

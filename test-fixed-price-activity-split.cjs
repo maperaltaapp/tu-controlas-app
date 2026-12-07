@@ -26,7 +26,10 @@ assert.equal(C.fixedBasis(split,['g','c',CO,CON]),null);
  for(const f of ['economic-entries-schema.sql','company-contract-terms.sql','execution-costs.sql','fixed-price-valuations.sql','tc-cost-forecast-schema.sql'])await db.exec(fs.readFileSync(f,'utf8'));
  const baselineSheet=fs.readFileSync('cost-sheet.sql','utf8');
  await db.exec(baselineSheet.slice(baselineSheet.indexOf('create function public.tc_cost_sheet_context'),baselineSheet.indexOf('create function elite_private.tc_check_cost_sheet')));
- await db.exec(fs.readFileSync('fixed-price-activity-split.sql','utf8'));
+ const candidate=fs.readFileSync('fixed-price-activity-split.sql','utf8');
+ assert.equal(candidate,fs.readFileSync('supabase/migrations/20261207180200_fixed_price_activity_split.sql','utf8'),'QA must test the migration byte for byte');
+ await db.exec(candidate);
+ await db.exec(candidate); // A second deployment of the identical migration must be a no-op on data.
  await db.query('insert into auth.users values($1),($2)',[A,OTHER]);
  await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WORK,A,OTHERWORK,OTHER]);
  const phases=[{id:'a'},{id:'b'},{id:'c'},{id:'h',milestone:true},{id:'parent'},{id:'child',parent_id:'parent'}];
