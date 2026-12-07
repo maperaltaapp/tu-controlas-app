@@ -12,7 +12,8 @@ assert.equal(m.contract,118000);assert.equal(m.certified,42000);
 assert.equal(m.rows.length,4);assert.equal(m.rows.reduce((s,x)=>s+x.weight,0),100);
 assert(chart.points.length>30);assert(chart.points.some(x=>x.date===d.date&&x.real===57));
 assert(chart.trend.some(p=>p.date===d.date&&p.real===57));
-assert.equal(chart.trend.at(-1).date,'2026-12-20');
+assert.equal(chart.trend.at(-1).date,'2026-12-07');
+assert.equal(chart.trend.at(-1).real,100);
 assert(chart.projection);
 const costPoints=[0,0,0,10,50,80,100,100,100].map((planned,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),planned}));
 const snapshot=JSON.stringify(costPoints),rounded=E.approximatePlan(costPoints);
@@ -74,12 +75,14 @@ try{
  assert.equal(curve.points.find(p=>p.date==='2026-11-07').planned,100);
 }finally{delete global.TCWorkCalendar}
 
-// A projection is a labelled visual estimate; it never creates measurements or forces 100%.
+// An estimated completion date is not a recorded measurement.
 const trendRows=[{id:'one',start:'2026-11-01',end:'2026-11-10',weight:100,observations:[{date:'2026-11-01',percent:0},{date:'2026-11-03',percent:20},{date:'2026-11-05',percent:40}]}];
 const trendPlan={phases:trendRows,baseline:trendRows,baseline_at:'2026-11-01'};
 const trendBefore=JSON.stringify(trendPlan),projection=E.curve(trendPlan,'2026-11-05');
-assert.equal(projection.trend.at(-1).date,'2026-11-10');
-assert(Math.abs(projection.trend.at(-1).real-90)<1e-10,'Estimate follows observed rate instead of forcing planned completion');
+assert.equal(projection.trend.at(-1).date,'2026-11-11');
+assert.equal(projection.trend.at(-1).real,100);
+assert.equal(projection.trend.at(-2).real,90,'Estimate follows observed rate instead of forcing planned completion');
+assert.equal(projection.points.at(-1).date,'2026-11-11','Extend the chart domain when the estimate exceeds the plan');
 assert.equal(projection.points.filter(p=>p.date>'2026-11-05'&&p.real!==null).length,0);
 assert.equal(E.physical(trendPlan,'2026-11-10'),40,'Estimate cannot change actual progress');
 assert.equal(JSON.stringify(trendPlan),trendBefore);
@@ -92,7 +95,8 @@ assert.deepEqual(E.curve(future,'2026-11-05').trend,projection.trend,'Later obse
 const capped=structuredClone(trendPlan);capped.phases[0].end='2026-12-31';
 assert(E.curve(capped,'2026-11-05').trend.every(p=>p.real>=0&&p.real<=100));
 assert.match(E.graph(projection),/stroke="#16835d"/,'Real measurements are connected in green');
-console.log('PASS: physical trend extends to operational finish from three measured points, preserves actual values, rejects insufficient/decreasing rates and remains within 0–100%.');
+assert.equal(E.curve(trendPlan,'2026-11-11').projection,null,'Do not display an already elapsed projection as a future finish');
+console.log('PASS: physical trend estimates completion based on three measured points, preserves actual values, rejects insufficient/decreasing rates and remains within 0–100%.');
 
 const correction=structuredClone(trendPlan);correction.phases[0].observations=[{date:'2026-11-01',percent:0},{date:'2026-11-03',percent:80},{date:'2026-11-05',percent:70}];
 assert.equal(E.curve(correction,'2026-11-05').projection,null,'Do not extrapolate a recent downward correction even if the overall rate is positive');
@@ -128,3 +132,15 @@ try{
  assert.equal(E.costProjection({...legacy,forecast:{...legacy.forecast,activity_costs:[]}}).points.length,0);
 }finally{delete global.TCWorkCalendar}
 console.log('PASS: forecast joins the recorded cut, distributes only reconciled costs on operational working days, and falls back to one closing point without evidence.');
+
+const pace=projection.projection;
+const pmi={validBaseline:true,ac:80,cpi:80/100,eacTrend:125.1294};
+const cpiCtx={actual:80,pmi,physicalAtCut:pace,displayedPhysical:pace,date:'2026-11-05',sameBaseline:true};
+const estimate=E.rateCostProjection(cpiCtx);
+assert.deepEqual(estimate,{end:'2026-11-11',total:125.1294,points:[{date:'2026-11-05',real:80},{date:'2026-11-11',real:125.1294}]});
+assert.equal(E.rateCostProjection({...cpiCtx,displayedPhysical:{...pace,from:'2026-11-06'}}),null);
+assert.equal(E.rateCostProjection({...cpiCtx,sameBaseline:false}),null);
+assert.equal(E.rateCostProjection({...cpiCtx,actual:79.99}),null);
+assert.equal(E.rateCostProjection({...cpiCtx,pmi:{...pmi,eacTrend:79}}),null);
+assert.equal(E.rateCostProjection({...cpiCtx,physicalAtCut:null}),null);
+console.log('PASS: the CPI forecast uses the same physically estimated date, unchanged precision and compatible original cost basis.');

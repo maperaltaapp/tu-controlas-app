@@ -730,9 +730,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(()=>tcOpenEconomy('__prueba__'));
   await page.locator('.ec-progress').waitFor();
   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');
-  await page.getByText('Tendencia hasta 20/12/2026 según el ritmo de las tres últimas mediciones, por días naturales.',{exact:true}).waitFor();
+  await page.getByText('Fin estimado al 100 %: 07/12/2026 · Ritmo de las tres últimas mediciones, por días naturales.',{exact:true}).waitFor();
   assert((await page.locator('.ec-progress path[stroke="#16835d"]').getAttribute('d')).includes('C'),'Actual line joins measured points');
-  assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).includes('100'),'Trend reaches the end of the displayed schedule');
+  assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).endsWith(' 0'),'Trend reaches 100% on the estimated date');
+  await page.getByText('Tendencia CPI · 113.264 € al 07/12/2026 · Trayectoria orientativa',{exact:true}).waitFor();
+  assert.equal(await page.locator('.ec-cost path[stroke="#bf610f"]').count(),1,'CPI uses the physical finish but does not replace the violet plan');
   await page.locator('#ecForecast>summary').click();
   await page.locator('#ecForecast .ec-forecast-detail').waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
