@@ -229,18 +229,15 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  // Work exceptions are chosen visually, while the proposal remains uncommitted.
  run(`tcEditWorkCalendar('${id}')`);assert(document.getElementById('wcExceptions').querySelector('[data-wc-day="2026-11-07"]'));assert(document.getElementById('wcDayEditor').hidden);document.querySelector('[data-wc-day="2026-11-07"]').onclick();assert.equal(document.getElementById('wcDate').value,'2026-11-07');assert.equal(document.getElementById('wcWorking').value,'true');document.getElementById('wcAdd').onclick();assert(document.querySelector('[data-wc-day="2026-11-07"]').classList.contains('is-exception'));assert.equal(document.querySelector('[data-wc-day="2026-11-07"]').dataset.working,'true');document.getElementById('wcPreview').onclick();assert.equal(document.getElementById('wcSave').disabled,false);assert(document.getElementById('wcReasonRow').hidden);assert.equal(run('WORK_PLANS[0].revision'),1);
  run('closeTaskDialog()');
- // Optional details preserve other work settings, including when a stale revision is rejected.
- run("NATIVE_WORKS[0].workspace_layout={...(NATIVE_WORKS[0].workspace_layout||{}),qa_marker:'conservar'};refreshWorkFiles=()=>{}");
- run(`openWorkForm('${id}')`);el('workNumber').value='02608';el('workLocation').value='Museros';el('workAddress').value='Calle de prueba 1';
- ctx.eliteRequest=async(path,opts)=>{assert(path.includes('updated_at=eq.'));const body=JSON.parse(opts.body);assert.equal(body.workspace_layout.qa_marker,'conservar');assert.deepEqual(body.workspace_layout.work_details,{number:'02608',location:'Museros',address:'Calle de prueba 1',documents:[]});return []};
+ // The compact editor sends only editable fields; server keeps documents and layout.
+ run("NATIVE_WORKS[0].workspace_layout={...(NATIVE_WORKS[0].workspace_layout||{}),qa_marker:'conservar'}");
+ const priorReader=ctx.readAll;ctx.readAll=async()=>[];
+ run(`openWorkForm('${id}')`);await new Promise(resolve=>setTimeout(resolve,0));el('workNumber').value='02608';el('workLocation').value='Museros';
+ for(const field of ['workAddress','workDocumentURL','workDocumentAdd','workStages','workChat','workDescription'])assert(!el(field),'Removed from compact work editor: '+field);
+ ctx.eliteRequest=async(path,opts)=>{assert.equal(path,'/rest/v1/rpc/tc_save_work_editor');const body=JSON.parse(opts.body);assert.equal(body.work_fields.number,'02608');assert.equal(body.work_fields.location,'Museros');assert(!Object.hasOwn(body.work_fields,'workspace_layout'));throw Error('La obra cambió. Vuelve a abrirla.')};
  assert.equal(run("workDocumentURL('javascript:alert(1)')"),'');assert.equal(run("workDocumentURL('https://user:password@example.com')"),'');
- el('workDocumentURL').value='javascript:alert(1)';el('workDocumentAdd').onclick();assert.match(el('workDocumentStatus').textContent,/https/);
- el('workDocumentName').value='<img src=x>';el('workDocumentURL').value='https://drive.google.com/file/d/example/view';el('workDocumentAdd').onclick();
- assert(!el('workDocumentList').querySelector('img'));assert.equal(el('workDocumentList').querySelector('a').textContent,'<img src=x>');
- el('workDocumentList').onclick({target:el('workDocumentList').querySelector('[data-remove-document]'),preventDefault(){}});
- assert(!el('workDocumentList').querySelector('a'));
- await el('workForm').onsubmit({preventDefault(){},submitter:el('workForm').querySelector('button.dark')});
- assert.match(el('ownFormStatus').textContent,/La obra cambió/);assert(el('workForm'));run('closeTaskDialog()');
+ await el('workForm').onsubmit({preventDefault(){},submitter:el('workSave')});
+ assert.match(el('ownFormStatus').textContent,/La obra cambió/);assert(el('workForm'));run('closeTaskDialog()');ctx.readAll=priorReader;
  // A detached work form cannot create or edit a work under another account.
  ctx.eliteRequest=async()=>[];run("refreshWorkFiles=()=>{};openWorkForm()");const oldWorkForm=el('workForm');
  run("sessionEpoch++;session={access_token:'B',user:{id:'B'}}");let staleWorkWrites=0;ctx.eliteRequest=async()=>{staleWorkWrites++;return []};
