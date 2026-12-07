@@ -118,4 +118,83 @@ root.tcReweightGantt=async function(work,records,entries=[]){
  }catch(error){return {error:error.message,pending:true}}finally{weightingBusy.delete(work)}
 };
 
+
+/* Execution is separate from the planning board and always uses operational rows. */
+function progressCompanies(row){
+ const company=CONTRACTORS.find(c=>c.id===row.contractor_id);
+ return company?.name||'—';
+}
+function progressAlive(s,epoch,work){return state===s&&sessionEpoch===epoch&&G2.work===work&&mode==='gantts'&&s.progressMode&&isUpdated();}
+async function saveProgressEdit(){
+ const s=context(),edit=s.progressEdit;if(!edit||G2.busy)return false;
+ const work=G2.work,epoch=sessionEpoch;s.progressEdit=null;
+ if(edit.value===edit.initial){gRender();return true}
+ if(!progressAlive(s,epoch,work)||planOf(work).revision!==edit.revision){gMessage('La planificación cambió. Vuelve a seleccionar el avance.',true);gRender();return false}
+ let ok=false;
+ try{const rows=gProgressDraft(gHydrate(planOf(work).phases),edit.id,edit.value);ok=await gCommit(rows,{reschedule:false});}
+ catch(error){if(progressAlive(s,epoch,work))gMessage(error.message,true);}
+ if(progressAlive(s,epoch,work)){if(!ok)G2.draft=null;gRender();}
+ return ok;
+}
+async function toggleProgress(){
+ const s=context();if(G2.busy)return;
+ if(s.progressMode){
+  if(s.progressEdit&&!await saveProgressEdit())return;
+  s.progressMode=false;
+  const previous=s.progressReturn;s.progressReturn=null;
+  if(previous){s.kind=previous.kind;s.selected=previous.selected;G2.selected=previous.activity;if(previous.kind!=='updated'){s.undo=previous.undo;s.redo=previous.redo;s.revision=previous.revision;}}
+  gRender();
+  const board=$('gBoard');if(board&&previous){board.scrollLeft=previous.left;board.scrollTop=previous.top;}
+  return;
+ }
+ if(G2.draft){gMessage('Guarda o descarta los cambios pendientes antes de abrir Avances y Subcontratas.',true);return}
+ const board=$('gBoard');
+ s.progressReturn={kind:s.kind,selected:s.selected,activity:G2.selected,left:board?.scrollLeft||0,top:board?.scrollTop||0,undo:s.undo,redo:s.redo,revision:s.revision};
+ if(s.kind!=='updated'){s.undo=[];s.redo=[];s.revision=planOf(G2.work).revision;}
+ s.kind='updated';s.selected=null;s.progressMode=true;G2.selected=null;gRender();
+}
+const renderPlanningAndExecution=gRender;
+gRender=function(){
+ const s=context(),oldScroll=$('gvProgressList')?.scrollTop||0;
+ renderPlanningAndExecution();if(mode!=='gantts')return;
+ document.querySelectorAll('.gv-weight-source').forEach(el=>el.remove());
+ const controls=document.querySelector('.gv-controls');if(!controls)return;
+ const button=document.createElement('button');button.type='button';button.className='light gv-progress-switch';button.id='gvProgressSwitch';
+ button.textContent=s.progressMode?'Volver al Gantt':'Avances y Subcontratas';button.disabled=G2.busy;button.onclick=toggleProgress;controls.append(button);
+ if(!s.progressMode)return;
+ for(const el of controls.querySelectorAll('#gvKind,#gvVersion,#gvNew,#gvApprove,.gv-reference-menu'))el.hidden=true;
+ document.querySelectorAll('.g-tools .gv-history').forEach(el=>controls.append(el));
+ document.querySelector('.g-tools')?.setAttribute('hidden','');
+ document.querySelector('.g-top-actions')?.setAttribute('hidden','');
+ document.querySelector('.g-footer')?.setAttribute('hidden','');
+ $('gSelection')?.setAttribute('hidden','');
+ const fieldset=document.querySelector('.g-editable');if(!fieldset)return;
+ const rows=planOf(G2.work).phases||[],nums=M.numbers(rows);
+ fieldset.innerHTML='<div id="gvProgressList" class="gv-progress-list"><table><thead><tr><th>Actividad · Avance</th><th>Subcontrata</th></tr></thead><tbody>'+rows.map(row=>{
+  const progress=gProgress(row),group=TCGantt.isGroup(rows,row),active=s.progressEdit?.id===row.id,value=active?s.progressEdit.value:progress;
+  const control=active?'<input type="range" min="0" max="100" step="1" value="'+(value??0)+'" aria-label="'+esc('Avance de '+row.name)+'" data-gv-progress="'+row.id+'">':'';
+  return '<tr><td><span class="gv-progress-name" title="'+esc(row.name)+'">'+nums.get(row.id)+' · '+esc(row.name)+'</span><div class="gv-progress-bar '+(active?'is-editing':'')+'" '+(!group&&!row.milestone?'data-gv-activate="'+row.id+'" tabindex="0" role="button" aria-label="'+esc('Editar avance de '+row.name)+'"':'role="progressbar" aria-label="'+esc('Avance de '+row.name)+'" aria-valuemin="0" aria-valuemax="100"'+(progress==null?'':' aria-valuenow="'+progress+'"'))+'><i style="width:'+(value??0)+'%"></i>'+control+'<span>'+(value==null?'Sin medición':Math.round(value)+'%')+'</span></div></td><td>'+esc(progressCompanies(row))+'</td></tr>';
+ }).join('')+'</tbody></table></div>';
+ $('gvProgressList').scrollTop=oldScroll;
+ const epoch=sessionEpoch,work=G2.work;
+ fieldset.querySelectorAll('[data-gv-activate]').forEach(bar=>{
+  const activate=()=>{if(!progressAlive(s,epoch,work)||G2.busy||s.progressEdit?.id===bar.dataset.gvActivate)return;
+   if(s.progressEdit){saveProgressEdit();return}
+   const row=planOf(work).phases.find(p=>p.id===bar.dataset.gvActivate);if(!row)return;
+   const value=gProgress(row);s.progressEdit={id:row.id,initial:value,value,revision:planOf(work).revision};gRender();$('gvProgressList')?.querySelector('[data-gv-progress]')?.focus({preventScroll:true});
+  };
+  bar.onclick=activate;bar.onkeydown=e=>{if((e.key==='Enter'||e.key===' ')&&!e.target.matches('input')){e.preventDefault();activate()}};
+ });
+ fieldset.querySelectorAll('[data-gv-progress]').forEach(input=>{
+  input.oninput=()=>{if(!progressAlive(s,epoch,work)||G2.busy||s.progressEdit?.id!==input.dataset.gvProgress)return;
+   s.progressEdit.value=Number(input.value);input.parentElement.querySelector('i').style.width=input.value+'%';input.parentElement.querySelector('span').textContent=input.value+'%';
+  };
+  input.onchange=()=>saveProgressEdit();
+ });
+};
+document.addEventListener('pointerdown',event=>{
+ if(!state?.progressMode||!state.progressEdit||event.target.closest?.('.gv-progress-bar'))return;
+ saveProgressEdit();
+},true);
+
 })(window);
