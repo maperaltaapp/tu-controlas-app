@@ -48,8 +48,8 @@ begin
  details:=case when jsonb_typeof(layout->'work_details')='object' then layout->'work_details' else '{}'::jsonb end;
  layout:=layout||jsonb_build_object('work_details',details||jsonb_build_object('number',btrim(work_fields->>'number'),'location',btrim(work_fields->>'location')));
  if creating then
-  insert into public.elite_works(id,name,execution_state,start_date,end_date,work_number,workspace_layout)
-   values(target_work,btrim(work_fields->>'name'),work_fields->>'state',start_day,end_day,nullif(btrim(work_fields->>'number'),''),layout)
+  insert into public.elite_works(id,name,execution_state,start_date,end_date,work_number,workspace_layout,stages)
+   values(target_work,btrim(work_fields->>'name'),work_fields->>'state',start_day,end_day,nullif(btrim(work_fields->>'number'),''),layout,'["Preparación","Ejecución","Finalización"]'::jsonb)
    returning * into w;
  end if;
  perform 1 from public.elite_work_economic_entries where work_id=target_work and user_id=uid and kind='contract' for update;

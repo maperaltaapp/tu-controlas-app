@@ -15,6 +15,7 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const priceHistory=async id=>(await db.query("select * from elite_history where entity_id=$1 and action='Venta registrada' order by id",[id])).rows;
  const id=await uuid();let saved=await call(id,null,fields,[],118000);
  assert.equal(saved.work.user_id,A);assert.equal(saved.work.work_number,'2608');assert.equal(saved.sale_total,118000);
+ assert.deepEqual(saved.work.stages,['Preparación','Ejecución','Finalización'],'New works retain the existing default stages without a redundant editor');
  assert.equal((await sources(id)).length,1);assert.equal((await priceHistory(id)).length,1);
  assert((await priceHistory(id))[0].fields[0].includes('Sin datos'));
  await db.query("update elite_works set description='Descripción histórica',stages='[\"Etapa anterior\"]',chat_url='https://chatgpt.com/c/prueba',workspace_layout=workspace_layout||$2 where id=$1",[id,JSON.stringify({sheets:{keep:'valor'},work_details:{number:'2608',location:'Valencia',address:'Dirección anterior',documents:[{name:'Plano',url:'https://example.invalid/plano'}]}})]);
