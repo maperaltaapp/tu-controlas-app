@@ -28,3 +28,28 @@ const partialSheet={...costSheet,id:'partial',created_at:'2026-11-24T13:00Z',wor
 assert.equal(versions.weightSource(costPlan.phases,[costSheet,partialSheet],[],'2026-11-24','S1').id,costSheet.id,'New incomplete column preserves the older complete higher-priority source');
 const manualPlan={...costPlan,phases:costPlan.phases.map(p=>({...p,weight_source:'manual'}))};assert.deepEqual(weights.derive(manualPlan,[],[costSheet],'2026-11-24').weights,[50,50]);
 console.log('PASS: worksheet weight priority, prior complete source, scope compatibility and preservation of manual weights');
+
+// A single forecast uses real accruals exactly once plus the contract balance and reviewed additional costs.
+{
+ const date='2026-12-07',rows=[{id:'g:a',activity_id:'a',name:'A',offer:11000,initial:11500,updated:13000},{id:'g:b',activity_id:'b',name:'B',offer:9000,initial:9500,updated:9000},{id:'g:c',activity_id:'c',name:'C',offer:100000,initial:104000,updated:107000}];
+ const input={rows,actual_mode:'records',manual_actual:null},prior=JSON.stringify(input);
+ const make=(key,activity,amount,covered=false,coveredBy=null,previous=null,day=date)=>({id:key,kind:'accrual',activity_id:activity,amount,entry_date:day,valuation:{input:{assignment_id:'contract',covered,covered_by:coveredBy,previous_id:previous,void:false},snapshot:{mode:'fixed'}}});
+ const a=make('a','a',5000,true,'invoice'),old=make('old','b',2000),revision=make('newB','b',3000,false,null,'old');
+ const entries=[{id:'invoice',kind:'actual',activity_id:'a',amount:5000,entry_date:date},{kind:'contract',amount:150000,entry_date:date},a,old,revision];
+ const assignments=[{id:'contract',economic_terms:[{mode:'fixed',valid_from:'2026-11-25',price:20000,activity_allocations:[{activity_id:'a',amount:12000},{activity_id:'b',amount:8000}]}]}];
+ const balances=sheet.contractBalances({assignments,entries,rows,date});
+ assert.deepEqual(balances,[{id:'a',name:'A',actual:5000,pending:7000},{id:'b',name:'B',actual:3000,pending:5000}]);
+ assert.equal(JSON.stringify(input),prior);
+ const projected=sheet.withContractBalances(input,balances,{a:'0',b:'0'});
+ const totals=sheet.calculation(projected,entries,date);
+ assert.equal(totals.actual_cost,8000);assert.equal(totals.remaining_cost,119000);
+ assert.deepEqual(totals.totals,{offer:120000,initial:125000,updated:127000});
+ assert.equal(totals.sale_total-totals.totals.updated,23000);
+ assert.deepEqual(['offer','initial','updated'].map(key=>((totals.sale_total-totals.totals[key])/totals.sale_total*100).toFixed(2)),['20.00','16.67','15.33']);
+ const unclear=sheet.contractBalances({assignments,entries:[...entries,{id:'unreconciled',kind:'actual',activity_id:'b',amount:100,entry_date:date}],rows,date});
+ assert.equal(unclear[1].pending,null);
+ assert.throws(()=>sheet.withContractBalances(input,unclear,{b:0}),/conciliación/);
+ assert.throws(()=>sheet.withContractBalances({...input,actual_mode:'manual'},balances,{b:0}),/registros/);
+ assert.equal(sheet.contractBalances({assignments,entries,rows,date:'2026-11-01'}).length,0);
+ assert.equal(sheet.contractBalances({assignments,entries:[...entries,make('future','b',7000,false,null,'newB','2026-12-12')],rows,date})[1].pending,5000);
+}

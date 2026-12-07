@@ -20,6 +20,55 @@ function calculation(input,entries,date){
  if(actual!==null&&amounts.updated!==null&&amounts.updated<actual)throw Error('El plan actualizado no puede ser menor que el coste real acumulado.');
  return {totals:amounts,actual_cost:actual,remaining_cost:actual===null||amounts.updated===null?null:(cents(amounts.updated)-cents(actual))/100,sale_total:sale(entries,date)};
 }
+// Build a pending commitment from each approved split at this cut, never from budget or activity progress.
+function contractBalances({assignments=[],entries=[],rows=[],date}){
+ const rowIds=new Set(rows.map(r=>r.activity_id).filter(Boolean));
+ const past=entries.filter(e=>e.entry_date<=date),replaced=new Set(past.filter(e=>e.kind==='accrual').map(e=>e.valuation?.input?.previous_id).filter(Boolean));
+ const active=past.filter(e=>e.kind==='accrual'&&!replaced.has(e.id)&&e.valuation?.input?.void===false);
+ const actual=new Map(),covered=new Map(),pending=new Map(),reviews=new Set(),selected=new Set();
+ const credit=(map,id,n)=>map.set(id,(map.get(id)||0)+n);
+ for(const e of past.filter(e=>e.kind==='actual'))credit(actual,e.activity_id??null,cents(e.amount)||0);
+ for(const e of active){
+  const n=cents(e.amount)||0,i=e.valuation.input;
+  if(i.covered===false)credit(actual,e.activity_id??null,n);
+  else if(i.covered&&i.covered_by)credit(covered,i.covered_by,n);
+ }
+ for(const a of assignments){
+  if(selected.has(a.id)||a.unlinked_at&&a.unlinked_at.slice(0,10)<date)continue;
+  selected.add(a.id);
+  const t=(a.economic_terms||[]).filter(t=>t.valid_from<=date).sort((a,b)=>a.valid_from.localeCompare(b.valid_from)).at(-1);
+  if(t?.mode!=='fixed'||!t.activity_allocations?.length)continue;
+  const allocations=new Map(t.activity_allocations.map(r=>[r.activity_id,cents(r.amount)]));
+  const settled=active.filter(e=>e.valuation.input.assignment_id===a.id&&e.valuation.snapshot?.mode==='fixed');
+  const historic=settled.some(e=>!allocations.has(e.activity_id));
+  for(const [id,budget] of allocations){
+   if(!rowIds.has(id))continue;
+   const spent=settled.filter(e=>e.activity_id===id).reduce((n,e)=>n+(cents(e.amount)||0),0);
+   if(historic||budget===null||spent>budget)reviews.add(id);
+   else credit(pending,id,budget-spent);
+  }
+  // An invoice without documented reconciliation may correspond to the same commitment.
+  for(const e of past)if(e.kind==='actual'&&(e.activity_id==null||allocations.has(e.activity_id))&&(cents(e.amount)||0)>(covered.get(e.id)||0)){
+   if(e.activity_id==null)for(const id of allocations.keys())reviews.add(id);
+   else reviews.add(e.activity_id);
+  }
+ }
+ return rows.filter(r=>pending.has(r.activity_id)||rowIds.has(r.activity_id)&&reviews.has(r.activity_id)).map(r=>({id:r.activity_id,name:r.name,actual:(actual.get(r.activity_id)||0)/100,pending:reviews.has(r.activity_id)?null:pending.get(r.activity_id)/100}));
+}
+function withContractBalances(input,balances,extra){
+ if(input.actual_mode!=='records')throw Error('Selecciona el real de los registros para usar contratos.');
+ const amounts=new Map();
+ for(const row of balances){
+  if(!Object.hasOwn(extra,row.id))continue;
+  const other=cents(extra[row.id]);
+  if(row.pending===null||other===null)throw Error('Revisa la conciliación y completa los otros costes pendientes.');
+  const result=cents(row.actual)+cents(row.pending)+other;
+  if(result>1e12)throw Error('El importe supera el límite permitido.');
+  amounts.set(row.id,result/100);
+ }
+ if(!amounts.size)throw Error('Indica los otros costes pendientes de al menos una partida.');
+ return {...input,rows:input.rows.map(row=>amounts.has(row.activity_id)?{...row,updated:amounts.get(row.activity_id)}:row)};
+}
 function history(records,date='9999-12-31'){return records.filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=date&&r.worksheet_meta?.input).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id)))}
 function seed({plan={},entries=[],records=[],date}){
  const activities=leaves(plan.phases),saved=history(records,date)[0],warnings=[];
@@ -64,5 +113,5 @@ function validate(input){
  number(input.manual_actual);for(const k of columns)if(input.includes_indirect?.[k]!==null&&typeof input.includes_indirect?.[k]!=='boolean')throw Error('Revisa el origen de los indirectos.');
  totals(input.rows);return input;
 }
-return {columns,leaves,cents,number,sum,totals,registeredActual,sale,calculation,history,seed,validate};
+return {columns,leaves,cents,number,sum,totals,registeredActual,sale,calculation,contractBalances,withContractBalances,history,seed,validate};
 });

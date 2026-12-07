@@ -6,3 +6,8 @@
 .ec-sheet-heading{display:block;font-size:inherit}@media(max-width:400px){#app .ec-card .ec-sheet-heading,.task-dialog .ec-sheet-table .ec-sheet-heading{font-size:10.5px;line-height:1.35;overflow-wrap:normal;word-break:normal}.ec-sheet-top>label{flex-basis:140px}}
 
 @media(max-width:400px){.ec-sheet-table th:first-child{width:30%}.ec-sheet-table th:nth-child(2){width:22%}.ec-sheet-table th:nth-child(3){width:22%}.ec-sheet-table th:nth-child(4){width:26%}}
+.ec-contract-draft{display:grid;gap:8px;max-block-size:45vh;overflow:auto}
+.ec-contract-draft section{min-width:0;border-bottom:1px solid #dfe5ec;padding-block:4px 8px}
+.ec-contract-draft h3{margin:0 0 5px;overflow-wrap:anywhere}
+.ec-contract-draft dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0;font-size:12px}
+.ec-contract-draft dd{margin:2px 0 0;font-weight:650;overflow-wrap:anywhere}
