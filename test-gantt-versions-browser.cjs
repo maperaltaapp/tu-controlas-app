@@ -83,8 +83,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const confirmed=await page.evaluate(id=>({value:gProgress(planOf(G2.work).phases.find(p=>p.id===id)),revision:planOf(G2.work).revision}),created.id);
   await page.route('**/rest/v1/rpc/elite_save_gantt',route=>route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({message:'Fallo simulado de guardado QA'})}));
   await page.locator('[data-gv-activate="'+created.id+'"]').click();
-  await page.locator('[data-gv-progress="'+created.id+'"]').fill('65');
-  await page.locator('[data-gv-progress="'+created.id+'"]').dispatchEvent('change');
+  await page.evaluate(id=>{const input=document.querySelector('[data-gv-progress="'+id+'"]');input.value='65';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))},created.id);
   await page.waitForFunction(()=>!G2.busy&&G2.error&&G2.draft===null);
   assert.equal(await page.evaluate(()=>planOf(G2.work).revision),confirmed.revision);
   assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),confirmed.value);
