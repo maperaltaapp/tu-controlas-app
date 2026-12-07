@@ -399,13 +399,20 @@ function renderSummary(body,data){
   progressData.progressProjection=chart.projection;
   progressData.progressHtml=progressCard(progressData,chart);
  }
- body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costCard(data,margin,pmi,progressData.progressProjection,scope)+'</div>'+
-  '<section class="ec-card comparison"><h2>Previsión de cierre</h2>'+(worksheet?'<p class="ec-source">Corte económico: '+escape(workDateLabel(data.date))+'</p>':'')+scopeInfo+'<div class="compare-pair">'+
+ const costsHTML=costCard(data,margin,pmi,progressData.progressProjection,scope);
+ const detailsHTML='<section class="ec-card comparison"><h2>Previsión de cierre</h2>'+(worksheet?'<p class="ec-source">Corte económico: '+escape(workDateLabel(data.date))+'</p>':'')+scopeInfo+'<div class="compare-pair">'+
   comparison('Márgenes',[margin.offerMargin,margin.initialMargin,margin.forecast?margin.currentMargin:null],percent)+
   comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div>'+indirects+'</section>'+
   '<section class="ec-card"><h2>Plazo y coste</h2><div class="brief-values">'+metric('Plazo · SPI',decimal(pmi.spi))+metric('Coste · CPI',decimal(pmi.cpi))+'</div></section>'+
   '<section class="ec-card"><h2>Certificación y contrato</h2><div class="brief-values">'+metric('Precio de venta',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),f.contract>0&&f.certified!=null?percent(f.certified/f.contract*100):'')+'</div></section>'+
   sections.map(([id,title])=>`<details id="${id}" class="ec-card ec-fold"><summary>${title}</summary><div></div></details>`).join('');
+ // Keep the already visible chart in place when only the economic data arrives.
+ const placeholder=body.querySelector('[data-ec-costs-loading]');
+ if(placeholder&&placeholder.previousElementSibling===progressData.firstProgressCard&&progressData.firstProgressPlan===progressData.plan){
+  placeholder.outerHTML=costsHTML;
+  body.insertAdjacentHTML('beforeend',detailsHTML);
+ }else body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costsHTML+'</div>'+detailsHTML;
+ progressData.firstProgressCard=null;progressData.firstProgressPlan=null;
  for(const [id,,renderDetail] of sections){
   const fold=$(id);
   fold.ontoggle=()=>{if(fold.open){fold.lastElementChild.innerHTML=renderDetail();fold.ontoggle=null}};
@@ -563,7 +570,9 @@ async function show(id=DEMO,page='summary'){
  const chart=curve(data.plan,data.date);
  data.progressPlan=data.plan;data.progressProjection=chart.projection;data.progressHtml=progressCard(data,chart);
  if(!demo){
-  $('ecBody').innerHTML='<div class="ec-overview">'+data.progressHtml+'<section class="ec-card"><p role="status">Cargando costes y previsiones…</p></section></div>';
+  const body=$('ecBody');
+  body.innerHTML='<div class="ec-overview">'+data.progressHtml+'<section class="ec-card" data-ec-costs-loading><p role="status">Cargando costes y previsiones…</p></section></div>';
+  data.firstProgressCard=body.querySelector('.ec-progress');data.firstProgressPlan=data.plan;
  }
  if(demo){
   data.entries=sample.entries;
