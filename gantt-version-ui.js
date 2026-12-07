@@ -190,6 +190,7 @@ gRender=function(){
    s.progressEdit.value=Number(input.value);input.parentElement.querySelector('i').style.width=input.value+'%';input.parentElement.querySelector('span').textContent=input.value+'%';
   };
   input.onchange=()=>saveProgressEdit();
+  input.onpointercancel=()=>{if(progressAlive(s,epoch,work)&&!G2.busy){s.progressEdit=null;gRender();}};
  });
 };
 document.addEventListener('pointerdown',event=>{
