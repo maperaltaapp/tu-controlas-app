@@ -176,3 +176,20 @@ assert.equal(actualFit[1][0],Date.parse('2026-12-07')/86400000);
 console.log('PASS: weighted 14/26 coverage, honest observed time range, continuous approximation and no green circles in physical chart.');
 
 assert.equal(E.costAxisLimit(113264),125000,'Cost ticks are readable rounded figures above all endpoints');
+const pdfToken=(str,x,width)=>({str,x,width});
+const pdfHead=[pdfToken('Partida',52,36),pdfToken(' ',88,207),pdfToken('Oferta',295,33),pdfToken('Plan inicial',457,56),pdfToken('Plan actualizado',615,81)];
+const pdfBody=[
+ [pdfToken('Excavación de zanja',52,112),pdfToken('124.000,25',295,63),pdfToken('125.000,50',457,63),pdfToken('130.000,75',615,63)],
+ [pdfToken('Instalación de protección',52,131),pdfToken(' ',183,274),pdfToken('0,00',457,22),pdfToken('1.800,50',615,44)],
+ [pdfToken('Total',52,30),pdfToken('130.000,75',615,63)]
+];
+assert.deepEqual(I.pdfColumnTable([[pdfHead,...pdfBody]]),[
+ ['Partida','Oferta','Plan inicial','Plan actualizado'],
+ ['Excavación de zanja','124.000,25','125.000,50','130.000,75'],
+ ['Instalación de protección','','0,00','1.800,50']
+]);
+assert.deepEqual(I.pdfColumnTable([[pdfHead,pdfBody[0]],[pdfHead,pdfBody[1]]]).at(-1),['Instalación de protección','','0,00','1.800,50']);
+assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Partida ambigua',52,91),pdfToken('100,00',385,52)]]]),/con seguridad/);
+assert.throws(()=>I.pdfColumnTable([[pdfBody[0],pdfBody[1]]]),/con seguridad/);
+assert.throws(()=>I.pdfColumnTable([[pdfHead,pdfBody[0]],[pdfBody[1]]]),/con seguridad/);
+assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.800,50',52,122)]]]),/con seguridad/);
