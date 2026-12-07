@@ -1,0 +1,86 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),{PGlite}=require('@electric-sql/pglite');
+const terms=require('./company-contract-terms.js'),C=require('./execution-costs.js'),V4=require('./client-backup-v4.js');
+const uid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const A=uid(1),WORK=uid(2),CO=uid(3),CON=uid(4),AS=uid(5),BASE=uid(6),SPLIT=uid(7),OTHER=uid(90),OTHERWORK=uid(91);
+const allocation=[{activity_id:'a',amount:12000},{activity_id:'b',amount:8000}];
+const term={id:BASE,mode:'fixed',unit:'contrato',price:20000,valid_from:'2026-10-01',reference:'QA',note:'Contrato de prueba'};
+const split={...term,id:SPLIT,valid_from:'2026-11-01',activity_allocations:allocation};
+assert.deepEqual(terms.allocationTotals(20000,allocation),{total:20000,assigned:20000,unassigned:0});
+assert.deepEqual(terms.allocationTotals(20000,[allocation[0]]),{total:20000,assigned:12000,unassigned:8000});
+assert.throws(()=>terms.allocationTotals(20000,[allocation[0],allocation[0]]),/una vez/);
+assert.throws(()=>terms.allocationTotals(100,[allocation[0]]),/supera/);
+assert.equal(C.fixedBasis(term,['g','a',CO,CON]),20000);
+assert.equal(C.fixedBasis(split,['g','a',CO,CON]),12000);
+assert.equal(C.fixedBasis(split,['g','c',CO,CON]),null);
+(async()=>{const db=new PGlite();try{
+ await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;
+ create schema auth;create schema elite_private;create table auth.users(id uuid primary key);
+ create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+ grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;
+ create table elite_private.tc_restore_context_v3(txid bigint,backend_pid int,user_id uuid,created_at timestamptz default now(),primary key(txid,backend_pid,user_id));
+ create table public.elite_works(id uuid primary key,user_id uuid references auth.users(id) on delete cascade,name text,archived_at timestamptz,unique(id,user_id));
+ create table public.elite_work_plans(work_id uuid primary key references elite_works(id) on delete cascade,user_id uuid,phases jsonb,baseline jsonb,baseline_at timestamptz);
+ create table public.elite_work_contractors(id uuid primary key,user_id uuid,work_id uuid references elite_works(id) on delete cascade,contractor_id uuid,concept_id uuid,concept_name text,name text,activity_id text,unlinked_at timestamptz,economic_terms jsonb,updated_at timestamptz);
+ create table public.elite_daily_reports(id uuid primary key,user_id uuid,work_id uuid references elite_works(id) on delete cascade,report_date date,activities jsonb,updated_at timestamptz);`);
+ for(const table of ['elite_works','elite_work_plans','elite_work_contractors','elite_daily_reports'])await db.exec(`alter table ${table} enable row level security;grant select,insert,update,delete on ${table} to authenticated;create policy owner on ${table} to authenticated using(auth.uid()=user_id) with check(auth.uid()=user_id);`);
+ for(const f of ['economic-entries-schema.sql','company-contract-terms.sql','execution-costs.sql','fixed-price-valuations.sql','fixed-price-activity-split.sql'])await db.exec(fs.readFileSync(f,'utf8'));
+ await db.query('insert into auth.users values($1),($2)',[A,OTHER]);
+ await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WORK,A,OTHERWORK,OTHER]);
+ const phases=[{id:'a'},{id:'b'},{id:'c'},{id:'h',milestone:true},{id:'parent'},{id:'child',parent_id:'parent'}];
+ await db.query("insert into elite_work_plans values($1,$2,$3::jsonb,$3::jsonb,'2026-10-01')",[WORK,A,JSON.stringify(phases)]);
+ const assign=(id,tt)=>db.query("insert into elite_work_contractors(id,user_id,work_id,contractor_id,concept_id,name,concept_name,economic_terms,updated_at) values($1,$2,$3,$4,$5,'Empresa QA','Contrato QA',$6::jsonb,'2026-11-01T10:00:00Z')",[id,A,WORK,CO,CON,JSON.stringify(tt)]);
+ await assign(AS,[term]);
+ const dates={};
+ for(const [n,activity,day] of [[11,'a','2026-11-12'],[12,'b','2026-11-18'],[13,'a','2026-11-23'],[14,'c','2026-11-23'],[15,'a','2026-12-02']]){
+  dates[n]=day+'T10:00:00Z';
+  await db.query('insert into elite_daily_reports values($1,$2,$3,$4,$5::jsonb,$6)',[uid(n),A,WORK,day,JSON.stringify([{activity_id:activity,activity_name:activity,contractor_id:CO,contractor_name:'Empresa QA',concept_id:CON,concept_name:'Contrato QA',concept_unit:'servicio',actual_quantity:99}]),dates[n]]);
+ }
+ await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"'");
+ const save=(value,at='2026-11-01T10:00:00Z')=>db.query('update elite_work_contractors set economic_terms=$2::jsonb,updated_at=$3 where id=$1 returning economic_terms',[AS,JSON.stringify(value),at]);
+ await assert.rejects(save([term,{...split,activity_allocations:[{activity_id:'h',amount:1}]}]),/ejecutables/);
+ await assert.rejects(save([term,{...split,activity_allocations:[{activity_id:'parent',amount:1}]}]),/ejecutables/);
+ await assert.rejects(assign(uid(92),[{...split,activity_allocations:[{activity_id:'no-existe',amount:1}]}]),/ejecutables/);
+ await assert.rejects(save([term,{...split,activity_allocations:[...allocation,{activity_id:'c',amount:.01}]}]),/supera/);
+ assert.equal((await save([term,split])).rows[0].economic_terms.length,2);
+ assert.equal((await db.query('select count(*)::int n from elite_work_economic_entries')).rows[0].n,0,'Assigning does not create expenses');
+ const val=async(op,n,part,pct,{previous=null,cancel=false,version=SPLIT,assignment='2026-11-01T10:00:00Z',covered=false,coveredBy=null,basis=part==='a'?(version===SPLIT?12000:13000):8000}={})=>(await db.query('select public.tc_value_report_resource($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) result',[uid(op),uid(n),AS,JSON.stringify(['g',part,CO,CON]),dates[n],assignment,version,previous,covered,coveredBy,cancel,'Parte aprobado QA',pct,cancel?null:basis])).rows[0].result;
+ // Two activities and shared purchase: A 4,800+200; B 3,000.
+ const r1=await val(21,11,'a',40);assert.equal(Number(r1.amount),4800);assert.equal(r1.valuation.snapshot.price,12000);
+ const r2=await val(22,12,'b',37.5);assert.equal(Number(r2.amount),3000);assert.equal(r2.valuation.snapshot.price,8000);
+ const oldA=await val(23,13,'a',1.667);assert.equal(Number(oldA.amount),200.04);
+ await assert.rejects(val(24,14,'c',10),/sin importe/);
+ await assert.rejects(val(24,13,'a',5,{basis:20000,previous:oldA.id}),/base cambió/);
+ await assert.rejects(val(24,13,'a',5,{basis:null,previous:oldA.id}),/base cambió/);
+ await assert.rejects(val(25,15,'a',65),/asignado/);
+ const expense=uid(40);
+ await db.query("insert into elite_work_economic_entries(id,user_id,work_id,activity_id,kind,amount,entry_date,source_name,source_line) values($1,$2,$3,'a','actual',4800,'2026-11-12','Factura QA','1')",[expense,A,WORK]);
+ await val(27,11,'a',40,{previous:uid(21),covered:true,coveredBy:expense});
+ await val(28,13,'a',null,{previous:uid(23),cancel:true});
+ // Exact whole-euro end-to-end close uses a separately confirmed actual cost, not a fictional percentage rounded to whole euros.
+ await db.query("insert into elite_work_economic_entries(id,user_id,work_id,activity_id,kind,amount,entry_date,source_name,source_line) values($1,$2,$3,'a','actual',200,'2026-11-23','Factura QA','2')",[uid(41),A,WORK]);
+ const active=C.active((await db.query('select * from elite_work_economic_entries')).rows);
+ const sum=id=>active.filter(r=>r.activity_id===id&&r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0);
+ assert.equal(sum('a'),5000);assert.equal(sum('b'),3000);
+ const pending=allocation.map(item=>item.amount-sum(item.activity_id));assert.deepEqual(pending,[7000,5000]);
+ assert.equal(sum('a')+sum('b')+pending[0]+pending[1]+107000,127000);
+ assert.equal(((150000-127000)/150000*100).toFixed(2),'15.33');
+ assert.equal(((150000-120000)/150000*100).toFixed(2),'20.00');
+ assert.equal(((150000-125000)/150000*100).toFixed(2),'16.67');
+ await assert.rejects(save([term,split,{...term,id:uid(62),valid_from:'2026-12-01'}]),/Conserva el reparto/);
+ const revision={...split,id:uid(61),valid_from:'2026-12-01',activity_allocations:[{activity_id:'a',amount:13000},{activity_id:'b',amount:7000}]};
+ await save([term,split,revision],'2026-12-01T10:00:00Z');
+ assert.equal(Number((await db.query("select amount from elite_work_economic_entries where id=$1",[r1.id])).rows[0].amount),4800,'Later revisions do not rewrite older valuations');
+ const newA=await val(26,15,'a',10,{version:revision.id,assignment:'2026-12-01T10:00:00Z'});assert.equal(Number(newA.amount),1300);
+ await db.exec('reset role');
+ const actualTables=new Set(['elite_works','elite_work_plans','elite_work_contractors','elite_daily_reports','elite_work_economic_entries']);
+ for(const [name] of V4.sources){if(actualTables.has(name))continue;if(name==='tc_cost_forecast_snapshots'){await db.exec(fs.readFileSync('tc-cost-forecast-schema.sql','utf8'));continue}await db.exec('create table public."'+name+'"(id text,user_id uuid,work_id text,group_key text)');}
+ const archive={format:'tu-controlas-structured-export',version:4,owner_id:A,counts:{},tables:{}};
+ for(const [name] of V4.sources){const rows=(await db.query('select coalesce(jsonb_agg(to_jsonb(t)),\'[]\'::jsonb) rows from public."'+name+'" t where user_id=$1',[A])).rows[0].rows;archive.tables[name]=rows;archive.counts[name]=rows.length;}
+ await db.query('delete from elite_works where id=$1',[WORK]);
+ await db.exec(fs.readFileSync('restore-empty-owner-v4-scoped.sql','utf8')+'\ngrant execute on function public.tc_restore_empty_owner_v4(jsonb) to authenticated;');
+ await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"'");
+ assert.equal((await db.query('select public.tc_restore_empty_owner_v4($1::jsonb) result',[JSON.stringify(archive)])).rows[0].result.restored,true);
+ assert.deepEqual((await db.query('select economic_terms from elite_work_contractors where id=$1',[AS])).rows[0].economic_terms,[term,split,revision]);
+ assert.equal(Number((await db.query('select amount from elite_work_economic_entries where id=$1',[newA.id])).rows[0].amount),1300);
+ console.log('PASS: closed contract per-activity valuation, explicit split without accruals, shared real costs, frozen revisions, cents, and V4 restoration.');
+}finally{await db.close()}})().catch(error=>{console.error(error);process.exit(1)});

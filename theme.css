@@ -341,3 +341,12 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
 #app .ec-cost-endpoint dt{display:flex;align-items:center;gap:4px;font-size:clamp(10px,2.7vw,13px)}
 #app .ec-cost-endpoint dd{margin:3px 0;font-weight:700;font-size:clamp(13px,3.8vw,20px);overflow-wrap:anywhere}
 #app .ec-cost-endpoint small{display:block;color:#465b6e;font-variant-numeric:tabular-nums}
+/* Compact split of a fixed-price contract inside the existing revision editor. */
+.tc-allocation-rows{display:grid;gap:4px;padding-block:6px;max-block-size:220px;overflow:auto}
+.tc-allocation-rows .form-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,34%);align-items:center;gap:8px;margin:0}
+.tc-allocation-rows .form-pair span{overflow-wrap:anywhere}
+.tc-allocation-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block:8px}
+.tc-allocation-totals dt{font-size:11px;color:#516477}
+.tc-allocation-totals dd{margin:0;font-weight:650;overflow-wrap:anywhere}
+#taskDialog :is(#tcTermsUnitLabel,#tcAllocationPanel,#costFixedPercentLabel,#costFixedInfo,#costValueExistingLabel)[hidden]{display:none}
+#taskDialog #tcTermsForm>.form-pair:has(#tcTermsUnitLabel[hidden]){grid-template-columns:minmax(0,1fr)}

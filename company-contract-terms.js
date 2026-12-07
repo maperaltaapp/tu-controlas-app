@@ -2,12 +2,31 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.TCCompanyTerms=api})(typeof window==='undefined'?globalThis:window,function(){
 'use strict';
 const root=typeof window==='undefined'?globalThis:window,UNITS=['h','día','servicio','ud','m³','kg','m²','ml','t','jornal'];
+function cents(amount){
+ if(typeof amount!=='number'||!Number.isFinite(amount)||amount<0||amount>1e10||Math.abs(amount*100-Math.round(amount*100))>.001)throw Error('Indica un importe válido con dos decimales como máximo.');
+ return Math.round(amount*100);
+}
+function allocationTotals(price,rows){
+ const total=cents(price),ids=new Set();let assigned=0;
+ if(!Array.isArray(rows)||rows.length>100)throw Error('Revisa el reparto entre partidas.');
+ for(const row of rows){
+  if(!row||typeof row.activity_id!=='string'||!row.activity_id.length||row.activity_id.length>160||ids.has(row.activity_id))throw Error('Cada partida solo puede aparecer una vez.');
+  ids.add(row.activity_id);const n=cents(row.amount);if(!n)throw Error('Indica un importe mayor que cero.');
+  assigned+=n;if(assigned>total)throw Error('El reparto supera el importe contratado.');
+ }
+ return {total:total/100,assigned:assigned/100,unassigned:(total-assigned)/100};
+}
+const sameAllocation=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((r,i)=>r.activity_id===b[i]?.activity_id&&r.amount===b[i]?.amount);
 function validate(item){
  if(!['unit','fixed'].includes(item.mode)||!Number.isFinite(item.price)||item.price<0||item.price>1e10||Math.abs(item.price*1e4-Math.round(item.price*1e4))>.001)throw Error('Indica un importe válido con un máximo de cuatro decimales.');
  const d=new Date(item.valid_from+'T00:00:00Z');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(item.valid_from)||!Number.isFinite(+d)||d.toISOString().slice(0,10)!==item.valid_from||item.valid_from<'1990-01-01'||item.valid_from>'2100-12-31')throw Error('Indica una fecha de vigencia válida.');
  if(item.mode==='fixed'&&(item.unit!=='contrato'||Math.abs(item.price*100-Math.round(item.price*100))>.001)||item.mode==='unit'&&!UNITS.includes(item.unit))throw Error('Revisa la unidad y el importe del contrato.');
  if(!item.note.trim()||item.note.length>300||item.reference.length>160)throw Error('Indica el motivo de la revisión.');
+ if(Object.hasOwn(item,'activity_allocations')){
+  if(item.mode!=='fixed'||!item.activity_allocations?.length)throw Error('El reparto solo se admite para un precio cerrado con partidas.');
+  allocationTotals(item.price,item.activity_allocations);
+ }
  return item;
 }
 function forDate(items,date){return (items||[]).map((item,i)=>({item,i})).filter(({item})=>item.valid_from<=date).sort((a,b)=>a.item.valid_from.localeCompare(b.item.valid_from)||a.i-b.i).at(-1)?.item||null}
@@ -16,29 +35,57 @@ function open(assignment,{guard=()=>true,onBack=null}={}){
  if(!owner||!session?.access_token||!work||work.user_id!==owner||assignment.user_id!==owner||!guard())return;
  const terms=assignment.economic_terms||[],editable=!work.archived_at&&!assignment.unlinked_at,esc=root.esc||((s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
  const money=n=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4}).format(n),last=forDate(terms,planningToday());
+ const phases=typeof planOf==='function'?planOf(work.id)?.phases||[]:[];
+ const parents=new Set(phases.map(p=>p.parent_id).filter(Boolean));
+ const parts=assignment.activity_id?[]:phases.filter(p=>!p.milestone&&!parents.has(p.id));
+ const savedAllocations=last?.activity_allocations||[],savedAmounts=new Map(savedAllocations.map(r=>[r.activity_id,r.amount]));
+ const partNames=new Map(phases.map(p=>[p.id,p.name]));
+ const editableRows=[...parts,...savedAllocations.filter(r=>!parts.some(p=>p.id===r.activity_id)).map(r=>({id:r.activity_id,name:'Partida retirada'}))];
+ const allocationPanel=editableRows.length?`<details id="tcAllocationPanel" hidden><summary>Repartir entre partidas</summary><div class="tc-allocation-rows">${editableRows.map(p=>`<label class="form-pair"><span>${esc(p.name)}</span><input type="number" min="0" max="10000000000" step="0.01" inputmode="decimal" aria-label="Importe de ${esc(p.name)}" data-tc-allocation="${esc(p.id)}" value="${savedAmounts.get(p.id)??''}"></label>`).join('')}</div><dl class="tc-allocation-totals"><div><dt>Contratado</dt><dd id="tcAllocationTotal">—</dd></div><div><dt>Asignado</dt><dd id="tcAllocationAssigned">—</dd></div><div><dt>Sin asignar</dt><dd id="tcAllocationRemaining">—</dd></div></dl><p id="tcAllocationError" class="status err" role="status"></p></details>`:'';
  const description=item=>(item.mode==='fixed'?'Precio cerrado: ':'Tarifa: ')+money(item.price)+(item.mode==='fixed'?'':' / '+item.unit);
- const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p></li>`).reverse().join('');
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Contrato y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}</p><p>${last?esc(description(last)):'Sin condiciones vigentes'}</p><p class="small">Importes en euros sin IVA recuperable. Registrar condiciones no genera gastos ni cambia partes o costes anteriores.</p>${history?`<details><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<form id="tcTermsForm"><h3>${terms.length?'Nueva revisión':'Condiciones económicas'}</h3><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div><label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${planningToday()}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form>`:''}</div>`);
+ const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p>${item.activity_allocations?.length?`<details><summary>Reparto</summary><ul>${item.activity_allocations.map(r=>`<li>${esc(partNames.get(r.activity_id)||'Partida retirada')} · ${esc(money(r.amount))}</li>`).join('')}</ul></details>`:''}</li>`).reverse().join('');
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Contrato y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}</p><p>${last?esc(description(last)):'Sin condiciones vigentes'}</p>${history?`<details><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<form id="tcTermsForm"><h3>${terms.length?'Nueva revisión':'Condiciones económicas'}</h3><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${planningToday()}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form>`:''}</div>`);
  const field=id=>dialog.querySelector('#'+id);let saving=false;
  const current=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&session?.user?.id===owner&&sessionEpoch===epoch&&!!session?.access_token&&guard();
  const back=()=>{if(current()){if(!saving){if(onBack)onBack();else dialog.remove()}}else dialog.remove()};
  field('closeTask').onclick=back;dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
  if(!editable)return;
  if(UNITS.includes(assignment.concept_unit))field('tcTermsUnit').value=assignment.concept_unit;
- field('tcTermsMode').onchange=()=>{field('tcTermsUnitLabel').hidden=field('tcTermsMode').value==='fixed';field('tcTermsPrice').step=field('tcTermsMode').value==='fixed'?'0.01':'0.0001'};
+ const inputs=[...field('tcTermsForm').querySelectorAll('[data-tc-allocation]')];
+ const allocations=()=>inputs.flatMap(input=>input.value.trim()&&Number(input.value)!==0?[{activity_id:input.dataset.tcAllocation,amount:Number(input.value)}]:[]);
+ const summary=()=>{
+  if(!field('tcAllocationPanel'))return;
+  const raw=field('tcTermsPrice').value.trim(),rows=allocations();
+  let total=null,err='';
+  try{if(raw)total=allocationTotals(Number(raw),rows)}catch(error){err=error.message}
+  for(const [id,key] of [['tcAllocationTotal','total'],['tcAllocationAssigned','assigned'],['tcAllocationRemaining','unassigned']])field(id).textContent=total?money(total[key]):'—';
+  field('tcAllocationError').textContent=err;
+ };
+ field('tcTermsMode').onchange=()=>{
+  const fixed=field('tcTermsMode').value==='fixed',panel=field('tcAllocationPanel');
+  field('tcTermsUnitLabel').hidden=fixed;field('tcTermsPrice').step=fixed?'0.01':'0.0001';
+  if(panel)panel.hidden=!fixed;
+  inputs.forEach(input=>input.disabled=!fixed);summary();
+ };
+ field('tcTermsPrice').oninput=summary;inputs.forEach(input=>input.oninput=summary);
+ if(last?.mode==='fixed'){field('tcTermsMode').value='fixed';field('tcTermsPrice').value=String(last.price);field('tcTermsReference').value=last.reference;}
+ field('tcTermsMode').onchange();
  field('tcTermsForm').onsubmit=async e=>{
   e.preventDefault();if(!current()||saving)return;
   let item;
-  try{const raw=field('tcTermsPrice').value.trim();if(!raw)throw Error('Indica el importe.');item=validate({id:crypto.randomUUID(),mode:field('tcTermsMode').value,unit:field('tcTermsMode').value==='fixed'?'contrato':field('tcTermsUnit').value,price:Number(raw),valid_from:field('tcTermsDate').value,reference:field('tcTermsReference').value.trim(),note:field('tcTermsNote').value.trim()});if(terms.length>=50)throw Error('La asignación admite hasta 50 revisiones.');}catch(error){field('tcTermsError').textContent=error.message;return}
+  try{const raw=field('tcTermsPrice').value.trim();if(!raw)throw Error('Indica el importe.');const fixed=field('tcTermsMode').value==='fixed',rows=fixed?allocations():[];
+   if(fixed&&savedAllocations.length&&!rows.length)throw Error('Conserva al menos una partida en el reparto.');
+   if(rows.some(r=>!parts.some(p=>p.id===r.activity_id)))throw Error('Quita las partidas retiradas del nuevo reparto.');
+   item=validate({id:crypto.randomUUID(),mode:fixed?'fixed':'unit',unit:fixed?'contrato':field('tcTermsUnit').value,price:Number(raw),valid_from:field('tcTermsDate').value,reference:field('tcTermsReference').value.trim(),note:field('tcTermsNote').value.trim(),...(rows.length?{activity_allocations:rows}:{})});if(terms.length>=50)throw Error('La asignación admite hasta 50 revisiones.');}catch(error){field('tcTermsError').textContent=error.message;return}
   saving=true;const controls=[...field('tcTermsForm').querySelectorAll('input,select,textarea,button')];controls.forEach(c=>c.disabled=true);
   try{
    const next=[...terms,item],rows=await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+encodeURIComponent(assignment.id)+'&updated_at=eq.'+encodeURIComponent(assignment.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:next})});
    if(!current())return;
-   if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==assignment.id||rows[0].user_id!==owner||(!Array.isArray(rows[0].economic_terms)||rows[0].economic_terms.length!==next.length||!next.every((item,i)=>Object.keys(item).every(k=>item[k]===rows[0].economic_terms[i]?.[k]))))throw Error('La asignación cambió. Vuelve a abrirla antes de guardar.');
+   if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==assignment.id||rows[0].user_id!==owner||(!Array.isArray(rows[0].economic_terms)||rows[0].economic_terms.length!==next.length||!next.every((item,i)=>Object.keys(item).every(k=>(k==='activity_allocations'?sameAllocation(item[k],rows[0].economic_terms[i]?.[k]):item[k]===rows[0].economic_terms[i]?.[k])))))throw Error('La asignación cambió. Vuelve a abrirla antes de guardar.');
    WORK_CONTRACTORS=WORK_CONTRACTORS.map(row=>row.id===assignment.id?rows[0]:row);
    open(rows[0],{guard,onBack});
-  }catch(error){if(current())field('tcTermsError').textContent=error.message}finally{saving=false;if(current())controls.forEach(c=>c.disabled=false)}
+  }catch(error){if(current())field('tcTermsError').textContent=error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
  };
 }
-return {UNITS,validate,forDate,open};
+return {UNITS,validate,forDate,allocationTotals,open};
 });
