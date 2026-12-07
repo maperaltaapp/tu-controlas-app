@@ -671,42 +671,62 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
 
 
-  await page.evaluate(()=>tcOpenEconomy(G2.work));
-  await page.locator('#ecEntryToggle').click();
-  await page.locator('#ecWorkEdit').click();
+  const editedWork=await page.evaluate(async()=>{
+   const work=NATIVE_WORKS.find(w=>w.id===G2.work);
+   await patchWorkFields(work,{description:'Notas históricas QA',stages:['Etapa conservada'],chat_url:'https://chatgpt.com/c/qa-anterior',workspace_layout:{...(work.workspace_layout||{}),work_details:{...(work.workspace_layout?.work_details||{}),address:'Calle de prueba 1, Museros',documents:[{name:'Planos QA',url:'https://drive.google.com/file/d/example/view'}]}}});
+   return work.id;
+  });
+  await page.evaluate(id=>tcOpenEconomy(id),editedWork);
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecWorkEdit').click();
+  await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workPriceRetry').isVisible(),false);
   await page.locator('#workName').fill('Obra editada desde ingreso QA');
-  assert.equal(await page.locator('#workForm input[type=file]').count(),0);
-  await page.locator('.work-document-editor summary').click();
-  await page.locator('#workDocumentName').fill('Planos QA');
-  await page.locator('#workDocumentURL').fill('https://drive.google.com/file/d/example/view');
-  await page.locator('#workDocumentAdd').click();
-
-  await page.locator('#workNumber').fill('02608');
-  await page.locator('#workLocation').fill('Museros, Valencia');
-  await page.locator('#workAddress').fill('Calle de prueba 1, Museros');
-  const mapHref=await page.locator('#workMap').getAttribute('href');
-  assert.equal(new URL(mapHref).searchParams.get('query'),'Calle de prueba 1, Museros');
-
-  await page.locator('#workForm button.dark').click();
-  await page.waitForFunction(()=>!document.querySelector('#workForm'));
-  await page.locator('#portfolioQuery').fill('02608');
-  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
-  await page.locator('#portfolioQuery').fill('museros');
-  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
-  await page.locator('#portfolioQuery').fill('editada desde ingreso');
-  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
-  await page.locator('.tc-work-name:visible').click();
-  await page.locator('#ecEntryToggle').click();
-  await page.locator('#ecWorkEdit').click();
-  assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');
-  assert.equal(await page.locator('#workNumber').inputValue(),'02608');
-  assert.equal(await page.locator('#workDocumentList a').innerText(),'Planos QA');
-  assert.equal(await page.locator('#workDocumentList a').getAttribute('href'),'https://drive.google.com/file/d/example/view');
-
-  assert.equal(await page.locator('#workLocation').inputValue(),'Museros, Valencia');
-  assert.equal(await page.locator('#workAddress').inputValue(),'Calle de prueba 1, Museros');
-
+  for(const field of ['workAddress','workDocumentURL','workDocumentAdd','workStages','workChat','workDescription'])assert.equal(await page.locator('#'+field).count(),0,'Removed editor section: '+field);
+  assert.equal(await page.locator('#workSale').inputValue(),'118000');
+  assert(await page.locator('#workSale').evaluate(el=>el.readOnly),'Imported sale is preserved');
+  await page.locator('#workNumber').fill('02608');await page.locator('#workLocation').fill('Museros, Valencia');
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.locator('#workForm').evaluate(form=>form.scrollWidth<=form.clientWidth+1),'Compact work form fits at '+width);
+   await page.screenshot({path:path.join(dir,'editar-obra-'+width+'.png')});
+  }
+  await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
+  await page.locator('#portfolioQuery').fill('02608');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('#portfolioQuery').fill('museros');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('#portfolioQuery').fill('editada desde ingreso');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  const retained=await page.evaluate(async id=>(await readAll('elite_works','id=eq.'+id))[0],editedWork);
+  assert.equal(retained.workspace_layout.work_details.documents[0].name,'Planos QA');
+  assert.equal(retained.workspace_layout.work_details.address,'Calle de prueba 1, Museros');
+  assert.deepEqual(retained.stages,['Etapa conservada']);assert.equal(retained.description,'Notas históricas QA');assert.equal(retained.chat_url,'https://chatgpt.com/c/qa-anterior');
+  await page.locator('.tc-work-name:visible').click();await page.locator('#ecEntryToggle').click();await page.locator('#ecWorkEdit').click();
+  await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');assert.equal(await page.locator('#workNumber').inputValue(),'02608');assert.equal(await page.locator('#workLocation').inputValue(),'Museros, Valencia');
   await page.locator('#closeTask').click();
+  await page.evaluate(()=>openWorkForm());
+  await page.locator('#workName').fill('Obra de precio manual QA');await page.locator('#workNumber').fill('VENTA-QA');await page.locator('#workSale').fill('50000');
+  await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(()=>NATIVE_WORKS.some(w=>w.name==='Obra de precio manual QA'));
+  const manualWork=await page.evaluate(()=>NATIVE_WORKS.find(w=>w.name==='Obra de precio manual QA').id);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  assert((await page.locator('#ecBody').innerText()).includes('50.000'));
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecWorkEdit').click();await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workSale').inputValue(),'50000');assert(await page.locator('#workSale').isEditable());
+  await page.locator('#workSale').fill('52000');await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
+  await page.locator('#portfolioQuery').fill('precio manual');
+  await page.waitForFunction(id=>document.querySelector('[data-price="'+id+'"]')?.textContent.includes('52.000'),manualWork);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  assert((await page.locator('#ecBody').innerText()).includes('52.000'));
+  const saleHistory=await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada'),manualWork);
+  assert.equal(saleHistory.length,2);assert(saleHistory.some(row=>row.fields.join(' ').includes('50000')&&row.fields.join(' ').includes('52000')));
+
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecContractValues').click();
+  const contractInput=page.locator('[data-cost-kind="contract"]');assert(await contractInput.isEditable());
+  await contractInput.fill('54000');await contractInput.dispatchEvent('change');
+  await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent==='Importe guardado.');
+  await page.locator('#ecEntryBack').click();await page.locator('#ecWorkEdit').click();await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workSale').inputValue(),'54000');await page.locator('#closeTask').click();
+  assert.equal(await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada').length,manualWork),3);
+
   await page.evaluate(()=>tcOpenEconomy('__prueba__'));
   await page.locator('.ec-progress').waitFor();
   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');

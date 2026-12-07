@@ -1,0 +1,47 @@
+// DOM integration with fictitious data: startup, canonical edits and stale-account responses.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{parseHTML}=require('linkedom'),crypto=require('node:crypto').webcrypto;
+const html=fs.readFileSync('index.html','utf8'),{window}=parseHTML(html),document=window.document;
+window.HTMLElement.prototype.showModal=function(){this.setAttribute('open','')};window.HTMLElement.prototype.close=function(){this.removeAttribute('open')};
+window.HTMLElement.prototype.getBoundingClientRect=function(){return {x:0,y:0,top:0,left:0,right:100,bottom:44,width:100,height:44}};
+window.HTMLElement.prototype.scrollIntoView=function(){};
+window.HTMLInputElement.prototype.setSelectionRange=function(){};
+Object.defineProperty(window.HTMLSelectElement.prototype,'value',{get(){return this.querySelector('option[selected]')?.value||this.querySelector('option')?.value||''},set(v){this.querySelectorAll('option').forEach(o=>{if(o.value===String(v))o.setAttribute('selected','');else o.removeAttribute('selected')})}});
+const prompts=[],messages=[],storage=new Map(),ctx=vm.createContext({document,console,crypto,Date,URL,URLSearchParams,Map,Set,TextEncoder,TextDecoder,Blob,structuredClone,location:{href:'http://qa.invalid/',origin:'http://qa.invalid',search:'',pathname:'/',hash:''},history:{replaceState(){}},navigator:{},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){},removeEventListener(){},setTimeout,clearTimeout,requestAnimationFrame:()=>0,cancelAnimationFrame(){},MutationObserver:window.MutationObserver,Event:window.Event,confirm:()=>true,prompt:()=>prompts.shift()??null});ctx.window=ctx;
+for(const script of document.querySelectorAll('script')){const src=script.getAttribute('src')?.split('?')[0];if(src?.startsWith('http'))continue;vm.runInContext(src?fs.readFileSync(src,'utf8'):script.textContent,ctx,{filename:src||'index-inline.js'})}
+ctx.readAll=async()=>[];
+const run=s=>vm.runInContext(s,ctx),get=id=>document.getElementById(id);
+const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',work='33333333-3333-4333-8333-333333333333';
+function reset(){ctx.fixture={id:work,user_id:A,name:'Obra de prueba',description:'Original',updated_at:'v1',start_date:'2026-10-10',end_date:'2026-11-20',execution_state:'execution',stages:[],workspace_layout:{}};run("sessionEpoch++;session={access_token:'fixture',user:{id:'"+A+"'}};nativeReady=true;NATIVE_WORKS=[fixture];OWN_TASKS=[];WORK_PLANS=[];mode='works';workDetailId=null;$('content').innerHTML=workHeader(fixture);");}
+function changeAccount(){run("sessionEpoch++;session={access_token:'otra',user:{id:'"+B+"'}};NATIVE_WORKS=[{...fixture,user_id:'"+B+"',name:'Obra de B'}]")}
+const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+const saleRow={id:'44444444-4444-4444-8444-444444444444',user_id:A,work_id:work,kind:'contract',activity_id:null,entry_date:'2000-01-01',amount:'118000.00',source_name:'Entrada manual'};
+function result(body){return {work:{...ctx.fixture,id:body.target_work,user_id:A,name:body.work_fields.name,execution_state:body.work_fields.state,start_date:body.work_fields.start_date,end_date:body.work_fields.end_date,updated_at:'v2',workspace_layout:{work_details:{number:body.work_fields.number,location:body.work_fields.location}}},sale_total:body.sale_total};}
+(async()=>{
+ reset();ctx.readAll=async()=>[saleRow];ctx.load=async()=>{};run(`openWorkForm('${work}')`);await tick();
+ assert.equal(get('workSale').value,'118000');assert.equal(get('workSave').disabled,false);
+ for(const field of ['workAddress','workDocumentURL','workStages','workChat','workDescription'])assert.equal(get(field),null);
+ get('workName').value='Nombre editado';get('workSale').value='120000';let body,calls=0;
+ ctx.eliteRequest=async(path,opts)=>{calls++;assert.equal(path,'/rest/v1/rpc/tc_save_work_editor');body=JSON.parse(opts.body);return result(body)};
+ await get('workForm').onsubmit({preventDefault(){}});
+ assert.equal(calls,1);assert.equal(body.sale_total,120000);assert.equal(body.expected_work,'v1');assert.equal(body.expected_sale_rows[0].id,saleRow.id);
+ assert.deepEqual(Object.keys(body.work_fields).sort(),['end_date','location','name','number','start_date','state']);assert.equal(get('workForm'),null);
+ reset();ctx.readAll=async()=>[{...saleRow,source_name:'Contrato.pdf'}];run(`openWorkForm('${work}')`);await tick();assert.equal(get('workSale').readOnly,true);
+ ctx.eliteRequest=async(_path,opts)=>{const b=JSON.parse(opts.body);assert.equal(b.sale_total,null);return {...result(b),sale_total:118000}};await get('workForm').onsubmit({preventDefault(){}});assert.equal(get('workForm'),null);
+ reset();let first=true;ctx.readAll=async()=>{if(first)throw Error('Fallo QA');return []};run(`openWorkForm('${work}')`);await tick();
+ get('workName').value='Borrador conservado';assert.equal(get('workSave').disabled,true);assert.equal(get('workPriceRetry').hidden,false);
+ first=false;get('workPriceRetry').onclick();await tick();assert.equal(get('workName').value,'Borrador conservado');assert.equal(get('workSave').disabled,false);
+ // No account A read may fill a newer account B form.
+ reset();let release;ctx.readAll=()=>new Promise(resolve=>release=resolve);run(`openWorkForm('${work}')`);changeAccount();run('openWorkForm()');const next=get('taskDialog');release([saleRow]);await tick();
+ assert.equal(get('taskDialog'),next);assert.equal(get('workSale').value,'');assert.equal(get('workSave').disabled,false);
+ // The old A form is inert after a session change, even before a request starts.
+ reset();ctx.readAll=async()=>[];run(`openWorkForm('${work}')`);await tick();const old=get('workForm');changeAccount();calls=0;ctx.eliteRequest=async()=>{calls++;return {}};await old.onsubmit({preventDefault(){}});assert.equal(calls,0);
+ // A late A save does not close or populate a B dialog.
+ reset();ctx.readAll=async()=>[];run(`openWorkForm('${work}')`);await tick();let pendingBody;
+ ctx.eliteRequest=async(_p,opts)=>{pendingBody=JSON.parse(opts.body);return new Promise(resolve=>release=resolve)};
+ const saving=get('workForm').onsubmit({preventDefault(){}});changeAccount();run('openWorkForm()');const latest=get('taskDialog');release(result(pendingBody));await saving;assert.equal(get('taskDialog'),latest);assert.equal(run('NATIVE_WORKS[0].user_id'),B);
+ reset();ctx.readAll=async()=>[saleRow];run(`openWorkForm('${work}')`);await tick();get('workSale').value='';calls=0;ctx.eliteRequest=async()=>{calls++;return {}};
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(calls,0);assert.match(get('ownFormStatus').textContent,/conservará/);
+ reset();run('openWorkForm()');get('workName').value='Cero explícito';get('workSale').value='0';ctx.eliteRequest=async(_p,opts)=>{body=JSON.parse(opts.body);return result(body)};
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(body.sale_total,0);assert.equal(body.expected_work,null);assert.deepEqual(body.expected_sale_rows,[]);
+ console.log('PASS: compact work editor, canonical sale, imported read-only source, retry without losing drafts, blank/zero, verified single save and stale session/read/write guards.');
+})().catch(error=>{console.error(error);process.exitCode=1});
