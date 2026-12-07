@@ -778,6 +778,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     return label.textContent.trim().split(/\s+/).every(word=>context.measureText(word).width<=label.getBoundingClientRect().width+1);
    }));
    assert(wholeWords,'Comparison category words fit without overlap at '+width);
+   for(const bars of await page.locator('.compare-bars').all()){
+    const bottoms=await bars.locator('.bar-space').evaluateAll(spaces=>spaces.map(el=>el.getBoundingClientRect().bottom));
+    assert(Math.max(...bottoms)-Math.min(...bottoms)<=1,'Comparison bars share one baseline at '+width);
+   }
+
 
    await page.locator('#ecIndirects').scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});

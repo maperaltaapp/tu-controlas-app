@@ -44,10 +44,13 @@
 .ec-indirect-version dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:3px 0}
 .ec-indirect-version dt{min-width:0}
 .ec-indirect-version dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
+.comparison .compare-bars>div>b{display:block;min-height:32px;line-height:16px}
+@supports(grid-template-rows:subgrid){
+ .comparison .compare-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));row-gap:0}
+ .comparison .compare-bars>div{display:grid;grid-template-rows:subgrid;grid-row:span 3;row-gap:0;min-width:0}
+}
 @media(max-width:600px){
- .comparison .compare-bars>div:nth-child(1){flex:.8}
- .comparison .compare-bars>div:nth-child(2){flex:.8}
- .comparison .compare-bars>div:nth-child(3){flex:1.4}
+ .comparison .compare-bars{grid-template-columns:minmax(0,.8fr) minmax(0,.8fr) minmax(0,1.4fr)}
  .comparison .compare-bars{column-gap:4px}
  #app .comparison .compare-bars small{display:block;font-size:var(--tc-caption,12px);line-height:1.2;overflow-wrap:normal;word-break:normal;hyphens:none}
 }
