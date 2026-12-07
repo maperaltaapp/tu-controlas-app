@@ -10,6 +10,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
   const page=await browser.newPage({viewport:{width:1366,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
+  await page.addInitScript(()=>{
+   window.qaDialogChecks=[];
+   const check=()=>requestAnimationFrame(()=>{
+    const dialog=document.querySelector('#taskDialog[open]');if(!dialog?.isConnected)return;
+    const rect=dialog.getBoundingClientRect(),form=dialog.querySelector('form')?.id||dialog.querySelector('h2')?.textContent||'dialog';
+    if(window.qaDialogChecks.length<2000)window.qaDialogChecks.push({form,width:innerWidth,height:innerHeight,outside:Math.max(0,-rect.left,rect.right-innerWidth,-rect.top,rect.bottom-innerHeight),overflow:dialog.scrollWidth-dialog.clientWidth});
+   });
+   new MutationObserver(check).observe(document,{childList:true,subtree:true});
+   addEventListener('resize',check);
+  });
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
   const menus=await page.evaluate(()=>{
@@ -46,6 +56,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(await page.locator('.gv-planned').count()>0,'Leaving comparison restores the previous reference visibility');
   assert.equal(await page.locator('.g-grid-row .g-name b').first().evaluate(el=>getComputedStyle(el).userSelect),'none');
   await page.setViewportSize({width:390,height:900});
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const compact=await page.evaluate(()=>{
+    const compare=document.querySelector('.gv-reference-menu summary'),progress=document.querySelector('#gvProgressSwitch');
+    const a=compare.getBoundingClientRect(),b=progress.getBoundingClientRect();
+    return {sameRow:Math.abs(a.top-b.top),height:Math.abs(a.height-b.height),width:b.width,available:progress.parentElement.clientWidth,weight:getComputedStyle(progress).fontWeight,compareWeight:getComputedStyle(compare).fontWeight};
+   });
+   assert(compact.sameRow<=2,'Comparison and progress share one toolbar row at '+width);
+   assert(compact.height<=3,'Secondary actions have coherent height at '+width);
+   assert(compact.width<compact.available-20,'Progress action is compact at '+width);
+   assert.equal(compact.weight,compact.compareWeight);
+   await page.screenshot({path:path.join(dir,'gantt-toolbar-'+width+'.png')});
+  }
+  await page.setViewportSize({width:390,height:900});
   const headerHeight=await page.locator('.elite-header').evaluate(el=>el.offsetHeight);
   assert(headerHeight<=106,'Mobile header exceeds two compact rows');
   await page.evaluate(()=>eliteNavigate('tasks'));
@@ -60,14 +84,55 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByLabel('Rehacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
   assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).task_id,created.id),created.task_id,'Redo reuses the same task');
   const revision=await page.evaluate(()=>planOf(G2.work).revision);
-  await page.evaluate(id=>{const el=document.querySelector('.g-grid-row[data-row="'+id+'"] input[type=range]');for(const percent of [10,20,35,55]){el.value=String(percent);el.dispatchEvent(new Event('input',{bubbles:true}))}el.dispatchEvent(new Event('change',{bubbles:true}))},created.id);
-  await page.waitForFunction(rev=>planOf(G2.work).revision===rev+1,revision);assert.equal(await page.evaluate(id=>gProgress(gRows().find(p=>p.id===id)),created.id),55);
-  await page.locator('#gBoard').focus();await page.keyboard.press('Control+z');await page.waitForFunction(id=>gProgress(gRows().find(p=>p.id===id))!==55,created.id);
-  await page.click('#gWeights');await page.locator('[data-gv-weight="0"]').fill('20');await page.locator('[data-gv-weight="0"]').dispatchEvent('change');assert((await page.locator('#gvWeightTotal').innerText()).includes('100.00'));await page.click('#gvWeights button.dark');await page.waitForFunction(()=>!document.querySelector('#gvWeights'));assert.equal(await page.evaluate(()=>TCGantt.leaves(gRows()).find(p=>!p.milestone).weight),20);
+
+  const position=await page.locator('#gBoard').evaluate(board=>{board.scrollLeft=40;board.scrollTop=25;return {left:board.scrollLeft,top:board.scrollTop}});
+  assert.equal(await page.locator('#gWeights,.g-contractor,.tc-row-progress,.g-fill').count(),0);
+  await page.click('#gvProgressSwitch');
+  await page.locator('#gvProgressList').waitFor();
+  await page.locator('[data-gv-activate="'+created.id+'"]').click();
+  assert.equal(await page.locator('.gv-progress-bar.is-editing').count(),1);
+  await page.evaluate(id=>{const el=document.querySelector('[data-gv-progress="'+id+'"]');for(const percent of [10,20,35,55]){el.value=String(percent);el.dispatchEvent(new Event('input',{bubbles:true}))}el.dispatchEvent(new Event('change',{bubbles:true}))},created.id);
+  await page.waitForFunction(rev=>planOf(G2.work).revision===rev+1,revision);assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),55);
+  await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id))!==55,created.id);
+  const confirmed=await page.evaluate(id=>({value:gProgress(planOf(G2.work).phases.find(p=>p.id===id)),revision:planOf(G2.work).revision}),created.id);
+  await page.route('**/rest/v1/rpc/elite_save_gantt',route=>route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({message:'Fallo simulado de guardado QA'})}));
+  await page.locator('[data-gv-activate="'+created.id+'"]').click();
+  await page.evaluate(id=>{const input=document.querySelector('[data-gv-progress="'+id+'"]');input.value='65';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))},created.id);
+  await page.waitForFunction(()=>!G2.busy&&G2.error&&G2.draft===null);
+  assert.equal(await page.evaluate(()=>planOf(G2.work).revision),confirmed.revision);
+  assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),confirmed.value);
+  await page.unroute('**/rest/v1/rpc/elite_save_gantt');
+  await page.click('#gvProgressSwitch');
+  const returned=await page.locator('#gBoard').evaluate(board=>({left:board.scrollLeft,top:board.scrollTop}));
+  assert.deepEqual(returned,position);
+
+  const protectedBefore=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
+  await page.selectOption('#gvKind','planned');
+  const protectedView=await page.locator('#gvVersion').inputValue();
+  await page.click('#gvProgressSwitch');
+  const outsideRevision=await page.evaluate(()=>planOf(G2.work).revision);
+  await page.locator('[data-gv-activate="'+created.id+'"]').click();
+  await page.evaluate(id=>{const input=document.querySelector('[data-gv-progress="'+id+'"]');input.value='45';input.dispatchEvent(new Event('input',{bubbles:true}))},created.id);
+  await page.getByRole('columnheader',{name:'Subcontrata',exact:true}).click();
+  await page.waitForFunction(rev=>planOf(G2.work).revision===rev+1,outsideRevision);
+  assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),45);
+  assert.equal(await page.locator('.gv-progress-bar.is-editing').count(),0);
+  assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),protectedBefore);
+  await page.click('#gvProgressSwitch');
+  assert.equal(await page.locator('#gvKind').inputValue(),'planned');
+  assert.equal(await page.locator('#gvVersion').inputValue(),protectedView);
+  await page.selectOption('#gvKind','updated');
+  const workForWeights=await page.evaluate(()=>G2.work);
+  await page.evaluate(work=>tcOpenEconomy(work,'weights'),workForWeights);
+  await page.locator('[data-w-index="0"]').fill('20');await page.locator('[data-w-index="0"]').dispatchEvent('change');
+  assert((await page.locator('#ecWeightsTotal').innerText()).includes('100,00'));
+  await page.click('#ecWeightsSave');await page.waitForFunction(()=>!document.querySelector('#ecWeightsForm'));
+  assert.equal(await page.evaluate(work=>TCGantt.leaves(planOf(work).phases).find(p=>!p.milestone).weight,workForWeights),20);
+  await page.evaluate(work=>openPlanning(work),workForWeights);
   await page.evaluate(id=>gSelectRow(id),created.id);await page.click('[data-g-action=delete]');await page.waitForFunction(id=>!gRows().some(p=>p.id===id),created.id);await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(id=>gRows().some(p=>p.id===id),created.id);assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).task_id,created.id),created.task_id);
   await page.locator('[data-gv-collapse]').first().click();assert(await page.locator('.g-grid-row[hidden]').count()>0);
   await page.evaluate(()=>gPrint());await page.waitForSelector('#gpForm');await page.fill('#gpTitle','QA Gantt completo');await page.click('#gpForm > button.light');await page.waitForSelector('#gpDownload');const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);const file=path.join(dir,'gantt.pdf');await download.saveAs(file);const pdf=fs.readFileSync(file,'latin1');assert(pdf.includes('/Count 1'));assert(pdf.includes('QA Gantt completo'));assert(pdf.includes('Actividad insertada QA'));assert(pdf.includes('contractual V0'));assert(pdf.includes('planificada V1'));await page.evaluate(()=>closeTaskDialog());
-  await page.locator('[data-gv-collapse]').first().click();for(const width of [320,360,390,768,850,1366,1920,2560,3440]){await page.setViewportSize({width,height:900});await page.waitForTimeout(250);const box=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,board:document.querySelector('#gBoard').getBoundingClientRect().height}));if(box.overflow>1)console.error('Overflow details',width,box,await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.right>document.documentElement.clientWidth+1&&getComputedStyle(e).position!=='absolute'&&!e.closest('#gBoard')}).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,20)));assert(box.overflow<=1,'Horizontal page overflow at '+width);assert(box.board>=100,'Gantt too short at '+width);const frozen=await page.evaluate(()=>{const board=document.querySelector('#gBoard'),head=board.querySelector('.g-grid-head'),top=head.getBoundingClientRect().top;board.scrollTop=180;board.scrollLeft=40;return Math.abs(head.getBoundingClientRect().top-top)});assert(frozen<=2,'Date header moved at '+width);await page.screenshot({path:path.join(dir,'gantt-'+width+'.png')})}
+  await page.locator('[data-gv-collapse]').first().click();for(const width of [320,360,390,768,850,1366,1920,2560,3440]){await page.setViewportSize({width,height:900});await page.waitForTimeout(250);const box=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,board:document.querySelector('#gBoard').getBoundingClientRect().height}));if(box.overflow>1)console.error('Overflow details',width,box,await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.right>document.documentElement.clientWidth+1&&getComputedStyle(e).position!=='absolute'&&!e.closest('#gBoard')}).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,20)));assert(box.overflow<=1,'Horizontal page overflow at '+width);assert(box.board>=100,'Gantt too short at '+width);const compact=await page.locator('.g-grid-row:not([hidden])').first().evaluate(row=>({height:row.getBoundingClientRect().height,wrap:getComputedStyle(row.querySelector('.g-name b')).whiteSpace}));assert(compact.height<=42,'Planning row expanded at '+width);assert.equal(compact.wrap,'nowrap');const frozen=await page.evaluate(()=>{const board=document.querySelector('#gBoard'),head=board.querySelector('.g-grid-head'),top=head.getBoundingClientRect().top;board.scrollTop=180;board.scrollLeft=40;return Math.abs(head.getBoundingClientRect().top-top)});assert(frozen<=2,'Date header moved at '+width);await page.screenshot({path:path.join(dir,'gantt-'+width+'.png')})}
   await page.setViewportSize({width:390,height:900});
   await page.evaluate(()=>eliteNavigate('tasks'));
   const box=page.getByRole('checkbox',{name:'Completar Tarea manual QA 1',exact:true});
@@ -304,8 +369,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const exported=fs.readFileSync(await csvDownload.path(),'utf8');
   assert(exported.includes('Aridos QA'));
   assert(exported.includes('"Bomba estacionaria QA";"2,5";"h"'));
-  await page.getByText('Totales de recursos',{exact:true}).click();
-  assert((await page.locator('.tc-report-resource-totals').innerText()).includes('2,5 h'));
+  assert((await page.locator('.tc-report-resources').innerText()).includes('2,5 h'));
+  assert.equal(await page.getByText('Totales de recursos',{exact:true}).count(),0);
+  assert.deepEqual(await page.locator('.tc-report-table th').allTextContents(),['Fecha','Descripción','Recursos']);
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const fit=await page.locator('.tc-report-table').evaluate(table=>{
+    const rect=table.getBoundingClientRect();
+    return {right:rect.right,viewport:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,columns:table.querySelectorAll('th').length};
+   });
+   assert.equal(fit.columns,3);assert(fit.right<=fit.viewport+2);assert(fit.overflow<=2);
+  }
+  await page.selectOption('#reportWork',daily.work);
+  assert.equal(await page.locator('.tc-report-work').count(),0);
+  assert.match(await page.locator('[data-report-id] time').innerText(),/^\d{2}\/\d{2}\/\d{2}$/);
+  await page.locator('[data-report-id]').click();
+  await page.locator('#dailyForm').waitFor();
+  assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
+  await page.locator('#closeTask').click();
+  await page.selectOption('#reportWork','');
 
 
   await page.selectOption('#reportCompany','');
@@ -698,6 +780,62 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#costValueSave').click();await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
   const closedCost=await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)).find(r=>r.valuation?.snapshot.mode==='fixed'),noGanttWork);
   assert.equal(Number(closedCost.amount),400);assert.equal(closedCost.valuation.input.fixed_percent,40);assert.equal(closedCost.valuation.snapshot.price,1000);
+  await page.locator('#closeTask').click();
+
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
+  await page.locator('#ecKEdit').click();
+  assert.equal(await page.locator('#ecMarginForm input:visible').count(),1);
+  assert.equal(await page.locator('#ecMarginForm select').count(),0);
+  assert.equal(await page.locator('#ecMarginForm input[type=checkbox]').count(),0);
+  await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
+  await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  const savedK=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(row=>row.snapshot_type==='k_setting'),cutoffWork);
+  assert.equal(Number(savedK.k_indirect_pct),8);
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecIndirects>summary').click();
+  assert.equal(await page.getByText('Referencias e indirectos',{exact:true}).count(),0);
+  assert.deepEqual(await page.locator('.compare-bars').first().locator('small').allTextContents(),['Oferta','Plan inicial','Plan actualizado']);
+  assert((await page.locator('#ecIndirects').innerText()).includes('113.400'));
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   for(const stage of await page.locator('.ec-indirect-version').all())assert(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Indirect results fit at '+width);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Indirects do not overflow the page at '+width);
+   const wholeWords=await page.locator('.compare-bars small').evaluateAll(labels=>labels.every(label=>{
+    const style=getComputedStyle(label),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;
+    return label.textContent.trim().split(/\s+/).every(word=>context.measureText(word).width<=label.getBoundingClientRect().width+1);
+   }));
+   assert(wholeWords,'Comparison category words fit without overlap at '+width);
+   for(const bars of await page.locator('.compare-bars').all()){
+    const bottoms=await bars.locator('.bar-space').evaluateAll(spaces=>spaces.map(el=>el.getBoundingClientRect().bottom));
+    assert(Math.max(...bottoms)-Math.min(...bottoms)<=1,'Comparison bars share one baseline at '+width);
+   }
+
+
+   await page.locator('#ecIndirects').scrollIntoViewIfNeeded();
+   await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});
+  }
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
+  assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
+  await page.fill('#ecMarginK','');await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecIndirects>summary').click();
+  assert((await page.locator('#ecIndirects').innerText()).includes('Sin factor K'));
+
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecWeightsEdit').click();await page.locator('#ecWeightsForm').waitFor();
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const fit=await page.locator('#ecWeightsForm').evaluate(form=>{
+    const scroller=form.querySelector('.ec-table-scroll'),table=scroller.querySelector('table'),columns=[...table.querySelectorAll('thead th')],right=columns.at(-1).getBoundingClientRect().right;
+    return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width};
+   });
+   assert.equal(fit.columns,3);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);
+  }
+  await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
+  assert(await page.locator('#taskDialog').evaluate(el=>el.getBoundingClientRect().height<=innerHeight-20),'Dialog stays inside reduced viewport');
+  await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
+  const metrics=await page.evaluate(()=>window.qaDialogChecks);
+  for(const name of ['gActivityForm','dailyForm','tcTermsForm','ecMarginForm','ecWeightsForm'])assert(metrics.some(m=>m.form===name),'Missing dialog audit for '+name);
+  assert.deepEqual(metrics.filter(m=>m.outside>2||m.overflow>2),[],'Observed dialogs must not overflow the viewport horizontally');
+  console.log('PASS dialogs: '+new Set(metrics.map(m=>m.form)).size+' forms observed, weight columns visible at 320/390/1366 px, reduced viewport and unchanged global header.');
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

@@ -57,3 +57,32 @@
 }
 .g-clean .g-board input { -webkit-user-select: text; user-select: text; }
 .g-clean .g-link-line { stroke-width: 1.5; stroke: #52779c; }
+
+/* Planning rows keep one line; execution details live in their own list. */
+.g-clean .g-grid-row,.g-clean .g-grid-row.has-contractor{min-height:40px;height:40px}
+.g-clean .g-grid-row .g-track,.g-clean .g-grid-row.has-contractor .g-track{min-height:40px;height:40px}
+.g-clean .g-activity-cell{padding:3px 4px;display:flex;align-items:center}
+.g-clean .g-title-line{width:100%;min-width:0}
+.g-clean .g-name b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;-webkit-line-clamp:unset;line-height:20px}
+.g-clean .g-bar{top:7px;height:18px}
+.g-clean .gv-contractual{top:29px;height:2px;color:#bf3933}
+.g-clean .gv-planned{top:34px;height:2px;color:#d27818}
+.g-clean .gv-reference::before,.g-clean .gv-reference::after{border-radius:0;width:2px;height:4px}
+.g-clean .gv-progress-switch{min-height:34px;padding:5px 8px;flex:none;font-size:12px}
+.g-clean [hidden]{display:none!important}
+.gv-progress-list{overflow:auto;max-height:calc(100dvh - 260px);min-height:120px}
+.gv-progress-list table{width:100%;table-layout:fixed;border-collapse:collapse;min-width:0}
+.gv-progress-list th,.gv-progress-list td{padding:8px 6px;border-bottom:1px solid #dfe5ec;vertical-align:middle;text-align:left;overflow-wrap:anywhere}
+.gv-progress-list th{background:#f3f5f8}
+.gv-progress-list th:last-child{width:32%}
+.gv-progress-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gv-progress-bar{position:relative;height:28px;background:#e6edf4;margin-top:5px;border:2px solid transparent;box-sizing:border-box;cursor:pointer;touch-action:pan-y}
+.gv-progress-bar>i{position:absolute;inset:0 auto 0 0;background:#b8d2ea;pointer-events:none}
+.gv-progress-bar>span{position:absolute;right:5px;top:3px;font-size:12px;color:#173b5b;pointer-events:none}
+.gv-progress-bar.is-editing{border-color:#e57923}
+.gv-progress-bar input[type=range]{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:.01;cursor:ew-resize;touch-action:pan-y}
+.gv-progress-bar:focus-visible{outline:2px solid #315d8b}
+#app .g-clean .gv-progress-switch{background:#fff;border:1px solid #d5dfe8;border-radius:6px;color:#264d6c;font-size:14px;font-weight:400;padding:7px 10px;min-height:34px}
+@media(max-width:700px){
+ #app .g-clean[data-planning-kind=updated] #gvKind{flex:1 1 100%;width:100%;max-width:none}
+}

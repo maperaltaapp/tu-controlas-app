@@ -27,12 +27,25 @@ const totals=context.TCReportHistory.resourceTotals([{activities:[
  {...usage,contractor_id:'b-id',contractor_name:'Otra',actual_quantity:8}
 ]}],'a-id');
 assert.deepEqual(JSON.parse(JSON.stringify(totals)),[{company:'Áridos',resource:'Bomba',unit:'día',quantity:'1'},{company:'Áridos',resource:'Bomba',unit:'h',quantity:'0,3'}]);
+
+assert.equal(context.TCReportHistory.shortDate('2026-12-07'),'07/12/26');
+const resourceInput={activities:[
+ {activity_name:'Montaje',actual_quantity:2.5,concept_unit:'h',concept_name:'Bomba',workers:2,machines:1},
+ {activity_name:'Ferralla',actual_quantity:0,concept_unit:'jornal',concept_name:'Oficial',workers:2},
+ {activity_name:'Sin datos',actual_quantity:null,workers:null,machines:null}
+]};
+const resourceBefore=JSON.stringify(resourceInput);
+const perActivity=JSON.parse(JSON.stringify(context.TCReportHistory.resources(resourceInput)));
+assert.deepEqual(perActivity,[{activity:'Montaje',text:'2,5 h · Bomba · 2 operarios · 1 máquina'},{activity:'Ferralla',text:'0 jornal · Oficial · 2 operarios'}]);
+assert.equal(JSON.stringify(resourceInput),resourceBefore);
+assert(!perActivity.some(row=>row.text.includes('4 operarios')));
+
 (async()=>{
 let pending=context.openFollowup();context.selectSection('tasks');context.mode='tasks';node('content').innerHTML='Tareas';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Tareas');assert.equal(context.DAILY_REPORTS.length,0);
 pending=context.openFollowup();const obsolete=resolveRead;let latest=context.openFollowup();resolveRead(records);await latest;obsolete([]);await pending;assert.equal(context.DAILY_REPORTS.length,4);
-node('reportDateKind').onchange({target:{value:'day'}});node('reportDay').onchange({target:{value:'2026-11-19'}});context.followWork='a';context.tcNewDailyReport();assert.deepEqual(edits.pop(),['4','a','2026-11-19']);assert(node('content').innerHTML.includes('Intermedia'));assert(!node('content').innerHTML.includes('Actual'));
+node('reportDateKind').onchange({target:{value:'day'}});node('reportDay').onchange({target:{value:'2026-11-19'}});node('reportWork').onchange({target:{value:'a'}});context.tcNewDailyReport();assert.deepEqual(edits.pop(),['4','a','2026-11-19']);assert(node('content').innerHTML.includes('Intermedia'));assert(!node('content').innerHTML.includes('Actual'));assert(node('content').innerHTML.includes('19/11/26'));assert(!node('content').innerHTML.includes('tc-report-work'));assert(!node('content').innerHTML.includes('Totales de recursos'));
 assert(!node('content').innerHTML.includes('id="reportHistory"'));assert(!node('content').innerHTML.includes('id="reportNew"'));await (async()=>{pending=context.openFollowup();resolveRead(records);await pending})();assert(node('content').innerHTML.includes('Intermedia'));assert(!node('content').innerHTML.includes('Actual'));
-node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});node('reportDateKind').onchange({target:{value:'all'}});assert(node('content').innerHTML.includes('Actual'));
+node('reportWork').onchange({target:{value:''}});node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});node('reportDateKind').onchange({target:{value:'all'}});assert(node('content').innerHTML.includes('Actual'));
 node('reportCompany').onchange({target:{value:'b-id'}});assert(node('content').innerHTML.includes('Hormigón · Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));
 node('reportCompany').onchange({target:{value:''}});assert(node('content').innerHTML.includes('Intermedia'));
 pending=context.openFollowup();context.sessionViewEnded();node('content').innerHTML='Acceso';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Acceso');assert.equal(context.DAILY_REPORTS.length,0);
