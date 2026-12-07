@@ -1051,6 +1051,73 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   for(const name of ['gActivityForm','dailyForm','tcTermsForm','ecMarginForm','ecWeightsForm'])assert(metrics.some(m=>m.form===name),'Missing dialog audit for '+name);
   assert.deepEqual(metrics.filter(m=>m.outside>2||m.overflow>2),[],'Observed dialogs must not overflow the viewport horizontally');
   console.log('PASS dialogs: '+new Set(metrics.map(m=>m.form)).size+' forms observed, weight columns visible at 320/390/1366 px, reduced viewport and unchanged global header.');
+  await page.evaluate(()=>openPlanningWorks());await page.waitForSelector('#gWorkCalendar');
+  await page.locator('#gWorkCalendar').click();
+  await page.locator('[name=wcWeek][value="0"]').uncheck();
+  await page.locator('[name=wcWeek][value="6"]').uncheck();
+  await page.locator('#wcPreview').click();
+  assert(await page.locator('#wcSave').isEnabled(),await page.locator('#wcError').textContent());
+  if(await page.locator('#wcReason').isVisible())await page.fill('#wcReason','Calendario de prueba');
+  await page.locator('#wcSave').click();
+  await page.waitForSelector('#wcForm',{state:'detached'});
+  // Real pointer input against a Friday bar with a linked successor.
+  const referencesBeforeDrag=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
+  const dragFixture=await page.evaluate(async()=>{
+   const calendar=tcCalendarForWork(G2.work),rows=gHydrate(gRows()),anchor=TCWorkCalendar.next(calendar.anchor,calendar);
+   let fri=null;
+   for(let i=0;i<60;i++){
+    const d=gDay(anchor)+i;
+    if(TCWorkCalendar.working(gDate(d),calendar)&&!TCWorkCalendar.working(gDate(d+1),calendar)&&TCWorkCalendar.working(gDate(d-1),calendar)){fri=gDate(d);break}
+   }
+   if(!fri)throw Error('QA fixture needs a working day before a break');
+   const start=gDate(gDay(fri)-1),id=crypto.randomUUID(),succ=crypto.randomUUID(),after=TCWorkCalendar.next(gDate(gDay(fri)+1),calendar);
+   const item={id,name:'Mover barra QA',start,end:fri,level:1,depends_on:[],weight:0,duration_days:2,activity_status:'pending'};
+   rows.push(item,{...item,id:succ,name:'Sucesora de arrastre QA',start:after,end:after,duration_days:1,depends_on:[id],dependency_links:[{id,type:'FS',lag:0}]});
+   if(!await gCommit(rows,{reschedule:false}))throw Error(G2.message);
+   return {id,succ,start,prior:fri,after,duration:2};
+  });
+  async function dragTo(pageForDrag,id,delta,edge){
+   const bar=pageForDrag.locator('[data-bar="'+id+'"]');
+   await bar.waitFor({state:'visible'});
+   if(!await bar.evaluate(el=>el.closest('.g-grid-row').classList.contains('is-delete-selected')))await bar.click();
+   const target=edge?bar.locator('[data-edge="'+edge+'"]'):bar;
+   await target.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'nearest'}));
+   const {x,y,width,height}=await target.boundingBox(),step=await pageForDrag.locator('.g-sheet').evaluate(el=>Number(el.dataset.px));
+   await pageForDrag.mouse.move(x+width/2,y+height/2);
+   await pageForDrag.mouse.down();
+   await pageForDrag.mouse.move(x+width/2+delta*step,y+height/2,{steps:5});
+   await pageForDrag.mouse.up();
+  }
+  const draggedDates=()=>page.evaluate(({id,succ})=>{
+   const a=gRows().find(r=>r.id===id),b=gRows().find(r=>r.id===succ);
+   return {start:a.start,end:a.end,duration:a.duration_days,successor:b.start,lag:TCWorkCalendar.links(b)[0].lag,message:G2.message};
+  },dragFixture);
+  const waitDate=async(start,end)=>page.waitForFunction(({id,start,end})=>{const row=gRows().find(r=>r.id===id);return row?.start===start&&(!end||row.end===end)&&!G2.busy&&document.querySelector('[data-bar="'+id+'"]')},{id:dragFixture.id,start,end},{timeout:3500});
+  await dragTo(page,dragFixture.id,2);
+  try{await waitDate(dragFixture.after)}catch(error){throw Error('Dropping on first nonworking day: '+JSON.stringify(await draggedDates()),{cause:error})}
+  const moved=await draggedDates();
+  assert.equal(moved.duration,dragFixture.duration);
+  assert.equal(moved.lag,0,'Successor dependency remains intact');
+  assert.equal(moved.successor,await page.evaluate(end=>TCWorkCalendar.next(gDate(gDay(end)+1),tcCalendarForWork(G2.work)),moved.end));
+  await dragTo(page,dragFixture.id,-1);
+  await waitDate(dragFixture.prior);
+  assert.equal((await draggedDates()).duration,2,'Backward drag preserves duration');
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.after);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.start);
+  await dragTo(page,dragFixture.id,1,'end');
+  await waitDate(dragFixture.start,dragFixture.after);
+  await dragTo(page,dragFixture.id,2,'start');
+  await waitDate(dragFixture.after,dragFixture.after);
+  assert.equal((await draggedDates()).duration,1,'Moving the start edge keeps the end fixed');
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.start,dragFixture.after);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.start,dragFixture.prior);
+  assert.equal((await draggedDates()).lag,0);
+  assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),referencesBeforeDrag,'Dragging preserves approved references');
+  console.log('PASS Gantt pointer: nonworking day, duration, linked successor and undo');
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

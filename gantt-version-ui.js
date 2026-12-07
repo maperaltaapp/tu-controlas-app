@@ -3,7 +3,7 @@
 'use strict';
 const M=TCGanttVersions,$=id=>document.getElementById(id),uid=()=>session?.user?.id,copy=x=>structuredClone(x);
 let state=null,loading=0,barGesture=null;
-document.addEventListener('touchstart',event=>{if(event.touches.length<2||!barGesture)return;barGesture.cancelled=true;barGesture.element.style.transform='';barGesture.element.style.width=barGesture.width;barGesture.element.onpointermove=null;barGesture.element.onpointerup=null;barGesture=null},true);
+document.addEventListener('touchstart',event=>{if(event.touches.length<2||!barGesture)return;barGesture.cancelled=true;barGesture.element.style.transform='';barGesture.element.style.width=barGesture.width;barGesture.element.onpointermove=null;barGesture.element.onpointerup=null;barGesture.element.onpointercancel=null;barGesture=null},true);
 function context(){const key=uid()+':'+G2.work;if(state?.key!==key){let pref={};try{pref=JSON.parse(localStorage.getItem('tc_gantt_compare_'+key))||{}}catch{}state={key,kind:'updated',selected:null,legacy:[],proposals:[],costs:[],loaded:false,contractual:true,planned:true,contractId:null,planId:null,undo:[],redo:[],revision:null};for(const k of ['contractual','planned'])if(typeof pref[k]==='boolean')state[k]=pref[k];for(const k of ['contractId','planId'])if(typeof pref[k]==='string')state[k]=pref[k];}return state}
 function remember(){const s=context();try{localStorage.setItem('tc_gantt_compare_'+s.key,JSON.stringify({contractual:s.contractual,planned:s.planned,contractId:s.contractId,planId:s.planId}))}catch{}}
 function versions(){const s=context(),plan=planOf(G2.work);if(s.cachedPlan!==plan||s.cachedLegacy!==s.legacy||s.cachedProposals!==s.proposals){s.cachedPlan=plan;s.cachedLegacy=s.legacy;s.cachedProposals=s.proposals;s.versions=[...M.refs(plan,s.legacy),...s.proposals]}return s.versions}
@@ -83,7 +83,54 @@ gNew=function(){if(!editable())return;const s=context(),work=G2.work,epoch=sessi
  form.onsubmit=async e=>{e.preventDefault();if(state!==s||sessionEpoch!==epoch||G2.work!==work||s.kind!==kind||s.selected!==selectedVersion)return;try{if(planOf(work).revision!==revision)throw Error('La planificación cambió. Vuelve a abrir la actividad.');const milestone=$('gvMilestone').checked,duration=milestone?0:Number($('gvDuration').value),start=TCWorkCalendar.next(calendar.anchor,calendar);if(!Number.isInteger(duration)||duration<(milestone?0:1)||duration>3660)throw Error('Duración no válida.');if(milestone&&!eligible.some(p=>!p.milestone))throw Error('Añade primero una actividad.');const created={id:crypto.randomUUID(),name:$('gvName').value.trim(),start,end:TCWorkCalendar.add(start,Math.max(0,duration-1),calendar),milestone,duration_days:duration,calendar_anchor:!$('gvPre').value,weight:0,observations:[],economic_observations:[],budget:null,activity_status:'pending',request_status:'pending'};let next=M.insert(rows,created,{predecessor:$('gvPre').value||null,successor:$('gvNext').value||null,position:$('gvPosition').value||null,parent:$('gvParent').value||null,lag:Number($('gvLag').value),type:$('gvLinkType').value});next=M.durationWeights(next,TCWorkCalendar,calendar);next=TCWorkCalendar.schedule(ElitePlanning.derive(next),calendar,ElitePlanning);if(rows.some(p=>p.weight_source==='manual')||TCGantt.leaves(rows).some(p=>!p.milestone&&!p.weight_source)){const leaves=TCGantt.leaves(next).filter(p=>!p.milestone),old=leaves.filter(p=>p.id!==created.id),sum=old.reduce((n,p)=>n+Number(rows.find(r=>r.id===p.id)?.weight||0),0),share=leaves.length===1?100:100/leaves.length;for(const p of leaves){p.weight=p.id===created.id?share:sum?Number(rows.find(r=>r.id===p.id)?.weight||0)/sum*(100-share):(100-share)/old.length;p.weight_source='manual'}}else next=M.durationWeights(next,TCWorkCalendar,calendar);next=ElitePlanning.derive(next);if(await gCommit(next,{reschedule:false,reason:$('gvCapacityReason').value.trim()}))closeTaskDialog();else{$('gvNewError').textContent=G2.message;if(/capacidad|disponibilidad|CAPACITY_CONFLICT/i.test(G2.message))$('gvCapacityRow').hidden=false}}catch(error){if(form.isConnected)$('gvNewError').textContent=error.message}};
 };
 // Dragging is explicit: select a bar first. Unselected touch gestures keep scrolling.
-gDrag=function(e,element){if(G2.busy||!editable()||G2.selected!==element.dataset.bar||e.button!==0)return;const work=G2.work,epoch=sessionEpoch,s=context(),kind=s.kind,version=s.selected,revision=planOf(work).revision,id=element.dataset.bar,original=gRows().find(p=>p.id===id);if(!original||TCGantt.isGroup(gRows(),original))return;if(isUpdated()&&(original.actual_end||original.activity_status==='done')){gMessage('Reabre la actividad antes de cambiar sus fechas.',true);return}const rows=copy(gRows()),calendar=tcCalendarForWork(work),edge=e.target.dataset.edge,x=e.clientX,px=Number(document.querySelector('.g-sheet').dataset.px);let delta=0;const gesture={element,width:element.style.width,cancelled:false};barGesture=gesture;element.setPointerCapture(e.pointerId);e.preventDefault();element.onpointermove=event=>{if(event.pointerId!==e.pointerId||gesture.cancelled)return;delta=Math.round((event.clientX-x)/px);element.style.transform='translateX('+(edge==='end'?0:delta*px)+'px)';if(edge)element.style.width=Math.max(6,(gDay(original.end)-gDay(original.start)+1+(edge==='end'?delta:-delta))*px)+'px'};element.onpointercancel=()=>{barGesture=null;gesture.cancelled=true;element.onpointermove=null;element.onpointerup=null;gRender()};element.onpointerup=async event=>{if(event.pointerId!==e.pointerId)return;barGesture=null;element.onpointermove=null;element.onpointerup=null;if(gesture.cancelled)return;if(!delta){gRender();return}if(state!==s||G2.work!==work||sessionEpoch!==epoch||s.kind!==kind||s.selected!==version||planOf(work).revision!==revision){gRender();return}try{const row=rows.find(p=>p.id===id);if(edge==='end')row.duration_days=TCWorkCalendar.count(row.start,gDate(gDay(row.end)+delta),calendar);else{const end=row.end,duration=TCWorkCalendar.duration(row,calendar);TCWorkCalendar.moveStart(rows,row,gDate(gDay(row.start)+delta),calendar);row.duration_days=edge==='start'?TCWorkCalendar.count(row.start,end,calendar):duration;if(!edge)row.end=TCWorkCalendar.add(row.start,Math.max(0,duration-1),calendar)}await gCommit(rows,{reviewActivity:id})}catch(error){gMessage(error.message,true);gRender()}}};
+function barPlacement(row,edge,delta,calendar){
+ if(!delta)return null;
+ const C=TCWorkCalendar,step=Math.sign(delta);
+ let day=gDay(edge==='end'?row.end:row.start)+delta,target=gDate(day);
+ for(let i=0;!C.working(target,calendar);i++){
+  if(i>=3660)throw Error('No hay días laborables disponibles.');
+  target=gDate(day+=step);
+ }
+ const start=edge==='end'?row.start:target;
+ const end=edge==='start'?row.end:edge==='end'?target:C.add(start,Math.max(0,C.duration(row,calendar)-1),calendar);
+ if(start>end)throw Error('El inicio no puede ser posterior al fin.');
+ return target===(edge==='end'?row.end:row.start)?null:{start,end};
+}
+gDrag=function(e,element){
+ if(G2.busy||!editable()||G2.selected!==element.dataset.bar||e.button!==0||barGesture)return;
+ const work=G2.work,epoch=sessionEpoch,s=context(),kind=s.kind,version=s.selected,revision=planOf(work).revision,id=element.dataset.bar,original=gRows().find(p=>p.id===id);
+ if(!original||TCGantt.isGroup(gRows(),original))return;
+ if(isUpdated()&&(original.actual_end||original.activity_status==='done')){gMessage('Reabre la actividad antes de cambiar sus fechas.',true);return}
+ const rows=copy(gRows()),calendar=tcCalendarForWork(work),edge=e.target.dataset.edge,x=e.clientX,px=Number(document.querySelector('.g-sheet').dataset.px);
+ const gesture={element,width:element.style.width,cancelled:false};
+ let delta=null,placement=null,placementError=null;
+ const update=event=>{
+  const days=Math.round((event.clientX-x)/px);
+  if(days===delta)return;
+  delta=days;placement=null;placementError=null;
+  try{placement=barPlacement(original,edge,days,calendar)}catch(error){placementError=error}
+  element.style.transform=placement?'translateX('+((gDay(placement.start)-gDay(original.start))*px)+'px)':'';
+  element.style.width=placement&&!original.milestone?Math.max(8,(gDay(placement.end)-gDay(placement.start)+1)*px)+'px':gesture.width;
+ };
+ barGesture=gesture;element.setPointerCapture(e.pointerId);e.preventDefault();
+ const finish=()=>{barGesture=null;element.onpointermove=null;element.onpointerup=null;element.onpointercancel=null};
+ element.onpointermove=event=>{if(event.pointerId===e.pointerId&&!gesture.cancelled)update(event)};
+ element.onpointercancel=event=>{if(event.pointerId!==e.pointerId)return;finish();gesture.cancelled=true;gRender()};
+ element.onpointerup=async event=>{
+  if(event.pointerId!==e.pointerId)return;
+  finish();if(gesture.cancelled)return;
+  if(state!==s||G2.work!==work||sessionEpoch!==epoch||s.kind!==kind||s.selected!==version||planOf(work).revision!==revision||G2.busy||mode!=='gantts'){if(mode==='gantts')gRender();return}
+  update(event);
+  if(!placement){if(placementError)gMessage(placementError.message,true);gRender();return}
+  try{
+   const row=rows.find(p=>p.id===id);
+   if(edge!=='end')TCWorkCalendar.moveStart(rows,row,placement.start,calendar);
+   row.end=placement.end;
+   row.duration_days=original.milestone?0:TCWorkCalendar.count(placement.start,placement.end,calendar);
+   await gCommit(rows,{reviewActivity:id});
+  }catch(error){gMessage(error.message,true);gRender()}
+ };
+};
 
 const renderFold=gRender;gRender=function(){renderFold();if(mode!=='gantts')return;const s=context();s.folded??=new Set();const rows=gRows(),hidden=new Set();for(const id of s.folded)for(const child of TCGantt.subtree(rows,id))if(child!==id)hidden.add(child);for(const row of rows){const host=document.querySelector('.g-grid-row[data-row="'+row.id+'"]');if(!host)continue;host.hidden=hidden.has(row.id);if(TCGantt.isGroup(rows,row)){const fold=document.createElement('span');fold.className='gv-fold';fold.setAttribute('role','button');fold.tabIndex=0;fold.dataset.gvCollapse=row.id;fold.setAttribute('aria-label',(s.folded.has(row.id)?'Desplegar ':'Plegar ')+row.name);fold.setAttribute('aria-expanded',String(!s.folded.has(row.id)));fold.textContent=s.folded.has(row.id)?'▸':'▾';host.querySelector('.g-title-line')?.prepend(fold);const title=host.querySelector('.g-name b');if(title)title.textContent=title.textContent.replace(/^▾ /,'')}}gConnect()};
 function collapse(event){const button=event.target.closest?.('[data-gv-collapse]');if(!button)return;event.preventDefault();event.stopImmediatePropagation();const s=context(),id=button.dataset.gvCollapse;s.folded??=new Set();if(s.folded.has(id))s.folded.delete(id);else s.folded.add(id);gRender()}
