@@ -734,6 +734,38 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   await page.locator('#ecCompanyList').getByRole('button').filter({hasText:'Bomba estacionaria QA'}).click();
   assert.equal(await page.locator('#controlActivity').isVisible(),false);
+  await page.selectOption('#controlConcept','');
+  await sameNotice.getByText(/^Incidencias detectadas/).waitFor({timeout:4000});
+  assert.equal(await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).count(),0);
+  assert.equal((await storedAssignment()).concept_id,movedAssignment.concept_id,'Removing the concept is only a draft until saved');
+  await page.locator('#controlSave').click();
+  const sameAssignment=page.locator('[data-ec-assignment="'+movedAssignment.id+'"]');
+  await sameAssignment.getByText('Asignación general a obra',{exact:true}).waitFor();
+  const noConcept=await storedAssignment();
+  assert.equal(noConcept.id,movedAssignment.id);
+  assert.equal(noConcept.contractor_id,movedAssignment.contractor_id);
+  assert.equal(noConcept.concept_id,null);
+  assert.equal(noConcept.planned_quantity,null);
+  assert.equal(noConcept.planned_end,null);
+  assert(noConcept.incident_review.count>0);
+  assert.notEqual(noConcept.incident_review.fingerprint,movedAssignment.incident_review.fingerprint);
+  assert.equal(noConcept.incident_review.availability_count,undefined,'An assignment without a concept does not reserve a resource');
+
+  await page.locator('#closeTask').click();
+  await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
+  const sameChecklist=page.locator('[data-sheet-delete="'+movedAssignment.id+'"]').locator('xpath=ancestor::tr');
+  await sameChecklist.locator('.control-name').click();
+  await page.selectOption('#controlConcept',movedAssignment.concept_id);
+  await page.fill('#controlEnd',String(movedAssignment.planned_end).slice(0,10));
+  await page.fill('#controlQuantity',String(movedAssignment.planned_quantity));
+  await page.locator('#controlQuantity').press('Tab');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  await page.locator('#controlSave').click();
+  await sameChecklist.getByText('Bomba estacionaria QA',{exact:false}).waitFor();
+  assert.equal((await storedAssignment()).concept_id,movedAssignment.concept_id);
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);
+  await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await sameAssignment.click();
   await page.fill('#controlNotes','Anotado desde Control de Avance');
   await page.locator('#controlSave').click();
   await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
