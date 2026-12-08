@@ -227,7 +227,7 @@ function cells(row,col,providers){
  if(key==='completed_at'){
   return `<label class="control-cell tc-completion control-${value?'done':'pending'}"><input type="checkbox" aria-label="Completar ${E(row.title)}" ${value?'checked':''} onchange="tcSheetCell('${id}','${key}',this.checked)"><span>${value?'Completado':'Pendiente'}</span></label>`;
  }
- return `<input class="tc-sheet-field" aria-label="${E(col.label)} · ${E(row.title||row.name)}" type="${['due_date','entry_date'].includes(key)?'date':'text'}" value="${E(value||'')}" placeholder="—" maxlength="${key==='notes'?5000:custom?2000:240}" onchange="tcSheetCell('${id}','${key}',this.value)">`;
+ return `<input class="tc-sheet-field" aria-label="${E(col.label)} · ${E(row.title||row.name)}" type="${['due_date','entry_date'].includes(key)?'date':'text'}" value="${E(value||'')}" placeholder="—" maxlength="${key==='notes'?5000:custom?2000:240}" onchange="tcSheetCell('${id}','${key}',this.value,this)">`;
 }
 function sheetMatrix(rows,cfg,providers){
  const cols=cfg.columns,widths=cols.map(c=>columnWidth(c.id,cfg));
@@ -258,7 +258,7 @@ renderChecklist=function(){
  document.querySelectorAll('[data-found-work]').forEach(b=>b.onclick=()=>{query='';openChecklist(null,b.dataset.foundWork,supplier)});document.querySelectorAll('[data-column-menu]').forEach(b=>b.onclick=()=>tcSheetColumn(b.dataset.columnMenu));document.querySelectorAll('[data-sheet-delete]').forEach(b=>b.onclick=()=>removeRow(b.dataset.sheetDelete));$('sheetAddRow').onclick=()=>providers?editWorkContractor():addRow();bindTable(cfg,left,top);
 };
 async function writeRow(row,payload,providers,c){const table=providers?'elite_work_contractors':'elite_work_checklist_items',rows=await eliteRequest('/rest/v1/'+table+'?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});if(!live(c))return;if(rows?.length!==1)throw Error('La fila cambió en otro dispositivo. Actualiza antes de guardar.');if(providers)WORK_CONTRACTORS=WORK_CONTRACTORS.map(x=>x.id===row.id?rows[0]:x);else CHECKLIST_ITEMS=CHECKLIST_ITEMS.map(x=>x.id===row.id?rows[0]:x);renderChecklist()}
-root.tcSheetCell=async(id,key,value)=>{if(busy)return;const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId);if(!row)return;const c=ctx();
+root.tcSheetCell=async(id,key,value,field=null)=>{if(busy)return;const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId);if(!row)return;const c=ctx();
  // A date on a resource assignment changes its reservation. Keep the inline
  // proposal, but confirm it through the same review as Control de Avance.
  if(providers&&key==='entry_date'&&row.concept_id){
@@ -267,7 +267,19 @@ root.tcSheetCell=async(id,key,value)=>{if(busy)return;const providers=checkSecti
   editWorkContractor(row.id,null,{draft:{workId:row.work_id,companyId:row.contractor_id,activityId:row.activity_id||'',conceptId:row.concept_id,entry:value,end:String(row.planned_end||'').slice(0,10),quantity:row.planned_quantity??'',notes:row.notes||''}});
   return;
  }
- busy=true;lockSheet(true);try{if(key==='title'&&!value.trim())throw Error('El elemento necesita nombre.');if(key==='completed_at')await writeRow(row,{completed_at:value?new Date().toISOString():null},false,c);else if(key.startsWith('col_'))await writeRow(row,{cell_values:{...row.cell_values,[key]:String(value)}},providers,c);else if(['title','notes','due_date','entry_date'].includes(key))await writeRow(row,{[key]:value||(['due_date','entry_date'].includes(key)?null:'')},providers,c)}catch(e){if(live(c)){renderChecklist();sheetError(e.message)}}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}};
+ busy=true;lockSheet(true);try{if(key==='title'&&!value.trim())throw Error('El elemento necesita nombre.');if(key==='completed_at')await writeRow(row,{completed_at:value?new Date().toISOString():null},false,c);else if(key.startsWith('col_'))await writeRow(row,{cell_values:{...row.cell_values,[key]:String(value)}},providers,c);else if(['title','notes','due_date','entry_date'].includes(key))await writeRow(row,{[key]:value||(['due_date','entry_date'].includes(key)?null:'')},providers,c)}catch(e){
+  if(live(c)){
+   if(!providers&&field?.isConnected&&field.type==='text'&&(['title','notes'].includes(key)||key.startsWith('col_'))){
+    // Leave the typed value in its cell. A manual retry uses the same guarded save.
+    field.setAttribute('aria-invalid','true');
+    sheetError('Sin guardar. '+e.message);
+    const status=$('sheetSaveStatus'),retry=document.createElement('button');
+    retry.id='sheetRetryCell';retry.type='button';retry.className='light';retry.textContent='Reintentar';
+    retry.onclick=()=>live(c)&&field.isConnected?root.tcSheetCell(id,key,field.value,field):undefined;
+    status?.append(' ',retry);
+   }else{renderChecklist();sheetError(e.message)}
+  }
+ }finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}};
 async function addRow(){if(busy)return;const c=ctx();busy=true;lockSheet(true);try{const result=await eliteRequest('/rest/v1/elite_work_checklist_items',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:c.work,section:c.section,title:'Nuevo elemento',position:itemsPosition(c.work,c.section)})});if(!live(c))return;if(result?.length!==1)throw Error('No se confirmó la fila.');CHECKLIST_ITEMS.push(result[0]);renderChecklist();document.querySelector('.tc-sheet-table tbody tr:last-child input')?.focus()}catch(e){if(live(c))sheetError(e.message)}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}}
 async function removeRow(id){
  if(busy)return;
