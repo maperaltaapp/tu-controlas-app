@@ -55,6 +55,31 @@ function csvRows(text){
  for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quote&&text[i+1]==='"'){current+='"';i++}else quote=!quote;}else if(ch===delimiter&&!quote){row.push(current);current=''}else if((ch==='\n'||ch==='\r')&&!quote){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(current);if(row.some(x=>clean(x)))rows.push(row);row=[];current='';if(rows.length>MAX_ROWS+25)break}else current+=ch}
  row.push(current);if(row.some(x=>clean(x)))rows.push(row);return rows;
 }
+// Financial imports must never reinterpret bad quotes or return a partial file.
+// The company importer keeps its existing reader and compatibility behavior.
+function costCsvRows(text){
+ text=text.replace(/^\uFEFF/,'');const delimiter=csvDelimiter(text),rows=[];
+ const max=MAX_ROWS+25,tooMany=()=>Error('El archivo supera '+max+' filas con datos. Divídelo antes de importar.');
+ const invalid=()=>Error('El CSV tiene comillas mal cerradas o fuera de sitio. Corrige el archivo y vuelve a importarlo.');
+ let row=[],value='',quoted=false,closed=false;
+ const pushValue=()=>{row.push(value);value='';closed=false};
+ const pushRow=()=>{pushValue();if(row.some(x=>clean(x))){if(rows.length===max)throw tooMany();rows.push(row)}row=[]};
+ for(let i=0;i<text.length;i++){
+  const ch=text[i];
+  if(quoted){
+   if(ch==='"'&&text[i+1]==='"'){value+='"';i++}
+   else if(ch==='"'){quoted=false;closed=true}
+   else value+=ch;
+  }else if(ch===delimiter)pushValue();
+  else if(ch==='\r'||ch==='\n'){pushRow();if(ch==='\r'&&text[i+1]==='\n')i++}
+  else if(closed){if(ch!==' '&&ch!=='\t')throw invalid()}
+  else if(ch==='"'){if(value.trim())throw invalid();value='';quoted=true}
+  else value+=ch;
+ }
+ if(quoted)throw invalid();
+ pushRow();
+ return rows;
+}
 async function zipEntries(buffer){
  const view=new DataView(buffer),bytes=new Uint8Array(buffer),decode=new TextDecoder();
  let end=-1;for(let n=bytes.length-22;n>=Math.max(0,bytes.length-65557);n--)if(view.getUint32(n,true)===0x06054b50){end=n;break}
@@ -221,7 +246,7 @@ async function pdfRows(file,columns=false){
 async function read(file,kind='budget',names=[],consent=false){
  if(!file||file.size>MAX_BYTES)throw Error('Archivo no válido o mayor de 8 MB.');
  const name=file.name.toLowerCase();let rows;
- if(name.endsWith('.csv')||name.endsWith('.tsv')||name.endsWith('.txt'))rows=csvRows(await file.text());
+ if(name.endsWith('.csv')||name.endsWith('.tsv')||name.endsWith('.txt'))rows=costCsvRows(await file.text());
  else if(name.endsWith('.xlsx'))rows=await xlsxRows(await file.arrayBuffer(),DOMParser);
  else if(name.endsWith('.pdf')){if(!consent)throw Error('Para interpretar PDF debes autorizar la carga de PDF.js desde cdnjs. El archivo se procesa en el navegador, no se almacena.');rows=await pdfRows(file);}
  else throw Error('Formatos admitidos: PDF con texto, CSV y XLSX. Guarda XLS como XLSX o CSV.');
@@ -232,7 +257,7 @@ async function read(file,kind='budget',names=[],consent=false){
 async function readTables(file,consent=false){
  if(!file||file.size>MAX_BYTES)throw Error('Archivo no válido o mayor de 8 MB.');
  const filename=file.name.toLowerCase();
- if(/\.(csv|tsv|txt)$/.test(filename))return [{label:file.name,rows:csvRows(await file.text())}];
+ if(/\.(csv|tsv|txt)$/.test(filename))return [{label:file.name,rows:costCsvRows(await file.text())}];
  if(filename.endsWith('.xlsx')){
   const entries=await zipEntries(await file.arrayBuffer());
   return workbookSheets(entries,DOMParser).map(sheet=>({label:sheet.label,rows:rowsFromSheet(entries,sheet.id,DOMParser,{skipFormulas:true,typedNumbers:true})}));
