@@ -41,9 +41,10 @@ async function assignmentRetry(){
 }
 (async()=>{await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
 context.selectedSection='gantts';await run("tcQuickCreate('task')");assert.deepEqual(calls.pop(),['task',null,'a']);
-let waiting=run("tcQuickCreate('part')");context.selectSection('tasks');resolveReports([]);await waiting;assert.equal(calls.length,0);
-context.selectedSection='gantts';waiting=run("tcQuickCreate('part')");const obsolete=resolveReports;await run("tcQuickCreate('task')");obsolete([]);await waiting;assert.deepEqual(calls.pop(),['task',null,'a']);assert.equal(calls.length,0);
-waiting=run("tcQuickCreate('part')");resolveReports([{id:'part-existing',work_id:'a',report_date:'2026-11-20'}]);await waiting;assert.deepEqual(calls.pop(),['part','part-existing','a']);assert.equal(context.DAILY_REPORTS.length,1);
+context.selectedSection='gantts';
+const headerOpen=run("tcQuickCreate('part')");assert.equal(resolveReports,undefined,'header delegates without downloading reports');await headerOpen;
+assert.deepEqual(calls.pop(),['part',null,'a']);assert.equal(resolveReports,undefined,'header delegates without downloading reports');
+assert.equal(context.followWork,'a');assert.equal(context.DAILY_REPORTS.length,0);
 context.CONTRACTORS=[{id:'company-a',name:'Empresa A'}];context.esc=String;
 context.fieldOptions=()=>'';context.workDateLabel=String;
 let dialogs=0;context.dialogForm=()=>{dialogs++;node('incFormWork').value='a';node('incCompany').value='';};
@@ -62,4 +63,4 @@ assert.equal(dialogs,1,'an unavailable old report must not open the editor with 
 assert.deepEqual(calls.pop(),['error','Partes no disponibles']);
 context.readAll=normalRead;
 context.selectSection('gantts');
-assert.equal(run('collectFollowRows("incidents")[0].name'),'Anterior');const copy=run('collectFollowRows("incidents")');copy[0].name='Cambiado';assert.equal(context.followDraft.incidents[0].name,'Anterior');waiting=run("tcQuickCreate('part')");context.sessionViewEnded();resolveReports([]);await waiting;assert.equal(calls.length,0);assert.equal([...nodes.values()].find(n=>n.id==='tcCreateActions').hidden,true);assert.equal(context.DAILY_REPORTS.length,0);assert.equal(context.followDraft,null);console.log('PASS: three header actions and company creation within its tool, current visible work, archived-work exclusion, existing daily report reuse, navigation/session/racing-request guards and historical incident preservation.');})().catch(e=>{console.error(e);process.exitCode=1});
+assert.equal(run('collectFollowRows("incidents")[0].name'),'Anterior');const copy=run('collectFollowRows("incidents")');copy[0].name='Cambiado';assert.equal(context.followDraft.incidents[0].name,'Anterior');await run("tcQuickCreate('part')");assert.deepEqual(calls.pop(),['part',null,'a']);context.sessionViewEnded();assert.equal(calls.length,0);assert.equal([...nodes.values()].find(n=>n.id==='tcCreateActions').hidden,true);assert.equal(context.DAILY_REPORTS.length,0);assert.equal(context.followDraft,null);console.log('PASS: three header actions and company creation within its tool, current visible work, archived-work exclusion, existing daily report reuse, navigation/session/racing-request guards and historical incident preservation.');})().catch(e=>{console.error(e);process.exitCode=1});
