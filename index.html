@@ -1257,6 +1257,10 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
  const review=tcCompanyAssignmentNotice(provider,id?c.contractor_id:null,{changed:assignmentChanged,target:()=>JSON.stringify([workField?.value||c.work_id||'',activity.value,concept.value,entry.value,end.value,quantity.value]),related:[workField,activity,concept,entry,end,quantity],resource:()=>({id,concept:concept.value,from:entry.value,to:end.value})});
  const saveAssignment=tcNewAssignmentSaver({
   current:live,previous:id?c:null,
+  onConfirmed:row=>{
+   if(live()&&row?.id=== (id||newId)&&row.work_id&&row.updated_at&&!row.unlinked_at)
+    WORK_CONTRACTORS=WORK_CONTRACTORS.filter(item=>item.id!==row.id).concat(row);
+  },
   read:data=>readAll('elite_work_contractors','id=eq.'+encodeURIComponent(data.id)+'&work_id=eq.'+encodeURIComponent(data.work_id)),
   write:async data=>{
    const checked=await review();if(!checked.ok||!live())return false;
@@ -1274,13 +1278,18 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
   try{
    if(await action()===false||!live())return;
    closeTaskDialog();
-   if(onSaved)await onSaved();else await refreshControls();
+   try{
+    if(onSaved)await onSaved();else await refreshControls();
+   }catch(error){
+    if(session?.user?.id===owner&&sessionEpoch===epoch)statusMessage('Cambio guardado. No se pudo actualizar la lista.',true);
+    return;
+   }
    if(session?.user?.id===owner&&sessionEpoch===epoch)statusMessage('Control guardado.');
   }catch(e){if(live())$('controlFormError').textContent=e.message}
   finally{if(live()){button.disabled=false;editable.forEach(field=>field.disabled=false)}}
  };
  $('controlRowForm').onsubmit=e=>{e.preventDefault();act(async()=>{const contractor_id=$('controlProvider').value,p=CONTRACTORS.find(p=>p.id===contractor_id);if(!p)throw Error('Selecciona una empresa del registro.');const data={contractor_id,name:p.name,scope:p.trade||'',kind:p.kind,entry_date:entry.value||null,notes:$('controlNotes').value,activity_id:activity.value||null,concept_id:concept.value||null,planned_quantity:concept.value&&quantity.value?Number(quantity.value):null,planned_end:concept.value&&end.value?end.value:null};if(data.planned_end&&(!data.entry_date||data.planned_end<data.entry_date))throw Error('Indica una entrada prevista anterior o igual al fin.');data.id=id||newId;data.work_id=id?c.work_id:$('controlRowWork').value;if(!data.work_id)throw Error('Elige la obra.');return saveAssignment(data);})};
- if(id)$('controlDelete').onclick=()=>{if(confirmUnlinkAssignment())act(()=>unlinkWorkAssignment(c))};
+ if(id)$('controlDelete').onclick=()=>{if(confirmUnlinkAssignment())act(async()=>{await unlinkWorkAssignment(c);if(live())WORK_CONTRACTORS=WORK_CONTRACTORS.filter(item=>item.id!==c.id)})};
 };
 
 function laborUnits(row){return row.pricing==='units'?{...row}:{...row,pricing:'units',quantity:row.quantity==null&&row.duration==null?null:Number(row.quantity)*Number(row.duration),legacy_operatives:row.quantity}}
@@ -1616,4 +1625,4 @@ $('enter').onclick=login;$('logout').onclick=logoutElite;initAccountRecovery();d
 </script><script src="interaction-refinement.js?v=1973a867a21e"></script><script src="work-dashboard.js?v=f32ae61d295d"></script><script src="gantt-contract-pdf.js"></script><script src="gantt-workbench.js?v=7c6ae4cf5ce0"></script><script src="gantt-calendar.js?v=5797740c0d0d"></script>
 <script src="gantt-dependencies.js?v=20261203b"></script>
 <script src="gantt-print.js?v=f72a68488f76"></script>
-<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=9ebfb6eed42f"></script><script src="report-history.js?v=779c819ade07"></script><script src="daily-report.js?v=65864b315b3c"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=e2aeeead338b"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=e35c465fa675"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=ff1f97188f55"></script><script src="cost-sheet-ui.js?v=d926ee1aed68"></script><script src="economic-margin.js?v=e3c6e6ed6291"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7603048299c0"></script><script src="economic-v1.js?v=869d2741b2f0"></script><script src="final-package.js?v=19764e7bf386"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=51fb1dafe035"></script><script src="gantt-version-ui.js?v=90605023d804"></script></body></html>
+<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=3403c37e5272"></script><script src="report-history.js?v=779c819ade07"></script><script src="daily-report.js?v=65864b315b3c"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=e2aeeead338b"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=e35c465fa675"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=ff1f97188f55"></script><script src="cost-sheet-ui.js?v=d926ee1aed68"></script><script src="economic-margin.js?v=e3c6e6ed6291"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7603048299c0"></script><script src="economic-v1.js?v=869d2741b2f0"></script><script src="final-package.js?v=19764e7bf386"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=51fb1dafe035"></script><script src="gantt-version-ui.js?v=90605023d804"></script></body></html>

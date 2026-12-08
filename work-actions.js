@@ -250,7 +250,7 @@ root.tcPlanAssignmentReview=async function(payload,previous){
 };
 // Confirm the exact original write after a response is lost. No second write
 // is sent unless the stable ID has been checked and is absent or at its original revision.
-root.tcNewAssignmentSaver=function({current,read,write,previous=null}){
+root.tcNewAssignmentSaver=function({current,read,write,previous=null,onConfirmed=()=>{}}){
  let pending=false;
  const identity=['id','work_id','contractor_id','concept_id','activity_id'];
  const textFields=['name','scope','kind','notes'];
@@ -279,12 +279,12 @@ root.tcNewAssignmentSaver=function({current,read,write,previous=null}){
   if(!current())return false;
   if(pending){
    const rows=await read(requested);if(!current())return false;
-   if(checked(rows,requested))return true;
+   if(checked(rows,requested)){onConfirmed(rows[0]);return true;}
   }
   try{
    const result=await write(requested);
    if(!current()||result===false)return false;
-   if(result?.length===1&&result[0].id===requested.id)return true;
+   if(result?.length===1&&result[0].id===requested.id){onConfirmed(result[0]);return true;}
    throw Error('No se pudo confirmar la asignación. Reintenta.');
   }catch(error){
    if(!current())return false;
@@ -292,7 +292,7 @@ root.tcNewAssignmentSaver=function({current,read,write,previous=null}){
    pending=true;
    let rows;try{rows=await read(requested)}catch{if(!current())return false;throw error}
    if(!current())return false;
-   if(checked(rows,requested))return true;
+   if(checked(rows,requested)){onConfirmed(rows[0]);return true;}
    throw error;
   }
  };
