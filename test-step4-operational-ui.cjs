@@ -98,6 +98,8 @@ const incidentSubmit=()=>browserNode('incForm').onsubmit({preventDefault(){}});
  reportCtx.session={user:{id:'owner-B'},access_token:'B'};readGate.resolve([]);
  await retry;assert.equal(reportState.writes,1);assert.equal(reportState.closed,0);assert.equal(reportState.opened,0);
 
+ // A general incident does not need any report lookup.
+ incidentReads=[];await incidentCtx.tcEditIncident();assert.deepEqual(incidentReads,[]);
  // Incidents can only reference a daily report belonging to the selected work.
  await incidentCtx.tcEditIncident(null,'work-a');setIncident('part-b');
  await incidentSubmit();

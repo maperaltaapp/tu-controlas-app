@@ -74,10 +74,11 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  if(id&&!old)return;
  const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration,nav=navigationGeneration;
  const current=()=>!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;
- const previousDialog=$('taskDialog');
- let reports=[],reportsUnavailable=false;
+ const previousDialog=$('taskDialog'),initialWork=old?.work_id||workId||'';
+ const reportsFor=work=>readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(work)+'&order=report_date.desc,id.asc','id,work_id,report_date');
+ let reports=[],reportsUnavailable=false,reportsLoading=false,reportSequence=0;
  try{
-  reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');
+  if(initialWork)reports=await reportsFor(initialWork);
  }catch(error){
   if(!current()||$('taskDialog')!==previousDialog)return;
   // A report is optional, but never silently remove an existing link.
@@ -124,9 +125,25 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   const work=$('incFormWork').value;
   $('incReportField').hidden=!work;
   const report=$('incReport');
-  report.disabled=reportsUnavailable;
+  report.disabled=reportsLoading||reportsUnavailable;
+  if(reportsLoading){report.innerHTML='<option value="">Cargando partes…</option>';return}
   if(reportsUnavailable){report.innerHTML='<option value="">No se pudieron cargar los partes</option>';return}
   report.innerHTML='<option value="">Sin parte vinculado</option>'+reports.filter(r=>r.work_id===work).map(r=>`<option value="${r.id}" ${r.id===value?'selected':''}>${workDateLabel(r.report_date)}</option>`).join('');
+ }
+ async function loadReportOptions(){
+  const work=$('incFormWork').value,sequence=++reportSequence;
+  const sameWork=()=>active()&&sequence===reportSequence&&$('incFormWork').value===work;
+  reports=[];reportsUnavailable=false;reportsLoading=!!work;reportOptions(null);
+  if(!work)return;
+  try{
+   const rows=await reportsFor(work);
+   if(!sameWork())return;
+   reports=rows;
+  }catch(error){if(!sameWork())return;reportsUnavailable=true;}
+  if(sameWork()){
+   reportsLoading=false;
+   reportOptions(work===old?.work_id?old.report_id:null);
+  }
  }
  function activityOptions(selected){
   const work=$('incFormWork').value;
@@ -150,7 +167,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  $('incFormWork').onchange=()=>{
   activityChosen=false;
   refreshCompanyOptions();
-  reportOptions(null);
+  void loadReportOptions();
   const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
   activityOptions(candidate?.id);
   suggestCompany(candidate);
@@ -178,6 +195,9 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   if(!data.work_id&&!data.contractor_id){error.textContent='Selecciona una empresa o una obra.';return}
   if(data.work_id&&!works.some(w=>w.id===data.work_id)){error.textContent='Selecciona una obra disponible.';return}
   if(data.contractor_id&&!companies.some(c=>c.id===data.contractor_id)){error.textContent='Selecciona una empresa del registro.';return}
+  if(old?.report_id&&data.work_id===old.work_id&&(reportsLoading||reportsUnavailable)){
+   error.textContent='No se pudo comprobar el parte vinculado. Reabre la incidencia antes de guardar.';return;
+  }
   if(data.report_id&&!reports.some(r=>r.id===data.report_id&&r.work_id===data.work_id)){
    error.textContent='El parte vinculado no pertenece a esta obra. Actualiza la selección.';return;
   }
