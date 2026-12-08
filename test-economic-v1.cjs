@@ -1,5 +1,20 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const E=require('./economic-v1.js'),I=require('./economic-import.js');
+const marginForCurve=require('./economic-margin.js');
+{
+ const phase={id:'a',name:'QA',start:'2026-11-20',end:'2026-12-08'};
+ const oldCost={id:'historic',snapshot_type:'baseline',as_of:'2026-11-25',activity_costs:[{activity_id:'a',amount:94000}]};
+ const costs=[oldCost,{...oldCost,id:'replacement',as_of:'2026-12-02'}];
+ const legacy={baseline_at:'2026-11-30T23:30:00Z',baseline:[phase]};
+ assert.equal(E.costInitialReference(legacy,costs,'2026-11-30',marginForCurve),null,'Madrid approval was December 1');
+ assert.equal(E.costInitialReference(legacy,costs,'2026-12-01',marginForCurve).initial.id,'historic');
+ const v0={id:'v0',kind:'planned',version:0,status:'approved',approved_date:'2026-12-03',economic_id:'historic',phases:[phase]};
+ const exact={...legacy,baseline_at:'2026-11-25T10:00:00Z',reference_versions:[v0]};
+ assert.equal(E.costInitialReference(exact,costs,'2026-12-02',marginForCurve),null,'do not replace a future explicit V0 with a legacy copy');
+ assert.equal(E.costInitialReference(exact,costs,'2026-12-03',marginForCurve).initial.id,'historic');
+ assert.equal(E.costInitialReference({...legacy,baseline_at:'not a date'},costs,'2026-12-10',marginForCurve),null);
+}
+
 const d=E.example(),m=E.finance(d.plan,d.entries,d.date),chart=E.curve(d.plan,d.date);
 assert.equal(d.work.name,'Prueba');assert.equal(d.demo,true);
 assert.equal(E.physical(d.plan,d.date),57);

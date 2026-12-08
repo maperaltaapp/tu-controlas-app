@@ -1167,7 +1167,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const scopeWork=await page.evaluate(work=>{
    const live=planOf(work),old=live.reference_versions,originalPhases=live.phases,phases=TCCostMargin.leaves(live.phases);
    live.reference_versions=[0,1].map(version=>({id:'scope-test-'+version,kind:'planned',status:'approved',version,scope:'Alcance QA',approved_date:'2026-11-02',phases}));
-   return {old,originalPhases,ids:phases.map(p=>p.id)};
+   return {old,originalPhases,originalBaselineAt:live.baseline_at,ids:phases.map(p=>p.id)};
   },cutoffWork);
   const scopeRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
   let scenario='same';
@@ -1217,10 +1217,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const approvedCost=page.locator('#ecIndicators .ec-metric').filter({hasText:'Coste planificado de referencia (BAC)'}).locator('strong');
    await approvedCost.waitFor();
    assert.match(await approvedCost.innerText(),/^100\.000\s*€$/u);
+   await page.evaluate(work=>{
+    const live=planOf(work);
+    live.reference_versions[0].approved_date='2026-11-27';
+    live.baseline_at='2026-11-26T23:30:00Z';
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const costPanel=page.locator('.ec-cost');
+   assert.equal(await costPanel.locator('[data-cost-end="planned"]').count(),0,'The closing chart must not use a V0 approved after the cutoff');
+   assert.equal(await costPanel.locator('[data-cost-key="planned"] dd').innerText(),'Sin datos');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','A historical financial cutoff does not hide current measured progress');
+
 
   }finally{
    await page.unroute(scopeRoute);
-   await page.evaluate(({work,old,originalPhases})=>{const live=planOf(work);live.reference_versions=old;live.phases=originalPhases},{work:cutoffWork,old:scopeWork.old,originalPhases:scopeWork.originalPhases});
+   await page.evaluate(({work,old,originalPhases,originalBaselineAt})=>{const live=planOf(work);live.reference_versions=old;live.phases=originalPhases;live.baseline_at=originalBaselineAt},{work:cutoffWork,old:scopeWork.old,originalPhases:scopeWork.originalPhases,originalBaselineAt:scopeWork.originalBaselineAt});
   }
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
   assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
