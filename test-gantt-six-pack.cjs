@@ -13,6 +13,55 @@ assert.equal(api.chooseGanttWork(works,'old-customer','not-found',false).id,'wor
 assert.equal(api.chooseGanttWork([], 'work-a','work-b',true),null);
 assert.match(source,/preferenceOwner===owner\(\)\)/);
 
+// Match the prior calculation, including unfinished chains and legacy lag.
+function oldCritical(rows,day){
+ const final=rows.filter(p=>!p.is_group&&!rows.some(q=>q.parent_id===p.id)),seen=new Set(),order=[];
+ while(order.length<final.length){
+  const next=final.filter(p=>!seen.has(p.id)&&(p.depends_on||[]).every(id=>seen.has(id)));
+  if(!next.length)break;
+  for(const p of next){seen.add(p.id);order.push(p);}
+ }
+ const latest=new Map(),output=new Map(),finish=Math.max(0,...final.map(p=>day(p.end)));
+ for(const p of order.reverse()){
+  const following=final.filter(q=>q.depends_on?.includes(p.id));
+  const tail=following.length?Math.min(...following.map(q=>{
+   const predecessors=(q.depends_on||[]).map(id=>rows.find(r=>r.id===id)).filter(Boolean);
+   const lag=q.lag_days??(predecessors.length?Math.max(0,day(q.start)-Math.max(...predecessors.map(r=>day(r.end)))-1):0);
+   return latest.get(q.id)-1-lag;
+  })):finish;
+  const start=tail-(day(p.end)-day(p.start));
+  latest.set(p.id,start);output.set(p.id,Math.max(0,start-day(p.start)));
+ }
+ return output;
+}
+function generatedPlan(length,seed=1){
+ const rows=Array.from({length},(_,i)=>({id:'a'+i,start:i+100,end:i+100+(i%3),depends_on:i?[('a'+(i-1)),...(i>2&&i%7===0?['a'+(i-3)]:[])]:[],...(i%3===0?{lag_days:i%5-2}:{})}));
+ for(let i=length-1;i>0;i--){seed=(seed*1664525+1013904223)>>>0;const j=seed%(i+1);[rows[i],rows[j]]=[rows[j],rows[i]];}
+ return rows;
+}
+for(let seed=1;seed<=15;seed++){
+ const rows=generatedPlan(55,seed),orig=JSON.stringify(rows);
+ if(seed%3===0)rows.push({id:'group',is_group:true,start:999,end:999,depends_on:[]});
+ if(seed%5===0)rows.push({id:'missing',start:100,end:102,depends_on:['a0','not-found']});
+ assert.deepEqual(Array.from(api.criticalFloat(rows,Number),pair=>Array.from(pair)),Array.from(oldCritical(rows,Number)));
+ assert.equal(JSON.stringify(rows.slice(0,55)),orig);
+}
+const branches=[
+ {id:'root-a',start:100,end:102,depends_on:[]},
+ {id:'x',start:103,end:104,depends_on:['root-a']},
+ {id:'container',start:100,end:110,is_group:true},
+ {id:'root-b',parent_id:'container',start:101,end:102,depends_on:[]},
+ {id:'merge',start:105,end:109,depends_on:['x','root-b'],lag_days:-1},
+ {id:'cycle1',start:100,end:105,depends_on:['cycle2','root-a']},
+ {id:'cycle2',start:105,end:110,depends_on:['cycle1']}
+];
+assert.deepEqual(Array.from(api.criticalFloat(branches,Number),pair=>Array.from(pair)),Array.from(oldCritical(branches,Number)));
+const dense=generatedPlan(850),counter={reads:0};
+const optimized=api.criticalFloat(dense,n=>{counter.reads++;return n});
+assert.equal(optimized.size,850);
+assert(counter.reads<=1700,'each leaf date should be converted once');
+assert.deepEqual(Array.from(optimized,pair=>Array.from(pair)),Array.from(oldCritical(dense,Number)));
+
 // TC-012: weekly ticks start on Monday in UTC and cannot overlap 72px labels.
 const day=str=>Math.floor(Date.parse(str+'T00:00:00Z')/86400000);
 const date=n=>new Date(n*86400000).toISOString().slice(0,10);

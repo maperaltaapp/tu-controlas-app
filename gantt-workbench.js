@@ -3,7 +3,49 @@
 'use strict';
 const subtree=(rows,id)=>{const ids=new Set([id]);let changed=true;while(changed){changed=false;for(const r of rows)if(ids.has(r.parent_id)&&!ids.has(r.id)){ids.add(r.id);changed=true}}return ids};
 const isGroup=(rows,p)=>rows.some(r=>r.parent_id===p.id);
-const leaves=rows=>rows.filter(p=>!isGroup(rows,p)&&!p.is_group);
+function leaves(rows){
+ const parents=new Set(rows.map(row=>row.parent_id));
+ return rows.filter(row=>!row.is_group&&!parents.has(row.id));
+}
+function criticalFloat(rows,day){
+ const final=leaves(rows),entries=new Map(),rowById=new Map(),days=new Map();
+ const date=value=>{if(!days.has(value))days.set(value,day(value));return days.get(value);};
+ for(const row of rows)if(!rowById.has(row.id))rowById.set(row.id,row);
+ let finish=0;
+ final.forEach((row,index)=>{
+  const deps=[...new Set(row.depends_on||[])],end=date(row.end),start=date(row.start);
+  finish=Math.max(finish,end);
+  entries.set(row.id,{row,index,deps,end,start,outgoing:[],pending:deps.length,lag:row.lag_days});
+ });
+ for(const entry of entries.values()){
+  let last=-Infinity,found=false;
+  for(const id of entry.deps){
+   entries.get(id)?.outgoing.push(entry);
+   const predecessor=rowById.get(id);
+   if(entry.lag==null&&predecessor){found=true;last=Math.max(last,date(predecessor.end));}
+  }
+  if(entry.lag==null)entry.lag=found?Math.max(0,entry.start-last-1):0;
+ }
+ let layer=[...entries.values()].filter(entry=>entry.pending===0);
+ const order=[];
+ while(layer.length){
+  const next=[];
+  for(const entry of layer){
+   order.push(entry);
+   for(const successor of entry.outgoing)if(--successor.pending===0)next.push(successor);
+  }
+  layer=next.sort((a,b)=>a.index-b.index);
+ }
+ const result=new Map();
+ for(let i=order.length-1;i>=0;i--){
+  const entry=order[i];
+  let end=entry.outgoing.length?Infinity:finish;
+  for(const successor of entry.outgoing)end=Math.min(end,successor.latest-1-successor.lag);
+  entry.latest=end-(entry.end-entry.start);
+  result.set(entry.row.id,Math.max(0,entry.latest-entry.start));
+ }
+ return result;
+}
 const linkKind=(rows,p,task)=>isGroup(rows,p)||p.is_group?'group':!p.task_id?'unlinked':!task?'unavailable':'linked';
 function reorder(rows,id,targetId,after=false){const a=rows.find(r=>r.id===id),b=rows.find(r=>r.id===targetId);if(!a||!b||id===targetId||(a.parent_id||null)!==(b.parent_id||null))return rows;const moving=subtree(rows,id);if(moving.has(targetId))return rows;const other=subtree(rows,targetId),block=rows.filter(p=>moving.has(p.id)),rest=rows.filter(p=>!moving.has(p.id));let at=rest.findIndex(p=>p.id===targetId);if(after)at=Math.max(...rest.map((p,i)=>other.has(p.id)?i:-1))+1;rest.splice(at,0,...block);return rest}
 function removal(rows,id){const item=rows.find(p=>p.id===id);if(!item)throw Error('Actividad no encontrada.');const copy=structuredClone(rows),ids=subtree(rows,id),kids=copy.filter(p=>p.parent_id===id);if(item.parent_id&&copy.filter(p=>p.parent_id===item.parent_id).length===1&&!kids.length)throw Error('Es la última actividad de su contenedor. Elimina primero el contenedor para conservar sus actividades.');const next=copy.filter(p=>p.id!==id);for(const p of next){p.depends_on=(p.depends_on||[]).filter(x=>x!==id);if(p.dependency_links)p.dependency_links=p.dependency_links.filter(e=>e.id!==id);if(p.parent_id===id)p.parent_id=item.parent_id||null;if(ids.has(p.id))p.level=Math.max(1,Number(p.level||1)-1)}if(!kids.length&&!item.milestone){const final=leaves(next).filter(p=>!p.milestone),total=final.reduce((s,p)=>s+Number(p.weight||0),0);if(final.length){for(const p of final)p.weight=total?p.weight*100/total:100/final.length;final.at(-1).weight+=100-final.reduce((s,p)=>s+p.weight,0)}}return next}
@@ -58,7 +100,7 @@ function timelineOffset(day,viewportWidth,tableWidth,px,startDay){
 function chooseGanttWork(works,currentId,rememberedId,sameOwner){
  return (sameOwner?works.find(w=>w.id===currentId):null)||works.find(w=>w.id===rememberedId)||works[0]||null;
 }
-root.TCGantt={subtree,isGroup,leaves,reorder,removal,measurements,contractual,ticks,companyGroups,capacitySignature,lagForStart,timingSignature,preserveUnchangedLinks,linkKind,timelineAnchor,timelineOffset,chooseGanttWork};
+root.TCGantt={subtree,isGroup,leaves,criticalFloat,reorder,removal,measurements,contractual,ticks,companyGroups,capacitySignature,lagForStart,timingSignature,preserveUnchangedLinks,linkKind,timelineAnchor,timelineOffset,chooseGanttWork};
 if(typeof document==='undefined')return;
 const $g=id=>document.getElementById(id),owner=()=>session?.user?.id||session?.user_id||'anonymous',key=k=>'tc_gantt_'+owner()+'_'+k;
 const pref=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(key(k)))??fallback}catch{return fallback}},savePref=(k,value)=>localStorage.setItem(key(k),JSON.stringify(value));
@@ -108,7 +150,7 @@ gRender=function(){
  if(G2.selected)select(G2.selected);
 };
 // Leaves are topologically sorted before calculating float; containers never consume float.
-gCritical=function(rows){const final=leaves(rows),done=new Set(),order=[];while(order.length<final.length){const ready=final.filter(p=>!done.has(p.id)&&(p.depends_on||[]).every(id=>done.has(id)));if(!ready.length)break;for(const p of ready){order.push(p);done.add(p.id)}}const latest=new Map(),result=new Map(),finish=Math.max(0,...final.map(p=>gDay(p.end)));for(const p of order.reverse()){const next=final.filter(q=>q.depends_on?.includes(p.id)),end=next.length?Math.min(...next.map(q=>latest.get(q.id)-1-phaseLag(q,rows))):finish;latest.set(p.id,end-(gDay(p.end)-gDay(p.start)));result.set(p.id,Math.max(0,latest.get(p.id)-gDay(p.start)))}return result};
+gCritical=function(rows){return criticalFloat(rows,gDay)};
 root.tcWorkCompanyGroups=function(work,selected,date=null){
  const sameDay=value=>String(value).slice(0,10);
  const links=WORK_CONTRACTORS.filter(row=>row.work_id===work&&!row.unlinked_at&&(!date||
