@@ -114,6 +114,24 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.deepEqual(refreshed.sort(),checklistTables);
  assert.equal(run('CHECKLIST_ITEMS[0].notes'),'Dato de otro dispositivo');
  assert.equal(document.getElementById('sheetSaveStatus').textContent,'');
+ // An offline text edit stays available and can be explicitly retried once.
+ const inputAfterRefresh=document.querySelector('input[aria-label="Notas · Ensayo corregido"]');
+ assert(inputAfterRefresh);
+ inputAfterRefresh.value='Conservar mientras no hay conexión';
+ let editCalls=0;
+ ctx.eliteRequest=async (path,options)=>{
+  editCalls++;assert(path.includes('updated_at=eq.r-refresh'));
+  if(editCalls===1)throw Error('Sin conexión');
+  return [{...freshRow,...JSON.parse(options.body),updated_at:'r-confirmed'}];
+ };
+ await ctx.tcSheetCell(item,'notes',inputAfterRefresh.value,inputAfterRefresh);
+ assert.equal(document.querySelector('input[aria-label="Notas · Ensayo corregido"]').value,'Conservar mientras no hay conexión');
+ assert.equal(run('CHECKLIST_ITEMS[0].notes'),'Dato de otro dispositivo','Do not present the draft as confirmed');
+ assert.match(document.getElementById('sheetSaveStatus').textContent,/Sin conexión/);
+ await document.getElementById('sheetRetryCell').onclick();
+ assert.equal(editCalls,2);
+ assert.equal(run('CHECKLIST_ITEMS[0].notes'),'Conservar mientras no hay conexión');
+ assert(!document.getElementById('sheetRetryCell'));
  ctx.eliteRequest=oldCapture;
  // Built-in labels are scoped to a work; canonical section IDs and rows are unchanged.
  assert.equal(document.querySelector('#tcTemplateSelect option[value="prep"]').textContent,'Planificación');
