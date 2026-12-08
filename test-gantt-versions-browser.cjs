@@ -684,9 +684,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(fromProgress.id,movedAssignment.id);
   await page.locator('#closeTask').click();
   await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
-  await resourceRow.locator('input[aria-label^="Notas"]').waitFor();
-  assert.equal(await resourceRow.locator('input[aria-label^="Notas"]').inputValue(),'Anotado desde Control de Avance');
   assert.equal(await inlineEntry.inputValue(),'2026-12-04');
+  await resourceRow.locator('.control-name').click();
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Anotado desde Control de Avance');
+  await page.locator('#closeTask').click();
   await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
   await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
   await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
