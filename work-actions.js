@@ -75,11 +75,16 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration,nav=navigationGeneration;
  const current=()=>!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;
  const previousDialog=$('taskDialog');
- let reports;
+ let reports=[],reportsUnavailable=false;
  try{
   reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');
+ }catch(error){
   if(!current()||$('taskDialog')!==previousDialog)return;
- }catch(error){if(current())statusMessage(error.message,true);return}
+  // A report is optional, but never silently remove an existing link.
+  if(old?.report_id){statusMessage(error.message,true);return}
+  reportsUnavailable=true;
+ }
+ if(!current()||$('taskDialog')!==previousDialog)return;
  const incidentId=old?.id||crypto.randomUUID();
  const d=old||{work_id:workId||null,contractor_id:companyId||null,report_id:null,incident_date:planningToday(),severity:'warning',status:'open',description:'',followup:''};
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===d.work_id);
@@ -118,7 +123,10 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  function reportOptions(value){
   const work=$('incFormWork').value;
   $('incReportField').hidden=!work;
-  $('incReport').innerHTML='<option value="">Sin parte vinculado</option>'+reports.filter(r=>r.work_id===work).map(r=>`<option value="${r.id}" ${r.id===value?'selected':''}>${workDateLabel(r.report_date)}</option>`).join('');
+  const report=$('incReport');
+  report.disabled=reportsUnavailable;
+  if(reportsUnavailable){report.innerHTML='<option value="">No se pudieron cargar los partes</option>';return}
+  report.innerHTML='<option value="">Sin parte vinculado</option>'+reports.filter(r=>r.work_id===work).map(r=>`<option value="${r.id}" ${r.id===value?'selected':''}>${workDateLabel(r.report_date)}</option>`).join('');
  }
  function activityOptions(selected){
   const work=$('incFormWork').value;
