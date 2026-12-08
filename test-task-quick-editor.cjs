@@ -167,6 +167,32 @@ async function main(){
  assert.equal(lastDialog.dialog.isConnected,true);
  assert.equal(lastDialog.fields.every(f=>f.disabled===false),true,'Se deben recuperar controles tras error');
  failSave=false;
+ // A lost response after saving a standalone title can be verified without a second write.
+ const originalPatch=sandbox.patchNativeTask,oldRead=sandbox.readAll;
+ let serverTitle=task.title,serverRevision=task.updated_at,attempts=0,reads=0;
+ const titleField='Nombre sin respuesta QA';
+ sandbox.patchNativeTask=async(_row,data)=>{attempts++;serverTitle=data.title;serverRevision='committed';throw Error('Sin conexión');};
+ sandbox.readAll=async (table,query)=>{
+  reads++;assert.equal(table,'elite_tasks');assert.equal(query,'id=eq.'+tid);
+  return [{id:tid,user_id:'owner-account',title:serverTitle,updated_at:serverRevision,deleted_at:null}];
+ };
+ sandbox.openQuickTaskEditor(tid);
+ lastDialog.form.elements.title.value=titleField;
+ lastDialog.form.elements.reminder.value='60';
+ await lastDialog.form.onsubmit({preventDefault(){}});
+ assert.equal(lastDialog.dialog.isConnected,false,'A verified title closes the editor even when the PATCH response was lost');
+ assert.equal(attempts,1);
+ assert.equal(reads,1);
+ sandbox.patchNativeTask=async()=>{attempts++;throw Error('La tarea cambió en otro dispositivo.');};
+ serverTitle='Nombre concurrente';serverRevision='remote-newer';
+ sandbox.openQuickTaskEditor(tid);
+ lastDialog.form.elements.title.value='No sobrescribir QA';
+ lastDialog.form.elements.reminder.value='60';
+ await lastDialog.form.onsubmit({preventDefault(){}});
+ assert.equal(lastDialog.dialog.isConnected,true);
+ assert.match(lastDialog.error.textContent,/cambió/);
+ assert.equal(serverTitle,'Nombre concurrente');assert.equal(attempts,2);assert.equal(reads,2);
+ sandbox.patchNativeTask=originalPatch;sandbox.readAll=oldRead;
  accepted=false;
  assert.equal(await sandbox.deleteHeldItem('task',tid),false,'Cancelar borrado no modifica datos');
  assert.equal(patches.length,before);

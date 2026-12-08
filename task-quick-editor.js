@@ -189,7 +189,19 @@ function edit(id){
     }
    }else{
     if(!sameSession())return;
-    task=await patchNativeTask(task,add);
+    try{task=await patchNativeTask(task,add)}
+    catch(writeError){
+     // A standalone rename has no extra effects. Only confirm the value already on the server.
+     if(!sameSession()||!dialog.isConnected||Object.keys(add).length!==1||!Object.hasOwn(add,'title'))throw writeError;
+     let saved;
+     try{
+      const rows=await readAll('elite_tasks','id=eq.'+encodeURIComponent(id),'id,user_id,title,updated_at,deleted_at');
+      if(rows.length===1)saved=rows[0];
+     }catch{throw writeError}
+     if(!sameSession()||!dialog.isConnected)return;
+     if(!saved||saved.id!==id||saved.user_id!==editorOwner||saved.deleted_at||saved.title!==add.title||!saved.updated_at||saved.updated_at===task.updated_at)throw writeError;
+     task={...task,...saved};
+    }
     taskSaved=true;
     originalExtras=task.extra_remind_at||[];
     if(!sameSession())return;
