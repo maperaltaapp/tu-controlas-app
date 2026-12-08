@@ -3,8 +3,13 @@
 'use strict';
 const MAX_BYTES=8*1024*1024,MAX_ROWS=250;
 const clean=s=>String(s??'').replace(/\u00a0/g,' ').trim();
+function roundAmount(n){
+ if(!Number.isFinite(n)||n<0||n>1e10)return null;
+ const [digits,exponent='0']=String(n).split('e');
+ return Math.round(Number(digits+'e'+(+exponent+2)))/100;
+}
 function number(value){
- if(typeof value==='number')return Number.isFinite(value)&&value>=0&&value<=1e10?Math.round(value*100)/100:null;
+ if(typeof value==='number')return roundAmount(value);
  let s=clean(value).replace(/[\u202f\u2009]/g,' ');
  s=/^(?:EUR|€)/i.test(s)?s.replace(/^(?:EUR|€)\s*/i,''):s.replace(/\s*(?:EUR|€)$/i,'');
  if(/^\d+$/.test(s)||/^\d*[.,]\d{1,2}$/.test(s))s=s.replace(',','.');
@@ -12,7 +17,7 @@ function number(value){
  else if(/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(s))s=s.replace(/,/g,'');
  else if(/^\d{1,3}(?: \d{3})+(?:[.,]\d{1,2})?$/.test(s))s=s.replace(/ /g,'').replace(',','.');
  else return null;
- const n=Number(s);return Number.isFinite(n)&&n>=0&&n<=1e10?Math.round(n*100)/100:null;
+ return roundAmount(Number(s));
 }
 const key=s=>clean(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-ES').replace(/[^a-z0-9]+/g,' ').trim();
 function csvDelimiter(text){
@@ -97,9 +102,9 @@ function workbookSheets(entries,DOM){
 async function xlsxRows(buffer,DOM){
  const entries=await zipEntries(buffer);
  const sheet=[...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
- return rowsFromSheet(entries,sheet,DOM);
+ return rowsFromSheet(entries,sheet,DOM,{typedNumbers:true});
 }
-function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false}={}){
+function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false,typedNumbers=false}={}){
  if(!sheet||!entries.has(sheet))throw Error('No se encontraron celdas en la planilla.');
  const parse=source=>parseSheetXML(source,DOM);
  const shared=entries.has('xl/sharedStrings.xml')?[...parse(entries.get('xl/sharedStrings.xml')).getElementsByTagName('si')].map(x=>[...x.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];
@@ -110,7 +115,8 @@ function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false}={}){
    const address=c.getAttribute('r')||'',letters=address.match(/^[A-Z]+/)?.[0]||'A';let col=0;for(const ch of letters)col=col*26+ch.charCodeAt(0)-64;col--;
    if(col>70)continue;
    const kind=c.getAttribute('t'),v=c.getElementsByTagName('v')[0]?.textContent??'',inline=c.getElementsByTagName('is')[0];
-   values[col]=kind==='s'?shared[Number(v)]??'':kind==='inlineStr'?inline?.textContent??'':v;
+   const numeric=typedNumbers&&(!kind||kind==='n')&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(v)&&Number.isFinite(Number(v));
+   values[col]=numeric?Number(v):kind==='s'?shared[Number(v)]??'':kind==='inlineStr'?inline?.textContent??'':v;
   }
   if(values.some(x=>clean(x)))out.push(Array.from({length:Math.min(values.length,70)},(_,i)=>values[i]??''));
   if(out.length>MAX_ROWS+25)break;
@@ -229,7 +235,7 @@ async function readTables(file,consent=false){
  if(/\.(csv|tsv|txt)$/.test(filename))return [{label:file.name,rows:csvRows(await file.text())}];
  if(filename.endsWith('.xlsx')){
   const entries=await zipEntries(await file.arrayBuffer());
-  return workbookSheets(entries,DOMParser).map(sheet=>({label:sheet.label,rows:rowsFromSheet(entries,sheet.id,DOMParser,{skipFormulas:true})}));
+  return workbookSheets(entries,DOMParser).map(sheet=>({label:sheet.label,rows:rowsFromSheet(entries,sheet.id,DOMParser,{skipFormulas:true,typedNumbers:true})}));
  }
  if(filename.endsWith('.pdf')){
   if(!consent)throw Error('Autoriza la carga de PDF.js para procesar el archivo en este navegador.');
