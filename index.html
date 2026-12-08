@@ -410,7 +410,21 @@ async function fetchOwnTasks(){
  OWN_TASKS=tasks;ownLoadError='';DATA=nativeBoards();
 }
 function nativeCard(t){return {...t,name:t.title,due:t.due_at||t.start_at,start:t.start_at,dueComplete:t.completed,closed:!!t.deleted_at,idList:t.stage||'General',own:true,work_name:'',url:''}}
-function nativeBoards(includeArchived=false){return NATIVE_WORKS.filter(w=>includeArchived||!w.archived_at).map(w=>({...w,lists:[...new Set([...(w.stages||[]),...OWN_TASKS.filter(t=>t.work_id===w.id).map(t=>t.stage||'General')])].map(name=>({id:name,name})),cards:OWN_TASKS.filter(t=>t.work_id===w.id&&(!t.control_id||t.due_at||t.start_at)).map(nativeCard)}))}
+function nativeBoards(includeArchived=false){
+ const works=NATIVE_WORKS.filter(w=>includeArchived||!w.archived_at);
+ if(!works.length)return [];
+ // This index is rebuilt from the current snapshot, not kept between views or accounts.
+ const byWork=new Map(works.map(w=>[w.id,[]]));
+ for(const task of OWN_TASKS)byWork.get(task.work_id)?.push(task);
+ return works.map(w=>{
+  const stages=new Set(w.stages||[]),cards=[];
+  for(const task of byWork.get(w.id)){
+   stages.add(task.stage||'General');
+   if(!task.control_id||task.due_at||task.start_at)cards.push(nativeCard(task));
+  }
+  return {...w,lists:[...stages].map(name=>({id:name,name})),cards};
+ });
+}
 function ownBoards(){return ['personal','work'].map(type=>({id:'own-'+type,name:type==='personal'?'Personal':'Trabajo sin obra',lists:[],cards:OWN_TASKS.filter(t=>!t.work_id&&t.category===type).map(nativeCard)}))}
 function taskBoards(){return [...nativeBoards(),...ownBoards()]}
 function isChecklistCard(){return false}
