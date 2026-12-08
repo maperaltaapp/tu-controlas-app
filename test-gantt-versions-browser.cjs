@@ -1188,7 +1188,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await metric('Coste · CPI').innerText(),'1,25','Later reference and measurements do not recalculate closed CPI');
    assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','Physical progress still shows today');
    await page.locator('#ecIndicators>summary').click();
-   assert.match(await page.locator('#ecIndicators').innerText(),/100\.000\s*€/u);
+   const approvedCost=page.locator('#ecIndicators .ec-metric').filter({hasText:'Coste planificado de referencia (BAC)'}).locator('strong');
+   await approvedCost.waitFor();
+   assert.match(await approvedCost.innerText(),/^100\.000\s*€$/u);
 
   }finally{
    await page.unroute(scopeRoute);
