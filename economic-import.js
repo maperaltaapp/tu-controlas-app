@@ -15,8 +15,37 @@ function number(value){
  const n=Number(s);return Number.isFinite(n)&&n>=0&&n<=1e10?Math.round(n*100)/100:null;
 }
 const key=s=>clean(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-ES').replace(/[^a-z0-9]+/g,' ').trim();
+function csvDelimiter(text){
+ const delimiters=[';',',','\t'],records=[];
+ const cap=Math.min(text.length,16000);
+ let counts=[0,0,0],quoted=false,content=false;
+ for(let i=0;i<cap&&records.length<32;i++){
+  const ch=text[i];
+  if(ch==='"'){content=true;if(quoted&&text[i+1]==='"')i++;else quoted=!quoted;continue}
+  if(quoted)continue;
+  const col=delimiters.indexOf(ch);
+  if(col!==-1){counts[col]++;content=true;continue}
+  if(ch==='\r'||ch==='\n'){
+   if(ch==='\r'&&text[i+1]==='\n')i++;
+   if(content)records.push(counts);
+   counts=[0,0,0];content=false;
+  }else if(!/\s/.test(ch))content=true;
+ }
+ if(cap===text.length&&content&&!quoted&&records.length<32)records.push(counts);
+ const best=delimiters.map((v,col)=>{
+  const groups=new Map();
+  records.forEach((cols,i)=>{
+   const count=cols[col];if(!count)return;
+   if(!groups.has(count))groups.set(count,{rows:0,first:i});
+   groups.get(count).rows++;
+  });
+  const consistent=[...groups.values()].sort((a,b)=>b.rows-a.rows||a.first-b.first)[0]||{rows:0,first:Infinity};
+  return {v,rows:consistent.rows,first:consistent.first,noise:records.filter(cols=>cols[col]>0).length-consistent.rows};
+ }).sort((a,b)=>b.rows-a.rows||a.first-b.first||a.noise-b.noise);
+ return best[0].v;
+}
 function csvRows(text){
- text=text.replace(/^\uFEFF/,'');const sample=text.slice(0,2000),delimiter=[';',',','\t'].map(v=>({v,n:(sample.match(new RegExp(v==='\t'?'\\t':v===';'?';':',','g'))||[]).length})).sort((a,b)=>b.n-a.n)[0].v;
+ text=text.replace(/^\uFEFF/,'');const delimiter=csvDelimiter(text);
  const rows=[];let row=[],current='',quote=false;
  for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quote&&text[i+1]==='"'){current+='"';i++}else quote=!quote;}else if(ch===delimiter&&!quote){row.push(current);current=''}else if((ch==='\n'||ch==='\r')&&!quote){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(current);if(row.some(x=>clean(x)))rows.push(row);row=[];current='';if(rows.length>MAX_ROWS+25)break}else current+=ch}
  row.push(current);if(row.some(x=>clean(x)))rows.push(row);return rows;
