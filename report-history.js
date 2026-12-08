@@ -25,13 +25,14 @@ function reportActivities(report,company){
 }
 function reportsCsv(rows,works,company=''){
  const byWork=new Map(works.map(work=>[work.id,work.name]));
- const table=[['Fecha','Obra','Actividad','Empresa ejecutora','Avance acumulado (%)','Operarios de la actividad','Máquinas de la actividad','Recurso utilizado','Cantidad real','Unidad','Observaciones']];
+ const table=[['Fecha','Obra','Actividad','Empresa ejecutora','Avance acumulado (%)','Operarios de la actividad','Máquinas de la actividad','Recurso utilizado','Cantidad real','Unidad','Observaciones','Notas generales del parte']];
  for(const row of rows){
   const base=[row.report_date,byWork.get(row.work_id)||'Obra'];
   const activities=reportActivities(row,company);
-  if(!activities.length&&!company)table.push([...base,'','','','','','','','',[row.notes,row.progress_note].filter(Boolean).join(' · ')]);
+  const reportNotes=[row.notes,row.progress_note].filter(Boolean).join(' · ');
+  if(!activities.length&&!company)table.push([...base,'','','','','','','','','',reportNotes]);
   for(const activity of activities){
-   table.push([...base,activity.activity_name,activity.contractor_name,activity.progress_pct,activity.workers,activity.machines,activity.concept_name,activity.actual_quantity,activity.concept_unit,activity.observations]);
+   table.push([...base,activity.activity_name,activity.contractor_name,activity.progress_pct,activity.workers,activity.machines,activity.concept_name,activity.actual_quantity,activity.concept_unit,activity.observations,reportNotes]);
   }
  }
  const quote=value=>{
