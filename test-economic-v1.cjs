@@ -61,6 +61,14 @@ assert.equal(I.number('12,345.67'),12345.67);
 assert.equal(I.number('0,00'),0);
 assert.equal(I.number('-100'),null);
 assert.equal(I.number('1.234'),1234);
+for(const value of ['1..2','12,34,56','1.234.56','12,34.56','1,234.567,89','100 EUR 2','12 34','12,'])assert.equal(I.number(value),null,value);
+assert.equal(I.number('1 234 567,89 €'),1234567.89);
+assert.equal(I.number('1.234.567'),1234567);
+const broken=I.detect([['Partida','Importe','Cantidad'],['Primera','1..2','800'],['Segunda','','900'],['Tercera','2.000,00','500']]);
+assert.deepEqual(broken.entries.map(row=>[row.description,row.amount]),[['Tercera',2000]]);
+assert(broken.warnings.some(w=>w.includes('una fila con importes')));
+
+
 const csv=I.csvRows('Partida;Importe\n"Preparación";"12.000,00"\n"Estructura";"30.000,00"\n');
 assert.equal(I.detect(csv,'budget',d.plan.phases).entries.length,2);
 assert.equal(I.detect([['Concepto','Coste real'],['Cimentación','35000']],'budget',d.plan.phases).entries[0].kind,'actual');

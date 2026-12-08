@@ -4,13 +4,14 @@
 const MAX_BYTES=8*1024*1024,MAX_ROWS=250;
 const clean=s=>String(s??'').replace(/\u00a0/g,' ').trim();
 function number(value){
- if(typeof value==='number')return Number.isFinite(value)&&value>=0?Math.round(value*100)/100:null;
- let s=clean(value).replace(/(?:EUR|€)/ig,'').replace(/\s/g,'');
- if(!s||/[()\-]/.test(s)||!/^[\d.,]+$/.test(s))return null;
- const comma=s.lastIndexOf(','),dot=s.lastIndexOf('.');
- if(comma>=0&&dot>=0){const decimal=comma>dot?',':'.';s=s.replace(new RegExp('\\'+(decimal===','?'.':','),'g'),'').replace(decimal,'.')}
- else if(comma>=0){const parts=s.split(',');s=parts.length===2&&parts[1].length<=2?parts.join('.'):parts.join('')}
- else if(dot>=0){const parts=s.split('.');s=parts.length===2&&parts[1].length<=2?s:parts.join('')}
+ if(typeof value==='number')return Number.isFinite(value)&&value>=0&&value<=1e10?Math.round(value*100)/100:null;
+ let s=clean(value).replace(/[\u202f\u2009]/g,' ');
+ s=/^(?:EUR|€)/i.test(s)?s.replace(/^(?:EUR|€)\s*/i,''):s.replace(/\s*(?:EUR|€)$/i,'');
+ if(/^\d+$/.test(s)||/^\d*[.,]\d{1,2}$/.test(s))s=s.replace(',','.');
+ else if(/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(s))s=s.replace(/\./g,'').replace(',','.');
+ else if(/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(s))s=s.replace(/,/g,'');
+ else if(/^\d{1,3}(?: \d{3})+(?:[.,]\d{1,2})?$/.test(s))s=s.replace(/ /g,'').replace(',','.');
+ else return null;
  const n=Number(s);return Number.isFinite(n)&&n>=0&&n<=1e10?Math.round(n*100)/100:null;
 }
 const key=s=>clean(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-ES').replace(/[^a-z0-9]+/g,' ').trim();
@@ -89,7 +90,7 @@ function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false}={}){
 }
 function detect(rows,kind='budget',names=[]){
  const list=[],warnings=[],normalized=new Map(names.map(a=>[key(a.name),a.id]));
- let header=-1,labelCol=0,amountCol=-1,actualKind=kind;
+ let header=-1,labelCol=0,amountCol=-1,actualKind=kind,invalidAmounts=0;
  for(let i=0;i<Math.min(rows.length,12);i++){
   const cells=rows[i].map(key),description=cells.findIndex(v=>/(partida|descripcion|concepto|actividad|trabajo|capitulo|denominacion)/.test(v));
   const amount=cells.findLastIndex(v=>/(coste real|importe|total|presupuesto|coste previsto|cantidad monetaria|base imponible)/.test(v));
@@ -99,7 +100,8 @@ function detect(rows,kind='budget',names=[]){
  for(let i=start;i<Math.min(rows.length,start+MAX_ROWS);i++){
   const row=rows[i],description=clean(row[labelCol]||row[0]);if(!description||/^(total|subtotal|iva|base imponible|suma)(\s|$)/i.test(key(description)))continue;
   let amount=amountCol>=0?number(row[amountCol]):null;
-  if(amount===null&&row.length>1){for(let j=row.length-1;j>0;j--){amount=number(row[j]);if(amount!==null)break}}
+  if(amountCol>=0&&amount===null&&clean(row[amountCol]))invalidAmounts++;
+  if(amountCol<0&&amount===null&&row.length>1){for(let j=row.length-1;j>0;j--){amount=number(row[j]);if(amount!==null)break}}
   if(amount===null&&row.length===1){
    const match=description.match(/^(.*?)\s+([0-9][0-9\s.,]*[,.][0-9]{2})\s*(?:EUR|€)?$/i);
    if(match){amount=number(match[2]);if(amount!==null)row[0]=match[1]}
@@ -107,6 +109,7 @@ function detect(rows,kind='budget',names=[]){
   const concept=clean(row[labelCol]||row[0]);if(amount===null||!concept)continue;
   list.push({line:i+1,description:concept.slice(0,160),amount,kind:actualKind,activity_id:normalized.get(key(concept))||null});
  }
+ if(invalidAmounts)warnings.push((invalidAmounts===1?'Hay una fila':'Hay '+invalidAmounts+' filas')+' con importes no interpretables. Revisa la columna de importes.');
  if(header<0)warnings.push('No se detectaron columnas de concepto e importe. Verifica cada fila.');
  if(!list.length)warnings.push('No se detectaron partidas e importes interpretables; revisa el formato.');
  if(list.some(x=>!x.activity_id))warnings.push('Hay partidas sin actividad asignada: debes vincularlas manualmente antes de guardar.');
