@@ -19,6 +19,17 @@ assert(csv.startsWith('\ufeff'));
 assert(csv.includes('"Montaje; ""A""";"Áridos";"12,5";"2";"0"'));
 assert(csv.includes("' =1+1"));
 assert(!csv.includes('Otro trabajo'));
+const noteCsv=context.TCReportHistory.csv([{work_id:'a',report_date:'2026-11-18',notes:'Corte; con "equipo"',progress_note:'22% acumulado',activities:[
+ {contractor_id:'a-id',contractor_name:'Áridos',activity_name:'Montaje',observations:'Revisión de la grúa'},
+ {contractor_id:'b-id',contractor_name:'Otra',activity_name:'Otro trabajo',observations:'Nota privada de otra actividad'}
+]}],[{id:'a',name:'Obra A'}],'a-id');
+assert(noteCsv.split('\r\n')[0].endsWith('"Observaciones";"Notas generales del parte"'));
+assert(noteCsv.includes('"Revisión de la grúa";"Corte; con ""equipo"" · 22% acumulado"'));
+assert(!noteCsv.includes('Nota privada de otra actividad'));
+assert.equal(noteCsv.split('\r\n').filter(Boolean).length,2);
+const blankCsv=context.TCReportHistory.csv([{work_id:'a',report_date:'2026-11-19',notes:'=texto literal',activities:[]}],[]);
+assert(blankCsv.split('\r\n')[1].endsWith(`"";"'=texto literal"`));
+
 assert(context.TCReportHistory.csv(records,[{id:'a',name:'Obra A'}]).includes('Intermedia'));
 const usage={contractor_id:'a-id',contractor_name:'Áridos',concept_id:'pump',concept_name:'Bomba',concept_unit:'h'};
 const totals=context.TCReportHistory.resourceTotals([{activities:[
