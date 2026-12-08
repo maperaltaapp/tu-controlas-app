@@ -4,6 +4,10 @@
 'use strict';
 const valid=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=10000000000;
 const positive=n=>valid(n)&&n>0;
+const explicitAmount=value=>{
+ const n=typeof value==='number'?value:typeof value==='string'&&/^\d+(?:\.\d+)?$/.test(value.trim())?Number(value):NaN;
+ return valid(n)?n:null;
+};
 const money=n=>Number.isFinite(n)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(n):'Sin datos';
 const pct=n=>Number.isFinite(n)?new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %':'Sin datos';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -143,7 +147,15 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   gapOffer:currentMarg!==null&&offerMarg!==null?currentMarg-offerMarg:null,
   gapInitial:currentMarg!==null&&initialMarg!==null?currentMarg-initialMarg:null};
 }
-function measured(row,date){const a=(row.observations||[]).filter(o=>o.date<=date&&valid(Number(o.percent))&&Number(o.percent)<=100).sort((a,b)=>a.date.localeCompare(b.date));return a.length?Number(a.at(-1).percent):null}
+function measured(row,date){
+ let latest=null,value=null;
+ for(const observation of row.observations||[]){
+  if(!(observation?.date<=date)||latest!==null&&observation.date<latest)continue;
+  const percent=explicitAmount(observation.percent);
+  if(percent!==null&&percent<=100){latest=observation.date;value=percent;}
+ }
+ return value;
+}
 function plannedCostFractions(rows,date,calendar){
  const cut=day(date),bounds=rows.map(b=>[day(b.start),day(b.end)]);
  if(!Number.isFinite(cut)||!bounds.length||bounds.some(([a,b])=>!Number.isFinite(a)||!Number.isFinite(b)||b<a))return null;
@@ -173,10 +185,10 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  if(!approved||approved.snapshot_type!=='baseline'||!Array.isArray(approved.activity_costs))return empty;
  const now=leaves(plan?.phases),original=leaves(plan?.baseline),lines=approved.activity_costs;
  if(!now.length||lines.length!==now.length||original.length!==now.length)return empty;
- const byId=new Map(lines.map(i=>[i.activity_id,Number(i.amount)])),baseId=new Map(original.map(r=>[r.id,r]));
+ const byId=new Map(lines.map(i=>[i?.activity_id,explicitAmount(i?.amount)])),baseId=new Map(original.map(r=>[r.id,r]));
  if(byId.size!==now.length||now.some(p=>!byId.has(p.id)||!valid(byId.get(p.id))||!baseId.has(p.id)))return empty;
  const bac=now.reduce((n,p)=>n+byId.get(p.id),0);
- if(!positive(bac)||Math.abs(bac-Number(approved.total_cost))>.01)return empty;
+ if(!positive(bac)||explicitAmount(approved.total_cost)===null||Math.abs(bac-explicitAmount(approved.total_cost))>.01)return empty;
  let ac=null;
  if(actualOverride!==undefined)ac=valid(actualOverride)?actualOverride:null;
  else{
@@ -185,15 +197,17 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
   let total=0;
   for(const entry of entries||[]){
    if(entry.kind!=='actual'||!(entry.entry_date<=date))continue;
-   const amount=Number(entry.amount);
-   if(!valid(amount))continue;
+   const amount=explicitAmount(entry.amount);
+   if(amount===null)continue;
    accounted.add(entry.activity_id);
    total+=amount;
   }
   if(now.every(row=>accounted.has(row.id)))ac=total;
  }
- const values=now.map(p=>measured(p,date));
- const ev=values.every(v=>v!==null)?now.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
+ // A confirmed zero in the approved budget contributes nothing to EV.
+ // Every positive approved line still needs a real measurement.
+ const earning=now.filter(p=>byId.get(p.id)>0),values=earning.map(p=>measured(p,date));
+ const ev=values.every(v=>v!==null)?earning.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
  const fractions=plan?.baseline_at?plannedCostFractions(now.map(p=>baseId.get(p.id)),date,plan.working_calendar):null;
  const pv=fractions?now.reduce((n,p,i)=>n+byId.get(p.id)*fractions[i],0):null;
  const cpi=valid(ev)&&positive(ac)?ev/ac:null,spi=valid(ev)&&positive(pv)?ev/pv:null;
