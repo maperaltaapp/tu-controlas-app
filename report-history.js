@@ -81,11 +81,11 @@ function reportTable(rows,works,workId,company){
 
 root.TCReportHistory={bounds,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
-const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;query='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
+const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
 openFollowup=async function(){
  if(!session?.access_token||!nativeReady)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,request=++generation;
- mode='followup';workDetailId=null;followWork='';selectSection('followup');
+ mode='followup';workDetailId=null;selectSection('followup');
  const nav=navigation,current=()=>!!owner&&!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&request===generation&&nav===navigation&&mode==='followup'&&selectedSection==='followup';
  $('title').textContent='Partes';$('content').innerHTML='<section class="panel"><p role="status">Cargando partes…</p></section>';
  try{const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;DAILY_REPORTS=reports;renderFollowup();}
@@ -100,7 +100,9 @@ renderFollowup=function(){
  selectSection('followup');
  const companies=companiesInReports(DAILY_REPORTS);
  if(filters.company&&!companies.some(([id])=>id===filters.company))filters.company='';
- const works=NATIVE_WORKS.filter(w=>!w.archived_at||DAILY_REPORTS.some(r=>r.work_id===w.id)),shown=filterReports(DAILY_REPORTS,followWork,filters).filter(r=>tcSearchMatches(query,works.find(w=>w.id===r.work_id)?.name,r.notes,r.progress_note,(r.activities||[]).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))),error=bounds(filters).error;
+ const works=NATIVE_WORKS.filter(w=>!w.archived_at||DAILY_REPORTS.some(r=>r.work_id===w.id));
+ if(followWork&&!works.some(work=>work.id===followWork))followWork='';
+ const shown=filterReports(DAILY_REPORTS,followWork,filters).filter(r=>tcSearchMatches(query,works.find(w=>w.id===r.work_id)?.name,r.notes,r.progress_note,(r.activities||[]).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))),error=bounds(filters).error;
  $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row">${shown.length?'<button id="reportExportCsv" type="button" class="light">Descargar CSV</button>':''}<div id="followError" role="status" class="status ${error?'err':''}">${error?esc(error):shown.length+' '+(shown.length===1?'parte':'partes')}</div></div></div><div class="tc-report-history">${reportTable(shown,works,followWork,filters.company)}</div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
  $('reportWork').value=followWork;
  $('reportWork').onchange=e=>{followWork=e.target.value;renderFollowup()};
