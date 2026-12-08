@@ -26,13 +26,27 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
  try{
   const chosen=workId??followWork??'';
   const baseOrder='order=report_date.desc,id.asc';
-  const reports=id?await readAll('elite_daily_reports',baseOrder):chosen?await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(chosen)+'&'+baseOrder):[];
+  let reports=id?await readAll('elite_daily_reports','id=eq.'+encodeURIComponent(id)):chosen?await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(chosen)+'&'+baseOrder):[];
   if(!current())return;
-  const saved=id?reports.find(r=>r.id===id):reports.find(r=>r.work_id===chosen&&r.report_date===day);
+  let saved=id?reports.find(r=>r.id===id):reports.find(r=>r.work_id===chosen&&r.report_date===day);
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
   const target=saved?.work_id??chosen;
-  const plans=target?await readAll('elite_work_plans','work_id=eq.'+target):[];if(!current())return;
-  if(id)DAILY_REPORTS=reports;else if(target)DAILY_REPORTS=DAILY_REPORTS.filter(report=>report.work_id!==target).concat(reports.filter(report=>report.work_id===target));
+  if(id&&saved.batch_id){
+   const batch=saved.batch_id;
+   const linked=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder);
+   if(!current())return;
+   reports=linked.filter(row=>row.work_id===target&&row.batch_id===batch);
+   saved=reports.find(row=>row.id===id);
+   if(!saved)throw Error('El lote cambió. Vuelve a abrir el parte.');
+  }
+  const plans=target?await readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(target)):[];if(!current())return;
+  if(id&&saved.batch_id){
+   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==id&&(row.work_id!==target||row.batch_id!==saved.batch_id)).concat(reports);
+  }else if(id){
+   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==id).concat(saved);
+  }else if(target){
+   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.work_id!==target).concat(reports.filter(row=>row.work_id===target));
+  }
   original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
