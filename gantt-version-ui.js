@@ -257,7 +257,19 @@ gRender=function(){
   input.oninput=()=>{if(!progressAlive(s,epoch,work)||G2.busy||s.progressEdit?.id!==input.dataset.gvProgress)return;
    s.progressEdit.value=Number(input.value);input.parentElement.querySelector('i').style.width=input.value+'%';input.parentElement.querySelector('span').textContent=input.value+'%';
   };
-  input.onchange=()=>saveProgressEdit();
+  const activeInput=()=>input.isConnected&&progressAlive(s,epoch,work)&&!G2.busy&&s.progressEdit?.id===input.dataset.gvProgress;
+  input.onkeydown=event=>{
+   if(!activeInput())return;
+   if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))s.progressEdit.keyboard=true;
+   else if(event.key==='Enter'||event.key==='Escape'){
+    event.preventDefault();event.stopPropagation();
+    if(event.key==='Enter')saveProgressEdit();
+    else{s.progressEdit=null;gRender();}
+   }
+  };
+  input.onpointerdown=()=>{if(activeInput())s.progressEdit.keyboard=false;};
+  input.onchange=()=>{if(activeInput()&&!s.progressEdit.keyboard)saveProgressEdit();};
+  input.onblur=()=>{if(activeInput()&&s.progressEdit.keyboard)saveProgressEdit();};
   input.onpointercancel=()=>{if(progressAlive(s,epoch,work)&&!G2.busy){s.progressEdit=null;gRender();}};
  });
 };
