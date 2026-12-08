@@ -24,12 +24,16 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
  dialogForm('<div id="dailyLoading"><p role="status">Cargando parte y actividades…</p><button id="closeTask" type="button" class="light">Cerrar</button></div>');
  const loading=$('dailyLoading'),current=()=>!!owner&&!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&nav===navigation&&token===request&&$('dailyLoading')===loading;
  try{
-  const reports=await readAll('elite_daily_reports','order=report_date.desc,id.asc');if(!current())return;
-  let saved=id?reports.find(r=>r.id===id):reports.find(r=>r.work_id===workId&&r.report_date===day);
+  const chosen=workId??followWork??'';
+  const baseOrder='order=report_date.desc,id.asc';
+  const reports=id?await readAll('elite_daily_reports',baseOrder):chosen?await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(chosen)+'&'+baseOrder):[];
+  if(!current())return;
+  const saved=id?reports.find(r=>r.id===id):reports.find(r=>r.work_id===chosen&&r.report_date===day);
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
-  const target=saved?.work_id??workId??followWork??'';
+  const target=saved?.work_id??chosen;
   const plans=target?await readAll('elite_work_plans','work_id=eq.'+target):[];if(!current())return;
-  DAILY_REPORTS=reports;original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
+  if(id)DAILY_REPORTS=reports;else if(target)DAILY_REPORTS=DAILY_REPORTS.filter(report=>report.work_id!==target).concat(reports.filter(report=>report.work_id===target));
+  original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
   // Only a single unambiguous planned activity is preselected; never invent one.
