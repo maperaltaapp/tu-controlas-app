@@ -53,3 +53,10 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.equal(sheet.contractBalances({assignments,entries,rows,date:'2026-11-01'}).length,0);
  assert.equal(sheet.contractBalances({assignments,entries:[...entries,make('future','b',7000,false,null,'newB','2026-12-12')],rows,date})[1].pending,5000);
 }
+
+{
+ const rows=[{activity_id:'a',name:'A'}],entries=[];
+ const assignments=[{id:'a',unlinked_at:'2026-07-01T22:30:00Z',economic_terms:[{mode:'fixed',valid_from:'2026-07-01',price:1000,activity_allocations:[{activity_id:'a',amount:1000}]}]}];
+ assert.equal(sheet.contractBalances({assignments,entries,rows,date:'2026-07-02'})[0]?.pending,1000);
+ assert.equal(sheet.contractBalances({assignments,entries,rows,date:'2026-07-03'}).length,0);
+}

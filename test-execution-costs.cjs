@@ -6,6 +6,16 @@ assert.equal(C.amount(2.5,40.125),100.31);assert.equal(C.amount(1.5,4.125),6.19)
 assert.equal(C.fixedAmount(40,1000),400);assert.equal(C.fixedAmount(100,10.125),10.13);assert.equal(C.fixedAmount(.001,1000),.01);for(const n of ['',null,-1,100.001,1.0001])assert.throws(()=>C.fixedAmount(n,1000));
 const fixedAssignment={id:AS,economic_terms:[{mode:'fixed',price:1000,valid_from:'2026-11-01'},{mode:'fixed',price:1500,valid_from:'2026-12-01'}]},fixedRows=[{id:'one',kind:'accrual',amount:400,valuation:{input:{assignment_id:AS,void:false},snapshot:{mode:'fixed'}}},{id:'two',kind:'accrual',amount:300,valuation:{input:{assignment_id:AS,previous_id:'one',void:false},snapshot:{mode:'fixed'}}}];
 assert.deepEqual(C.fixedBalance(fixedAssignment,fixedRows,'2026-11-10'),{ceiling:1000,spent:300,remaining:700});assert.equal(C.fixedBalance(fixedAssignment,fixedRows,'2026-12-01','two').remaining,1500);assert.equal(C.preview({work_id:WA,report_date:'2026-11-10'},{key,quantity:null,unit:'h'},[{...fixedAssignment,work_id:WA,contractor_id:CO,concept_id:CON}])[0].error,'');
+// A late UTC retirement belongs to the next civil date in Madrid, with summer and winter offsets.
+for(const [retired,on,after] of [
+ ['2026-07-01T22:30:00Z','2026-07-02','2026-07-03'],
+ ['2026-11-11T23:30:00Z','2026-11-12','2026-11-13'],
+ ['2026-11-12T00:30:00+01:00','2026-11-12','2026-11-13']
+]){
+ const assignment={id:AS,work_id:WA,contractor_id:CO,concept_id:CON,unlinked_at:retired,economic_terms:[{...term,valid_from:'2026-01-01'}]};
+ assert.equal(C.preview({work_id:WA,report_date:on},{key,quantity:2.5,unit:'h'},[assignment])[0]?.total,100.31);
+ assert.equal(C.preview({work_id:WA,report_date:after},{key,quantity:2.5,unit:'h'},[assignment]).length,0);
+}
 (async()=>{const db=new PGlite();try{
 await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create schema elite_private;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;
 create table elite_private.tc_restore_context_v3(txid bigint,backend_pid int,user_id uuid,created_at timestamptz default now(),primary key(txid,backend_pid,user_id));revoke all on elite_private.tc_restore_context_v3 from public,anon,authenticated;

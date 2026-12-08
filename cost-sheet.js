@@ -22,6 +22,7 @@ function calculation(input,entries,date){
 }
 // Build a pending commitment from each approved split at this cut, never from budget or activity progress.
 function contractBalances({assignments=[],entries=[],rows=[],date}){
+ const execution=typeof module==='object'&&module.exports?require('./execution-costs.js'):window.TCExecutionCosts;
  const rowIds=new Set(rows.map(r=>r.activity_id).filter(Boolean));
  const past=entries.filter(e=>e.entry_date<=date),replaced=new Set(past.filter(e=>e.kind==='accrual').map(e=>e.valuation?.input?.previous_id).filter(Boolean));
  const active=past.filter(e=>e.kind==='accrual'&&!replaced.has(e.id)&&e.valuation?.input?.void===false);
@@ -34,7 +35,7 @@ function contractBalances({assignments=[],entries=[],rows=[],date}){
   else if(i.covered&&i.covered_by)credit(covered,i.covered_by,n);
  }
  for(const a of assignments){
-  if(selected.has(a.id)||a.unlinked_at&&a.unlinked_at.slice(0,10)<date)continue;
+  if(selected.has(a.id)||!execution.assignmentActiveOn(a,date))continue;
   selected.add(a.id);
   const t=(a.economic_terms||[]).filter(t=>t.valid_from<=date).sort((a,b)=>a.valid_from.localeCompare(b.valid_from)).at(-1);
   if(t?.mode!=='fixed'||!t.activity_allocations?.length)continue;
