@@ -1,4 +1,4 @@
-# P2-2: paridad de solapes de actividades (borrador, no publicar)
+# P2-2: paridad de solapes de actividades (beta web)
 
 Un solape significa que la misma empresa figura en dos actividades en un día
 laborable para ambas obras. No significa falta de cuadrillas. Los intervalos son
@@ -14,8 +14,8 @@ mezcla de excepciones locales y globales ni un calendario reconstruido desde el
 dispositivo. La entrada es una instantánea validada con IDs de obra y actividad
 únicos en sus respectivos ámbitos, fechas ISO y periodos máximos de 3660 días.
 
-El borrador añade una llamada de guardado revisado para QA. Solo el entorno de
-pruebas instala el SQL. La migración candidata 20261208203500 está preparada, no aplicada.
+El candidato se verificó con datos ficticios antes de publicarse. El entorno de
+pruebas instala el mismo SQL. Supabase registró la migración aprobada como 20261208213407.
 El guardado revisado llama primero a la operación canónica bajo el mismo
 bloqueo, comprueba los datos normalizados y revierte toda la transacción si es
 necesario revisar las coincidencias. Clientes sin esa RPC solo conservan el

@@ -17,7 +17,7 @@ const H=require('./shared-holidays');
   }
   const legacyDefinitions=async()=>JSON.stringify((await db.query("select proname,pg_get_functiondef(oid) source from pg_proc where pronamespace='public'::regnamespace and proname in ('elite_save_gantt','elite_save_work_calendar','elite_save_shared_holidays') order by proname")).rows);
   const oldDefinitions=await legacyDefinitions();
-  await db.exec(fs.readFileSync('supabase/migrations/20261208203500_gantt_reviewed_availability.sql','utf8'));
+  await db.exec(fs.readFileSync('supabase/migrations/20261208213407_gantt_reviewed_availability.sql','utf8'));
   assert.equal(await legacyDefinitions(),oldDefinitions);
   await db.query('insert into auth.users values($1,$2)',[user,'qa@example.invalid']);
   const work=async name=>(await db.query('insert into elite_works(user_id,name) values($1,$2) returning id',[user,name])).rows[0].id;
