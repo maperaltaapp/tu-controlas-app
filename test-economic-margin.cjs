@@ -192,3 +192,23 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.deepEqual(check(make(v1,[100000,250000],365000,{initial:null,updated:null})),{reason:'basis',difference:null});
  assert.deepEqual(check(make(v1,[100000,250000],null)),{reason:null,difference:null});
 }
+
+// Work-level actual is counted once, but it does not substitute for missing activity records.
+{
+ const date='2026-11-15',start='2026-11-01',rows=['a','b'].map(id=>({id,start,end:date,observations:[{date,percent:50}]}));
+ const plan={phases:rows,baseline:rows,baseline_at:start},approved={snapshot_type:'baseline',total_cost:100,
+  activity_costs:rows.map(row=>({activity_id:row.id,amount:50}))};
+ let reads=0;
+ const row=(activity_id,amount,entry_date=date)=>({activity_id,amount,entry_date,get kind(){reads++;return 'actual'}});
+ const entries=[row('a',0),row('b',10),row(null,40),row('b',20,'2026-11-16'),row('a',-3)];
+ assert.deepEqual(M.evm(plan,entries,date,approved),{bac:100,pv:100,ev:50,ac:50,cpi:1,spi:.5,eacTrend:100,validBaseline:true});
+ assert.equal(reads,entries.length,'Each posting is examined only once');
+ reads=0;
+ assert.equal(M.evm(plan,entries,date,approved,0).ac,0,'A documented manual zero remains zero');
+ assert.equal(M.evm(plan,entries,date,approved,null).ac,null,'An unknown manual actual remains unknown');
+ assert.equal(M.evm(plan,entries,date,approved,25).cpi,2);
+ assert.equal(reads,0,'Do not inspect the ledger if the actual was explicitly supplied');
+ assert.equal(M.evm(plan,[row('a',10),row(null,40)],date,approved).ac,null);
+ assert.equal(M.evm(plan,[],date,approved).cpi,null);
+ assert.equal(M.evm({phases:[]},entries,date,approved).validBaseline,false);
+}

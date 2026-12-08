@@ -177,8 +177,21 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  if(byId.size!==now.length||now.some(p=>!byId.has(p.id)||!valid(byId.get(p.id))||!baseId.has(p.id)))return empty;
  const bac=now.reduce((n,p)=>n+byId.get(p.id),0);
  if(!positive(bac)||Math.abs(bac-Number(approved.total_cost))>.01)return empty;
- const amounts=now.map(p=>(entries||[]).filter(e=>e.kind==='actual'&&e.activity_id===p.id&&e.entry_date<=date&&valid(Number(e.amount))));
- const ac=actualOverride!==undefined?(valid(actualOverride)?actualOverride:null):amounts.every(v=>v.length)?(entries||[]).filter(e=>e.kind==='actual'&&e.entry_date<=date&&valid(Number(e.amount))).reduce((n,e)=>n+Number(e.amount),0):null;
+ let ac=null;
+ if(actualOverride!==undefined)ac=valid(actualOverride)?actualOverride:null;
+ else{
+  // Read each posting once. Keep the work-level total separate from activity coverage.
+  const accounted=new Set();
+  let total=0;
+  for(const entry of entries||[]){
+   if(entry.kind!=='actual'||!(entry.entry_date<=date))continue;
+   const amount=Number(entry.amount);
+   if(!valid(amount))continue;
+   accounted.add(entry.activity_id);
+   total+=amount;
+  }
+  if(now.every(row=>accounted.has(row.id)))ac=total;
+ }
  const values=now.map(p=>measured(p,date));
  const ev=values.every(v=>v!==null)?now.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
  const fractions=plan?.baseline_at?plannedCostFractions(now.map(p=>baseId.get(p.id)),date,plan.working_calendar):null;
