@@ -35,6 +35,17 @@ const resourceInput={activities:[
  {activity_name:'Sin datos',actual_quantity:null,workers:null,machines:null}
 ]};
 const resourceBefore=JSON.stringify(resourceInput);
+// The history reuses its formatter instead of allocating one for every visible report.
+const resources=context.TCReportHistory.resources;
+const oldIntl=context.Intl;
+let numberFormats=0;
+context.Intl={NumberFormat:function(...args){numberFormats++;return new Intl.NumberFormat(...args)}};
+try{
+ for(let i=0;i<100;i++)assert.equal(resources(resourceInput).length,2);
+ assert.equal(numberFormats,0);
+}finally{
+ if(oldIntl===undefined)delete context.Intl;else context.Intl=oldIntl;
+}
 const perActivity=JSON.parse(JSON.stringify(context.TCReportHistory.resources(resourceInput)));
 assert.deepEqual(perActivity,[{activity:'Montaje',text:'2,5 h · Bomba · 2 operarios · 1 máquina'},{activity:'Ferralla',text:'0 jornal · Oficial · 2 operarios'}]);
 assert.equal(JSON.stringify(resourceInput),resourceBefore);
