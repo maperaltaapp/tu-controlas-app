@@ -32,5 +32,23 @@ async function reset(){run("sessionEpoch++;session={access_token:'A',user:{id:'"
  lastDay.onclick();assert(get('costValueTotal').textContent.includes('2,5'));
  report.report_date='2026-11-13';await run("TCExecutionCosts.open('"+W+"',{onSaved:after})");
  assert.equal(get('costReportBody').querySelector('[data-cost-value]').disabled,true,'Valuation is unavailable from the next day');
+ assignment.unlinked_at=null;
+ report.report_date='2026-11-10';
+ assignment.economic_terms=[{id:T,mode:'unit',unit:'h',price:40.125,valid_from:'2026-11-01'},
+  {id:'future',mode:'unit',unit:'h',price:90,valid_from:'2026-12-01'}];
+ const historic={id:'old-valuation',kind:'accrual',amount:100.31,entry_date:report.report_date,valuation:{
+  input:{report_id:R,activity_key:['m','Bomba',CO,CON],assignment_id:AS,terms_id:T,void:false,covered:false},
+  snapshot:{mode:'unit',unit:'h',quantity:2.5,price:40.125}}};
+ const retained=JSON.stringify(historic);
+ ctx.readAll=async table=>table==='elite_daily_reports'?[report]:table==='elite_work_contractors'?[assignment]:[historic];
+ const assess=()=>run("TCExecutionCosts.open('"+W+"',{onSaved:after})");
+ const warning=()=>get('costReportBody').textContent.includes('El parte o la tarifa cambió');
+ await assess();assert.equal(warning(),false,'A tariff effective after the report does not invalidate its historic valuation');
+ report.activities[0].concept_unit='día';
+ await assess();
+ assert.equal(warning(),true,'Changing only the unit must flag the prior valuation for review');
+ assert(get('costReportBody').textContent.includes('100,31'),'Keep the recorded value visible');
+ assert.equal(get('costReportBody').querySelector('[data-cost-value]').disabled,true,'An incompatible tariff must not be used to replace it');
+ assert.equal(JSON.stringify(historic),retained,'Review never changes the frozen valuation');
  console.log('PASS: report-cost UI preserves price precision and retry IDs, requires an explicit coverage choice/source, rejects duplicates and ignores stale-account callbacks.');
 })().catch(e=>{console.error(e);process.exit(1)});
