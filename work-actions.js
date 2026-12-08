@@ -248,9 +248,9 @@ root.tcPlanAssignmentReview=async function(payload,previous){
  const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,payload.target_work+':'+row.id,incidentsByCompany.get(row.contractor_id)||[])})));
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
 };
-// Confirm the exact original insert after a response is lost. No second write
-// is sent unless the stable ID has first been checked and is still absent.
-root.tcNewAssignmentSaver=function({current,read,write}){
+// Confirm the exact original write after a response is lost. No second write
+// is sent unless the stable ID has been checked and is absent or at its original revision.
+root.tcNewAssignmentSaver=function({current,read,write,previous=null}){
  let pending=false;
  const identity=['id','work_id','contractor_id','concept_id','activity_id'];
  const textFields=['name','scope','kind','notes'];
@@ -264,8 +264,15 @@ root.tcNewAssignmentSaver=function({current,read,write}){
  }
  function checked(rows,requested){
   if(!Array.isArray(rows))throw Error('No se pudo confirmar la asignación. Reintenta.');
-  if(!rows.length)return false;
-  if(rows.length===1&&matches(rows[0],requested))return true;
+  if(!rows.length){
+   if(previous)throw Error('La asignación ya no está disponible. Vuelve a abrir la lista.');
+   return false;
+  }
+  if(rows.length===1){
+   const row=rows[0];
+   if(previous&&row.id===previous.id&&row.work_id===previous.work_id&&!row.unlinked_at&&row.updated_at===previous.updated_at)return false;
+   if(matches(row,requested)&&(!previous||typeof row.updated_at==='string'&&row.updated_at!==previous.updated_at))return true;
+  }
   throw Error('La asignación ya se guardó con datos distintos. Vuelve a abrirla antes de cambiarla.');
  }
  return async requested=>{
