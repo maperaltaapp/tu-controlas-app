@@ -240,6 +240,7 @@ function show(){$('tcHead').hidden=false;$('login').classList.add('hidden');$('a
 function render(){document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));if(mode==='works')works();else if(mode==='tasks')tasks();else if(mode==='followup')openFollowup();else if(mode==='settings')openSettings();else calendar()}
 function saveWorkDate(id,kind,value){if(value)localStorage.setItem('elite_work_'+kind+'_'+id,value);else localStorage.removeItem('elite_work_'+kind+'_'+id);works()}
 function workDateLabel(value){if(!value)return '—';let a=value.split('-');return a.length===3?a[2]+'/'+a[1]+'/'+a[0]:'—'}
+function workShortDate(value){return workDateLabel(value).replace(/\/20(\d{2})$/,'/$1')}
 
 function taskDone(c){return Boolean(c.completed||c.complete||c.dueComplete)}
 function validTaskDate(c){const v=cardDue(c);if(!v)return null;const normalized=typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v+'T12:00:00Z':v;const date=new Date(normalized);return Number.isNaN(date.getTime())?null:date}
@@ -274,7 +275,7 @@ let OWN_TASKS=[],ownLoadError='',taskSource='all',editingTask=null,refreshPromis
 const PUSH_FN=BASE+'/functions/v1/elite-notifications';
 let sessionEpoch=0,authManager=null,SHARED_HOLIDAYS=null;
 function sessionViewEnded(message='Tu sesión caducó. Vuelve a entrar.'){
- session=null;sessionEpoch++;SHARED_HOLIDAYS=null;DATA=[];OWN_TASKS=[];NATIVE_WORKS=[];WORK_PLANS=[];CONTRACTORS=[];WORK_CONTRACTORS=[];CHECKLIST_ITEMS=[];nativeReady=false;mode='tasks';
+ session=null;sessionEpoch++;SHARED_HOLIDAYS=null;DATA=[];OWN_TASKS=[];NATIVE_WORKS=[];WORK_PLANS=[];CONTRACTORS=[];WORK_CONTRACTORS=[];CHECKLIST_ITEMS=[];portfolioQuery='';nativeReady=false;mode='tasks';
  if(typeof G2!=='undefined'){G2.work=null;G2.draft=null;G2.undo=[];G2.busy=false;G2.saveToken=null;G2.selected=null;G2.message='';G2.error=false;}closeTaskDialog();$('content').innerHTML='';$('app').classList.add('hidden');$('login').classList.remove('hidden');$('loginStatus').textContent=message;$('tcHead').hidden=true;$('eliteMenu').hidden=true;window.tcClearOperationalState?.();
 }
 function sessionClient(){return authManager??=TCAuth.create({storage:localStorage,fetch:(...args)=>fetch(...args),base:BASE,key:KEY,getSession:()=>session,setSession:value=>{const changed=session?.user?.id&&value?.user?.id&&session.user.id!==value.user.id;if(changed)sessionViewEnded('La cuenta cambió en otra pestaña.');session=value;if(changed){show();load();}},onExpired:()=>sessionViewEnded(),locks:navigator.locks})}
@@ -395,7 +396,7 @@ async function logoutElite(){const previous=session;localStorage.removeItem(TCAu
 }
 
 // Datos nativos de obras y tareas.
-let NATIVE_WORKS=[],nativeReady=false,workArchive=false,taskPriority='all',taskWork='all',editorChecks=[];
+let NATIVE_WORKS=[],nativeReady=false,workArchive=false,portfolioQuery='',taskPriority='all',taskWork='all',editorChecks=[];
 const FIELD_NAMES={title:'Nombre',description:'Notas',start_at:'Inicio',due_at:'Vencimiento',status:'Estado',completed:'Finalización',priority:'Prioridad',labels:'Etiquetas',checklists:'Checklist',deleted_at:'Archivo',stage:'Etapa',recurrence:'Repetición',remind_minutes:'Antelación del recordatorio',remind_at:'Día y hora del recordatorio',extra_remind_at:'Recordatorios adicionales',name:'Nombre',start_date:'Inicio de obra',end_date:'Fin de obra',archived_at:'Archivo',progress:'Avance',chat_url:'Chat',work_id:'Obra',execution_state:'Estado de obra'};
 const STATUS_NAMES={pending:'Pendiente',doing:'En curso',blocked:'Bloqueada',done:'Finalizada'};
 const PRIORITY_NAMES={low:'Baja',normal:'Normal',high:'Alta',urgent:'Urgente'};
@@ -460,7 +461,7 @@ function renderWorkStateGroups(ws,prices=new Map()){
    if(!execution)return rowStart+'</tr>';
    const progress=window.TCEconomy?TCEconomy.physical(planOf(w.id),planningToday()):measuredWorkProgress(w);
    const value=progress===null?'Sin mediciones':planningNumber(progress)+' %';
-   return rowStart+`<td><span class="portfolio-long-date">${workDateLabel(w.start_date)}</span><span class="portfolio-short-date">${workDateLabel(w.start_date).replace(/\/20(\d{2})$/,'/' + '$1')}</span></td><td><span class="portfolio-long-date">${workDateLabel(w.end_date)}</span><span class="portfolio-short-date">${workDateLabel(w.end_date).replace(/\/20(\d{2})$/,'/' + '$1')}</span></td>
+   return rowStart+`<td><span class="portfolio-long-date">${workDateLabel(w.start_date)}</span><span class="portfolio-short-date">${workShortDate(w.start_date)}</span></td><td><span class="portfolio-long-date">${workDateLabel(w.end_date)}</span><span class="portfolio-short-date">${workShortDate(w.end_date)}</span></td>
     <td><button class="tc-work-progress" aria-label="Control de Avance de ${esc(w.name)}: ${esc(value)}" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(value)}${progress===null?'':`<progress value="${progress}" max="100" aria-hidden="true"></progress>`}</button></td></tr>`;
   }).join('');
   return `<section class="work-state-section" ${rows.length?'':'hidden'} data-work-state="${state}" ondragover="overWorkState(event,this)" ondragleave="leaveWorkState(event,this)" ondrop="dropWorkState(event,this)"><div class="tc-work-scroll"><table class="tc-work-table">${execution?'<colgroup><col style="width:34%"><col style="width:19%"><col style="width:19%"><col style="width:28%"></colgroup>':''}
@@ -582,10 +583,11 @@ function works(){
  const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id;
  const live=()=>host===$('portfolioRows')&&epoch===sessionEpoch&&owner===session?.user?.id;
  function draw(){
-  const matches=ws.filter(w=>{const d=workDetails(w);return tcSearchMatches(query.value||'',w.name,d.location,d.number,d.address,w.start_date,w.end_date,workDateLabel(w.start_date),workDateLabel(w.end_date))});
+  const matches=ws.filter(w=>{const d=workDetails(w);return tcSearchMatches(query.value||'',w.name,d.location,d.number,d.address,w.start_date,w.end_date,workDateLabel(w.start_date),workDateLabel(w.end_date),workShortDate(w.start_date),workShortDate(w.end_date))});
   host.innerHTML=matches.length?renderWorkStateGroups(matches,prices):'<p class="empty-tasks">Sin obras en esta vista.</p>';
  }
- query.oninput=draw;draw();
+ query.value=portfolioQuery;
+ query.oninput=()=>{if(!live())return;portfolioQuery=query.value;draw()};draw();
  if(owner&&ws.length){
   $('priceState').textContent='Cargando precios…';
   readAll('elite_work_economic_entries','kind=eq.contract&entry_date=lte.'+planningToday()+'&order=id.asc','id,work_id,amount').then(rows=>{
