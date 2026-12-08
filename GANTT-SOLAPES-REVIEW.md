@@ -14,23 +14,27 @@ mezcla de excepciones locales y globales ni un calendario reconstruido desde el
 dispositivo. La entrada es una instantánea validada con IDs de obra y actividad
 únicos en sus respectivos ámbitos, fechas ISO y periodos máximos de 3660 días.
 
-El borrador no registra una RPC ni modifica tablas o flujos de guardado. No se
-carga el JS desde la app. Se puede comprobar con
-`node test-gantt-overlap-preview.cjs`. Los datos de prueba son ficticios.
+El borrador añade una llamada de guardado revisado para QA. Solo el entorno de
+pruebas instala el SQL; todavía no está empaquetado como migración ni publicado.
+El guardado revisado llama primero a la operación canónica bajo el mismo
+bloqueo, comprueba los datos normalizados y revierte toda la transacción si es
+necesario revisar las coincidencias. Clientes sin esa RPC solo conservan el
+guardado anterior si el servidor responde explícitamente que no existe.
+Pruebas con datos ficticios: `node test-gantt-overlap-preview.cjs`,
+`node test-gantt-overlap-save.cjs`, `node test-gantt-overlap-client.cjs` y
+`TC_GANTT_OVERLAP_QA=1 node test-gantt-overlap-browser.cjs` (Chromium).
 
 ## Integración que falta antes de publicar
 
-1. Calcular el conjunto anterior y el propuesto bajo el mismo contrato
-   transaccional del guardado de Gantt, con planes y calendarios vigentes y
-   filas normalizadas. No reutilizar un motivo genérico como aceptación de
-   cualquier cambio posterior. El conjunto canónico se compara de nuevo al
-   confirmar; si cambió, volver a mostrar el aviso sin guardar nada. Conservar
-   las revisiones, el historial y la validación del guardado actual.
-2. Conectar la vista previa y el rechazo controlado del servidor con los flujos
-   de edición individual, edición múltiple, arrastre y fechas en línea. El
-   aviso dice «Conflicto de disponibilidad» y muestra empresa, las dos
-   actividades, las obras y los días. «Modificar» conserva el borrador sin
-   grabar; «Asignar igualmente» confirma solo el aviso que la persona vio.
+1. La edición individual, edición global, fechas en línea y arrastre ya están
+   probadas en Chromium con el guardado revisado. Falta combinar la revisión con
+   los avisos existentes de disponibilidad e incidencias entre obras. No eliminar
+   el control vigente ni registrar la misma aceptación dos veces.
+2. La prueba local verifica la reversión de plan, tareas, revisiones e
+   historial; simula una segunda obra que cambia **entre** ver y confirmar.
+   Todavía no mide dos transacciones simultáneas. Ampliar la prueba de
+   concurrencia al servidor de pruebas apropiado y medir el coste con varias
+   obras antes de desplegar.
 3. Probar cambios de calendario de una obra y festivos comunes porque también
    pueden crear o eliminar solapes. Validar que el mismo identificador se
    conserva desde Checklist, Control de Avance y Avances y Subcontratas y que
