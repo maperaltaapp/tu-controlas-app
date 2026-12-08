@@ -24,5 +24,14 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  const saving=find('form').onsubmit({preventDefault(){}});valid=false;host.innerHTML='<p>Otra cuenta</p>';release();await saving;assert.equal(host.textContent,'Otra cuenta');assert.equal(success,2);valid=true;ctx.eliteRequest=original;
  // Import edits only the draft; empty cells preserve existing values.
  await mount();ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['Partida','Oferta','Plan inicial','Plan actualizado'],['Nueva','90000','94000','99000'],['Total','90000','94000','99000']]}];find('[data-sheet-import]').onclick();const dialog=document.getElementById('taskDialog'),file=dialog.querySelector('[data-sheet-file]');Object.defineProperty(file,'files',{value:[{name:'costes.csv',size:100}]});await file.onchange({target:file});await tick();assert.equal(dialog.querySelector('[data-import-apply]').disabled,false);const callsBefore=calls.length;dialog.querySelector('[data-import-apply]').onclick();assert.equal(calls.length,callsBefore,'Import applies to the draft, never posts ledger rows');assert.equal(host.querySelectorAll('[data-sheet-row]').length,3,'Blank whole-work placeholder removed when importing named custom rows');assert.equal(find('[data-sheet-column="updated"]').value,'99000');assert.equal(document.getElementById('taskDialog'),null);
+ await mount();
+ ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['Partida','Oferta','Plan inicial','Plan actualizado'],['Nueva','1..2','5,00','6,00']]}];
+ find('[data-sheet-import]').onclick();
+ const rejected=document.getElementById('taskDialog'),rejectedFile=rejected.querySelector('[data-sheet-file]');
+ Object.defineProperty(rejectedFile,'files',{value:[{name:'importes-incorrectos.csv',size:100}]});
+ await rejectedFile.onchange({target:rejectedFile});
+ assert.equal(rejected.querySelector('[data-import-apply]').disabled,true);
+ assert.match(rejected.textContent,/importes no interpretables/);
+ assert.equal(calls.length,callsBefore,'Malformed values must not modify costs');
  console.log('PASS: worksheet single save, explicit draft import, null totals, lost-response idempotent retry, cut-date/manual reset and stale account/read/write isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});

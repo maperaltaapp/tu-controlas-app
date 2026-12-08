@@ -126,7 +126,7 @@ function importDialog(input,{live,allowNew,apply}){
    if(assigned.every(k=>values[k]===null))continue;
    candidates.push({name,values,target:names.get(library.key(name))||(allowNew?'__new__':'')});
   }
-  if(invalid){status.textContent='Hay '+invalid+' filas con importes no interpretables. Corrige el archivo o las columnas antes de aplicar.';return}
+  if(invalid){status.textContent=(invalid===1?'Hay una fila':'Hay '+invalid+' filas')+' con importes no interpretables. Corrige el archivo o las columnas antes de aplicar.';return}
   if(!candidates.length||candidates.length>200){status.textContent='Se necesitan entre una y 200 partidas interpretables.';return}
   preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+input.rows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.name)+'</option>').join('')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;checkTargets()});checkTargets();
