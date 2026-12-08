@@ -21,6 +21,20 @@ async function assignmentRetry(){
  await assert.rejects(save(draft),/Sin respuesta/);await assert.rejects(save(draft),/Sin lectura/);
  canRead=true;await assert.rejects(save({...draft,notes:'Otro borrador'}),/distintos/);assert.equal(writes,1);
  assert.equal(await save(draft),true);assert.equal(writes,1);
+ const previous={id:draft.id,work_id:draft.work_id,updated_at:'antes',notes:'Original'};
+ live=true;writes=0;records=[{...saved,notes:previous.notes,updated_at:previous.updated_at}];
+ const edit=(write)=>context.tcNewAssignmentSaver({current:()=>live,read:async()=>records,write,previous});
+ save=edit(async()=>{writes++;records=[{...saved,updated_at:'después'}];throw Error('Se perdió la respuesta de edición');});
+ assert.equal(await save(draft),true);assert.equal(writes,1);
+ records=[{...saved,notes:previous.notes,updated_at:previous.updated_at}];writes=0;
+ save=edit(async next=>{writes++;if(writes===1)throw Error('Sin red');return [{...next,updated_at:'después'}]});
+ await assert.rejects(save(draft),/Sin red/);
+ assert.equal(await save({...draft,notes:'Nuevo borrador'}),true);assert.equal(writes,2);
+ records=[{...saved,notes:'Cambio ajeno',updated_at:'distinta'}];writes=0;
+ save=edit(async()=>{writes++;return []});
+ await assert.rejects(save(draft),/distintos/);await assert.rejects(save(draft),/distintos/);assert.equal(writes,1);
+ records=[];writes=0;save=edit(async()=>{writes++;return []});
+ await assert.rejects(save(draft),/ya no está disponible/);await assert.rejects(save(draft),/ya no está disponible/);assert.equal(writes,1);
  save=recover(async()=>{live=false;throw Error('Cierre')},async()=>{throw Error('No debe leer otra cuenta')});
  assert.equal(await save(draft),false);
 }
