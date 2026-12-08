@@ -175,17 +175,21 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  await template.onchange({target:template});assert.equal(run('checkSection'),cloneType);assert.equal(JSON.stringify(run('CHECKLIST_ITEMS')),before);
  run("NATIVE_WORKS=NATIVE_WORKS.slice(0,1);checkSection='prep';renderChecklist()");ctx.eliteRequest=oldCapture;
  run('openSettings()');assert(document.getElementById('exportClientData'));assert(!document.getElementById('tcBell'));run('works()');assert(!document.getElementById('exportClientData'));assert(document.querySelector('.tc-work-table'));assert.equal(document.querySelectorAll('.tc-work-table tbody tr').length,1);
- // Phase reordering changes only presentation, never work execution state.
+ // Only visible groups can move; hidden groups keep their positions.
  const states=()=>Array.from(document.querySelectorAll('.work-state-section')).map(el=>el.dataset.workState);
  assert.deepEqual(states(),['execution','planning','closing','studies']);
  run("moveWorkStateGroup('studies',-1)");
- assert.deepEqual(states(),['execution','planning','studies','closing']);
+ assert.deepEqual(states(),['execution','planning','closing','studies']);
+ run("NATIVE_WORKS.push({...NATIVE_WORKS[0],id:'33333333-3333-4333-8333-333333333333',name:'Estudio QA',execution_state:'studies'});works()");
+ run("moveWorkStateGroup('studies',-1)");
+ assert.deepEqual(states(),['studies','planning','closing','execution']);
  assert.equal(run('NATIVE_WORKS[0].execution_state'),'execution');
- run('works()');assert.deepEqual(states(),['execution','planning','studies','closing']);
+ run('works()');assert.deepEqual(states(),['studies','planning','closing','execution']);
  run("session={access_token:'B',user:{id:'B'}}");run('works()');
  assert.deepEqual(states(),['execution','planning','closing','studies']);
  run("session={access_token:'fixture',user:{id:'A'}}");run('works()');
- assert.deepEqual(states(),['execution','planning','studies','closing']);
+ assert.deepEqual(states(),['studies','planning','closing','execution']);
+ run("NATIVE_WORKS=NATIVE_WORKS.slice(0,1)");
  assert(document.querySelector('.tc-tool-sticky .tc-panel-tabs'));
  // Checklist item removal is draft-only, with an explicit confirm for nonempty items.
  run("editorChecks=[{id:'g1',name:'Prueba',items:[{id:'i1',text:'Conservar',done:true},{id:'i2',text:'Quitar',done:false}]}]");

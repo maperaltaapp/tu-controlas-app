@@ -17,6 +17,16 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 const saleRow={id:'44444444-4444-4444-8444-444444444444',user_id:A,work_id:work,kind:'contract',activity_id:null,entry_date:'2000-01-01',amount:'118000.00',source_name:'Entrada manual'};
 function result(body){return {work:{...ctx.fixture,id:body.target_work,user_id:A,name:body.work_fields.name,execution_state:body.work_fields.state,start_date:body.work_fields.start_date,end_date:body.work_fields.end_date,updated_at:'v2',workspace_layout:{work_details:{number:body.work_fields.number,location:body.work_fields.location}}},sale_total:body.sale_total};}
 (async()=>{
+ reset();
+ run("NATIVE_WORKS=[fixture,{...fixture,id:'study-fixture',name:'Estudio QA',execution_state:'studies'}];works()");
+ const visibleStates=()=>[...document.querySelectorAll('#portfolioRows [data-work-state]:not([hidden])')].map(e=>e.dataset.workState);
+ assert.deepEqual(visibleStates(),['execution','studies']);
+ run("moveWorkStateGroup('execution',1)");
+ assert.deepEqual(visibleStates(),['studies','execution'],'one move skips the two hidden groups');
+ assert.deepEqual(Array.from(run('workStateOrder()')),['studies','planning','closing','execution'],'empty states retain their positions');
+ assert(document.querySelector('[data-state-move="execution:1"]').hasAttribute('disabled'));
+ assert.deepEqual(Array.from(run('NATIVE_WORKS.map(w=>w.execution_state)')),['execution','studies'],'moving headings never changes works');
+ storage.clear();
  reset();ctx.readAll=async()=>[saleRow];ctx.load=async()=>{};run(`openWorkForm('${work}')`);await tick();
  assert.equal(get('workSale').value,'118000');assert.equal(get('workSave').disabled,false);
  for(const field of ['workAddress','workDocumentURL','workStages','workChat','workDescription'])assert.equal(get(field),null);
