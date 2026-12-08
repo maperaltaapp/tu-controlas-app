@@ -7,11 +7,11 @@ assert.deepEqual(overlaps([resource,{...resource,id:'self'},{...resource,id:'mis
 async function assignmentRetry(){
  const draft={id:'save-id',work_id:'a',contractor_id:'a-id',concept_id:'c-id',activity_id:'activity',entry_date:'2026-12-07',planned_end:'2026-12-08',planned_quantity:2.5,notes:'Prueba'};
  const saved={...draft,planned_quantity:'2.500',entry_date:'2026-12-07T00:00:00+00:00'};
- let reads=0,writes=0,live=true,records=[];
- const recover=(write,read=async()=>{reads++;return records})=>context.tcNewAssignmentSaver({current:()=>live,read,write});
+ let reads=0,writes=0,live=true,records=[],confirmed=[];
+ const recover=(write,read=async()=>{reads++;return records})=>context.tcNewAssignmentSaver({current:()=>live,read,write,onConfirmed:row=>confirmed.push(row)});
  let save=recover(async()=>{writes++;records=[saved];throw Error('Pérdida de respuesta');});
  assert.equal(await save(draft),true);
- assert.equal(writes,1);assert.equal(reads,1);
+ assert.equal(writes,1);assert.equal(reads,1);assert.deepEqual(confirmed,[saved]);
  records=[];writes=0;reads=0;
  save=recover(async()=>{writes++;if(writes===1)throw Error('Sin red');return [saved]});
  await assert.rejects(save(draft),/Sin red/);assert.equal(writes,1);
@@ -36,7 +36,8 @@ async function assignmentRetry(){
  records=[];writes=0;save=edit(async()=>{writes++;return []});
  await assert.rejects(save(draft),/ya no está disponible/);await assert.rejects(save(draft),/ya no está disponible/);assert.equal(writes,1);
  save=recover(async()=>{live=false;throw Error('Cierre')},async()=>{throw Error('No debe leer otra cuenta')});
- assert.equal(await save(draft),false);
+ const beforeClose=confirmed.length;
+ assert.equal(await save(draft),false);assert.equal(confirmed.length,beforeClose);
 }
 (async()=>{await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
 context.selectedSection='gantts';await run("tcQuickCreate('task')");assert.deepEqual(calls.pop(),['task',null,'a']);
