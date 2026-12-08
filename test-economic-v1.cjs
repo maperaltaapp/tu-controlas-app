@@ -197,3 +197,25 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Partida ambigua',52,91),
 assert.throws(()=>I.pdfColumnTable([[pdfBody[0],pdfBody[1]]]),/con seguridad/);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,pdfBody[0]],[pdfBody[1]]]),/con seguridad/);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.800,50',52,122)]]]),/con seguridad/);
+
+// Work summaries scan the ledger once, and keep zero, missing and out-of-scope costs distinct.
+{
+ const date='2026-11-24',before='2026-11-01',after='2026-11-25';
+ const phases=Array.from({length:120},(_,i)=>({id:'qa-'+i,weight:100/120,start:before,end:date,observations:[{date:before,percent:50}]}));
+ let kindReads=0;
+ const row=(entryKind,activity_id,amount,entry_date=before)=>({activity_id,amount,entry_date,get kind(){kindReads++;return entryKind}});
+ const entries=phases.flatMap(p=>[row('budget',p.id,'2'),row('actual',p.id,0),row('actual',p.id,'1.25')]);
+ entries.push(row('actual',null,'10.23'),row('actual','outside',0),row('actual',phases[0].id,'40',after),row('actual',phases[0].id,'-5'),
+  row('actual',phases[0].id,'desconocido'),row('contract',null,'0'),row('certified',null,'3.21'),row('certified',null,'20',after));
+ const plan={phases,baseline:phases,baseline_at:before},value=E.finance(plan,entries,date);
+ assert(kindReads<=entries.length,'The ledger is not rescanned per activity');
+ assert.deepEqual({bac:value.bac,ac:value.ac,ev:value.ev,pv:value.pv,contract:value.contract,certified:value.certified},
+  {bac:240,ac:150,ev:120,pv:240,contract:0,certified:3.21});
+ assert.equal(value.rows[0].actual,1.25);
+ assert.equal(E.finance({phases:[]},entries,date).ac,160.23,'Without Gantt, actual includes entries at work level');
+ const missing=E.finance(plan,[row('actual',phases[0].id,0)],date);
+ assert.equal(missing.ac,null);
+ assert.equal(missing.rows[0].actual,0);
+ assert.equal(missing.rows[1].actual,null);
+ assert.equal(missing.certified,null);
+}

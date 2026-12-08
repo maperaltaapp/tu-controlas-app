@@ -74,8 +74,35 @@ function curve(plan,asOf){
  }
  return {points,trend,projection};
 }
-function finance(plan,entries,date){const rows=leaves(plan.phases||[]),past=entries.filter(e=>e.entry_date<=date&&VALID(Number(e.amount))),sums=(kind,id)=>past.filter(e=>e.kind===kind&&e.activity_id===id),total=a=>a.reduce((s,e)=>s+Number(e.amount),0);const b=rows.map(p=>sums('budget',p.id)),a=rows.map(p=>sums('actual',p.id)),completeB=rows.length>0&&b.every(x=>x.length>0),completeA=rows.length>0&&a.every(x=>x.length>0),baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));const bac=completeB?b.reduce((n,x)=>n+total(x),0):null,actualRows=past.filter(e=>e.kind==='actual'),ac=completeA||!rows.length&&actualRows.length?total(actualRows):null,ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+total(b[i])*measured[i]/100,0):null;let pv=null;if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{const original=baseline.get(p.id);return n+total(b[i])*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)))},0);
- const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;const extra=k=>past.some(e=>e.kind===k)?total(past.filter(e=>e.kind===k)):null;return {bac,ac,ev,pv,cpi,spi,eac,contract:extra('contract'),certified:extra('certified'),rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i].length?total(b[i]):null,actual:a[i].length?total(a[i]):null}))};}
+function finance(plan,entries,date){
+ const rows=leaves(plan.phases||[]),budget=new Map(),actual=new Map(),totals=new Map();
+ for(const entry of entries){
+  if(!(entry.entry_date<=date))continue;
+  const amount=Number(entry.amount);
+  if(!VALID(amount))continue;
+  const kind=entry.kind;
+  totals.set(kind,(totals.get(kind)??0)+amount);
+  const target=kind==='budget'?budget:kind==='actual'?actual:null;
+  if(target){
+   const id=entry.activity_id;
+   target.set(id,(target.get(id)??0)+amount);
+  }
+ }
+ const b=rows.map(p=>budget.get(p.id)??null),a=rows.map(p=>actual.get(p.id)??null);
+ const completeB=rows.length>0&&b.every(n=>n!==null),completeA=rows.length>0&&a.every(n=>n!==null);
+ const baseline=new Map(leaves(plan.baseline||[]).map(p=>[p.id,p])),measured=rows.map(p=>observed(p,date));
+ const bac=completeB?b.reduce((n,x)=>n+x,0):null;
+ const ac=completeA?a.reduce((n,x)=>n+x,0):!rows.length?totals.get('actual')??null:null;
+ const ev=completeB&&measured.every(v=>v!==null)?rows.reduce((n,p,i)=>n+b[i]*measured[i]/100,0):null;
+ let pv=null;
+ if(completeB&&plan.baseline_at&&rows.every(p=>baseline.has(p.id)))pv=rows.reduce((n,p,i)=>{
+  const original=baseline.get(p.id);
+  return n+b[i]*Math.max(0,Math.min(1,(day(date)-day(original.start)+1)/(day(original.end)-day(original.start)+1)));
+ },0);
+ const divide=(a,b)=>VALID(a)&&VALID(b)&&b>0?a/b:null,cpi=divide(ev,ac),spi=divide(ev,pv),eac=VALID(bac)&&cpi>0?bac/cpi:null;
+ return {bac,ac,ev,pv,cpi,spi,eac,contract:totals.get('contract')??null,certified:totals.get('certified')??null,
+  rows:rows.map((p,i)=>({id:p.id,name:p.name,weight:p.weight,progress:measured[i],budget:b[i],actual:a[i]}))};
+}
 function example(){
  const parts=[['Preparación',20,'2026-11-01','2026-11-08',100,12000,10500],['Cimentación',35,'2026-11-07','2026-11-20',80,36000,32000],['Estructura',30,'2026-11-18','2026-12-03',30,30000,18000],['Remates',15,'2026-12-04','2026-12-20',0,12000,3000]];
  const phases=parts.map((r,i)=>({id:'prueba-'+i,name:r[0],weight:r[1],start:r[2],end:r[3],observations:[{date:'2026-11-01',percent:0},{date:'2026-11-12',percent:Math.round(r[4]*.72)},{date:'2026-11-18',percent:Math.round(r[4]*.875)},{date:'2026-11-24',percent:r[4]}]}));
