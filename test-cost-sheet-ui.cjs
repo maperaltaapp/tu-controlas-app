@@ -7,7 +7,7 @@ const ctx=vm.createContext({document,console,crypto,Date,Map,Set,JSON,Intl,Custo
 ctx.eliteRequest=async(path,options)=>{const body=JSON.parse(options.body);if(path.endsWith('/tc_cost_sheet_context'))return context;calls.push(body);saved={id:body.operation_id,user_id:A,work_id:work,snapshot_type:'worksheet',as_of:body.cutoff,created_at:'2026-11-24T12:00:00Z',worksheet_meta:{input:body.sheet_input,...ctx.TCCostSheet.calculation(body.sheet_input,[],body.cutoff)}};return saved};
 ctx.readAll=async(table,query)=>table==='tc_cost_forecast_snapshots'&&query.startsWith('id=')?[saved]:[];
 ctx.dialogForm=html=>{document.getElementById('taskDialog')?.remove();const d=document.createElement('dialog');d.id='taskDialog';d.innerHTML=html;document.body.append(d);return d};ctx.closeTaskDialog=()=>document.getElementById('taskDialog')?.remove();
-for(const file of ['economic-import.js','cost-sheet.js','cost-sheet-ui.js'])vm.runInContext(fs.readFileSync(file,'utf8'),ctx,{filename:file});
+for(const file of ['economic-import.js','execution-costs.js','cost-sheet.js','cost-sheet-ui.js'])vm.runInContext(fs.readFileSync(file,'utf8'),ctx,{filename:file});
 const find=s=>host.querySelector(s),tick=()=>new Promise(r=>setTimeout(r,0)),mount=()=>ctx.TCCostSheetUI.mount(host,{workId:work,owner:A,date:'2026-11-24',guard:()=>valid,onSaved:()=>{success++},onBusy:x=>busy.push(x)});
 function type(selector,value){const input=find(selector);input.value=value;input.oninput({target:input})}
 function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['updated','99000']])type('[data-sheet-column="'+k+'"]',n);find('[data-sheet-mode]').value='manual';find('[data-sheet-mode]').onchange({target:find('[data-sheet-mode]')});type('[data-sheet-actual]','63500')}

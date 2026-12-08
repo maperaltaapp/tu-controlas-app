@@ -25,5 +25,12 @@ async function reset(){run("sessionEpoch++;session={access_token:'A',user:{id:'"
  get('costValueNote').value='Hito aprobado en acta QA';await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(fixedCalls,1);assert.equal(fixedPayload.fixed_percent,40);assert.equal(fixedPayload.reason,'Hito aprobado en acta QA');
  get('costFixedPercent').value='100.001';await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(fixedCalls,1,'Out of range approval never reaches API');
  assignment.economic_terms[0].mode='unit';assignment.economic_terms[0].unit='h';report.activities[0].actual_quantity=2.5;await reset();get('costFixedPercent').value='100.001';ctx.eliteRequest=async()=>{throw Error('Sin conexión')};await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(get('costFixedPercent').disabled,true,'An inactive fixed-price field stays disabled after a unit-rate retry');
+ report.report_date='2026-11-12';assignment.unlinked_at='2026-11-11T23:30:00Z';
+ await run("TCExecutionCosts.open('"+W+"',{onSaved:after})");
+ const lastDay=get('costReportBody').querySelector('[data-cost-value]');
+ assert.equal(lastDay.disabled,false,'The assignment can still be valued on its Madrid retirement date');
+ lastDay.onclick();assert(get('costValueTotal').textContent.includes('2,5'));
+ report.report_date='2026-11-13';await run("TCExecutionCosts.open('"+W+"',{onSaved:after})");
+ assert.equal(get('costReportBody').querySelector('[data-cost-value]').disabled,true,'Valuation is unavailable from the next day');
  console.log('PASS: report-cost UI preserves price precision and retry IDs, requires an explicit coverage choice/source, rejects duplicates and ignores stale-account callbacks.');
 })().catch(e=>{console.error(e);process.exit(1)});

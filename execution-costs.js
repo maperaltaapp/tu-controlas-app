@@ -26,7 +26,14 @@ function fixedActivityRemaining(assignment,rows,date,key,originalTerm,exclude=nu
 }
 function groups(report){const map=new Map();for(const a of report.activities||[]){if(!a.contractor_id||!a.concept_id)continue;const k=key(a),id=JSON.stringify(k);if(!map.has(id))map.set(id,{key:k,name:a.activity_name,company:a.contractor_name,concept:a.concept_name,unit:a.concept_unit,milli:0n,valid:true});const g=map.get(id);if(typeof a.actual_quantity!=='number'||!Number.isFinite(a.actual_quantity)||a.actual_quantity<0||a.actual_quantity>999999999.999||g.unit!==a.concept_unit)g.valid=false;else try{g.milli+=scaled(a.actual_quantity,3)}catch{g.valid=false}}return [...map.values()].map(g=>({...g,quantity:g.valid?Number(g.milli)/1000:null}))}
 function rateFor(terms,date){return (terms||[]).map((t,i)=>({t,i})).filter(({t})=>t.valid_from<=date).sort((a,b)=>a.t.valid_from.localeCompare(b.t.valid_from)||a.i-b.i).at(-1)?.t||null}
-function preview(report,group,assignments){return assignments.filter(a=>a.work_id===report.work_id&&a.contractor_id===group.key[2]&&a.concept_id===group.key[3]&&(!a.unlinked_at||report.report_date<=a.unlinked_at.slice(0,10))&&(!a.activity_id||a.activity_id===(group.key[0]==='g'?group.key[1]:null))).map(a=>{const term=rateFor(a.economic_terms,report.report_date);let error='',total=null;if(!term)error='Sin tarifa vigente';else if(term.mode==='fixed'){const basis=fixedBasis(term,group.key);return {assignment:a,term,basis,total:null,error:basis===null?'Partida sin importe asignado.':''}}else if(group.quantity===null)error='Falta cantidad real en el parte';else if(term.unit!==group.unit)error='La unidad del parte no coincide con la tarifa';else try{total=amount(group.quantity,term.price)}catch(e){error=e.message}return {assignment:a,term,total,error}})}
+// Match the civil day used by report valuations and worksheet cutoffs, independent of the device zone.
+const workDayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'});
+function assignmentActiveOn(assignment,date){
+ if(!assignment.unlinked_at)return true;
+ const retired=new Date(assignment.unlinked_at);
+ return Number.isFinite(retired.getTime())&&date<=workDayFormat.format(retired);
+}
+function preview(report,group,assignments){return assignments.filter(a=>a.work_id===report.work_id&&a.contractor_id===group.key[2]&&a.concept_id===group.key[3]&&assignmentActiveOn(a,report.report_date)&&(!a.activity_id||a.activity_id===(group.key[0]==='g'?group.key[1]:null))).map(a=>{const term=rateFor(a.economic_terms,report.report_date);let error='',total=null;if(!term)error='Sin tarifa vigente';else if(term.mode==='fixed'){const basis=fixedBasis(term,group.key);return {assignment:a,term,basis,total:null,error:basis===null?'Partida sin importe asignado.':''}}else if(group.quantity===null)error='Falta cantidad real en el parte';else if(term.unit!==group.unit)error='La unidad del parte no coincide con la tarifa';else try{total=amount(group.quantity,term.price)}catch(e){error=e.message}return {assignment:a,term,total,error}})}
 async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===workId&&w.user_id===owner);if(!owner||!session?.access_token||!work||!guard())return;
  const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Costes de partes</h2><button id="closeTask" type="button" class="light">Volver</button></div><div id="costReportBody" role="status">Cargando partes y tarifas…</div></div>');
@@ -48,5 +55,5 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  }
  }catch(e){if(live()){host.textContent='No se pudieron cargar los costes. '+e.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(live())open(workId,{guard,onSaved})};host.append(retry)}}
 }
-return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,open};
+return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,open};
 });
