@@ -110,7 +110,9 @@ gRender=function(){
 // Leaves are topologically sorted before calculating float; containers never consume float.
 gCritical=function(rows){const final=leaves(rows),done=new Set(),order=[];while(order.length<final.length){const ready=final.filter(p=>!done.has(p.id)&&(p.depends_on||[]).every(id=>done.has(id)));if(!ready.length)break;for(const p of ready){order.push(p);done.add(p.id)}}const latest=new Map(),result=new Map(),finish=Math.max(0,...final.map(p=>gDay(p.end)));for(const p of order.reverse()){const next=final.filter(q=>q.depends_on?.includes(p.id)),end=next.length?Math.min(...next.map(q=>latest.get(q.id)-1-phaseLag(q,rows))):finish;latest.set(p.id,end-(gDay(p.end)-gDay(p.start)));result.set(p.id,Math.max(0,latest.get(p.id)-gDay(p.start)))}return result};
 root.tcWorkCompanyGroups=function(work,selected,date=null){
- const links=WORK_CONTRACTORS.filter(row=>row.work_id===work&&(!date||!row.entry_date||row.entry_date<=date));
+ const sameDay=value=>String(value).slice(0,10);
+ const links=WORK_CONTRACTORS.filter(row=>row.work_id===work&&!row.unlinked_at&&(!date||
+  ((!row.entry_date||sameDay(row.entry_date)<=date)&&(!row.planned_end||sameDay(row.planned_end)>=date))));
  const activities=planOf(work).phases.filter(row=>!date||row.start<=date&&row.end>=date);
  const linked=new Set([...links.map(row=>row.contractor_id),...activities.map(row=>row.contractor_id)]);
  return companyGroups(CONTRACTORS,linked,selected);

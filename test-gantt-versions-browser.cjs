@@ -561,6 +561,32 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return work.id;
   });
   await page.locator('#dailyManual').click();
+  // The same known supplier remains selectable but is only highlighted within its booking dates.
+  const bookingId='dated-booking-for-qa';
+  await page.evaluate(({work,company,bookingId})=>{WORK_CONTRACTORS.push({id:bookingId,work_id:work,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'})},
+   {work:noGanttWork,company:companyId,bookingId});
+  const groupOf=(select,id=companyId)=>page.locator(select+' option[value="'+id+'"]').evaluate(el=>el.parentElement.label);
+  const preferred='Empresas vinculadas a esta obra',other='Otras empresas del registro';
+  try{
+   for(const [date,group] of [['2026-11-20',preferred],['2026-11-21',other]]){
+    await page.evaluate(({work,date})=>editDailyReport(null,work,date),{work:noGanttWork,date});
+    await page.locator('#dailyManual').click();
+    assert.equal(await groupOf('#daCompany0'),group,'Report suggestions respect the end of the booking');
+    await page.selectOption('#daCompany0',companyId);
+    assert.equal(await page.locator('#daCompany0').inputValue(),companyId,'Other directory companies remain selectable');
+   }
+   await page.evaluate(work=>tcEditIncident(null,work),noGanttWork);
+   await page.fill('#incDate','2026-11-20');await page.locator('#incDate').dispatchEvent('change');
+   assert.equal(await groupOf('#incCompany'),preferred);
+   await page.selectOption('#incCompany',companyId);
+   await page.fill('#incDate','2026-11-21');await page.locator('#incDate').dispatchEvent('change');
+   assert.equal(await groupOf('#incCompany'),other);
+   assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Changing date must not discard a chosen company');
+  }finally{
+   await page.evaluate(id=>{WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!==id)},bookingId);
+  }
+  await page.evaluate(work=>editDailyReport(null,work,planningToday()),noGanttWork);
+  await page.locator('#dailyManual').click();
   await page.fill('#daName0','Trabajo manual en lote QA');
   await page.fill('#daWorkers0','3');
   await page.getByRole('button',{name:'Repetir en otros días'}).click();
