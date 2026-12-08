@@ -248,6 +248,48 @@ root.tcPlanAssignmentReview=async function(payload,previous){
  const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,payload.target_work+':'+row.id,incidentsByCompany.get(row.contractor_id)||[])})));
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
 };
+// Confirm the exact original insert after a response is lost. No second write
+// is sent unless the stable ID has first been checked and is still absent.
+root.tcNewAssignmentSaver=function({current,read,write}){
+ let pending=false;
+ const identity=['id','work_id','contractor_id','concept_id','activity_id'];
+ const textFields=['name','scope','kind','notes'];
+ const dates=['entry_date','planned_end'];
+ const date=value=>value?String(value).slice(0,10):null;
+ const quantity=value=>value==null||value===''?null:Number(value);
+ function matches(row,requested){
+  return !row.unlinked_at&&identity.every(key=>(row[key]??null)===(requested[key]??null))&&
+   textFields.every(key=>String(row[key]??'')===String(requested[key]??''))&&
+   dates.every(key=>date(row[key])===date(requested[key]))&&quantity(row.planned_quantity)===quantity(requested.planned_quantity);
+ }
+ function checked(rows,requested){
+  if(!Array.isArray(rows))throw Error('No se pudo confirmar la asignación. Reintenta.');
+  if(!rows.length)return false;
+  if(rows.length===1&&matches(rows[0],requested))return true;
+  throw Error('La asignación ya se guardó con datos distintos. Vuelve a abrirla antes de cambiarla.');
+ }
+ return async requested=>{
+  if(!current())return false;
+  if(pending){
+   const rows=await read(requested);if(!current())return false;
+   if(checked(rows,requested))return true;
+  }
+  try{
+   const result=await write(requested);
+   if(!current()||result===false)return false;
+   if(result?.length===1&&result[0].id===requested.id)return true;
+   throw Error('No se pudo confirmar la asignación. Reintenta.');
+  }catch(error){
+   if(!current())return false;
+   if(error?.status!=null&&error.status<500&&error.status!==408&&error.status!==409)throw error;
+   pending=true;
+   let rows;try{rows=await read(requested)}catch{if(!current())return false;throw error}
+   if(!current())return false;
+   if(checked(rows,requested))return true;
+   throw error;
+  }
+ };
+};
 root.tcAssignmentIncidentList=assignmentIncidentList;
 root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null}={}){
  const panel=document.createElement('section');
