@@ -856,6 +856,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#workSale').inputValue(),'118000');
   assert(await page.locator('#workSale').evaluate(el=>el.readOnly),'Imported sale is preserved');
   await page.locator('#workNumber').fill('02608');await page.locator('#workLocation').fill('Museros, Valencia');
+  await page.locator('#workStart').fill('2026-12-17');await page.locator('#workEnd').fill('2026-12-29');
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    assert(await page.locator('#workForm').evaluate(form=>form.scrollWidth<=form.clientWidth+1),'Compact work form fits at '+width);
@@ -864,6 +865,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
   await page.locator('#portfolioQuery').fill('02608');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.locator('#portfolioQuery').fill('museros');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.setViewportSize({width:390,height:900});
+  for(const query of ['17/12/26','29/12/26','17/12/2026','2026-12-29','museros 17/12/26']){
+   await page.locator('#portfolioQuery').fill(query);
+   assert.equal(await page.locator('.tc-work-name:visible').count(),1,'Obra found by '+query);
+  }
+  await page.locator('.tc-work-name:visible').click();
+  assert.equal(await page.locator('#ecWork').inputValue(),editedWork,'One click opens the right Control de Avance directly');
+  await page.locator('.tc-panel-tabs').getByRole('button',{name:'Obras',exact:true}).click();
+  assert.equal(await page.locator('#portfolioQuery').inputValue(),'museros 17/12/26','Returning to Obras preserves the search');
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.setViewportSize({width:1366,height:900});
   await page.locator('#portfolioQuery').fill('editada desde ingreso');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   const retained=await page.evaluate(async id=>(await readAll('elite_works','id=eq.'+id))[0],editedWork);
   assert.equal(retained.workspace_layout.work_details.documents[0].name,'Planos QA');
