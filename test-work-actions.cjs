@@ -4,7 +4,27 @@ const calls=[];let resolveReports;const context=vm.createContext({console,Date,s
 const overlaps=rows=>JSON.parse(JSON.stringify(context.tcResourceOverlaps(rows,{id:'self',concept:'pump',from:'2026-12-05',to:'2026-12-07'})));
 const resource={id:'match',concept_id:'pump',work_id:'work-a',entry_date:'2026-12-04T00:00:00Z',planned_end:'2026-12-05'};
 assert.deepEqual(overlaps([resource,{...resource,id:'self'},{...resource,id:'missing',planned_end:null},{...resource,id:'other',concept_id:'crane'}]),[{id:'match',work_id:'work-a',from:'2026-12-05',to:'2026-12-05'}]);
-(async()=>{assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
+async function assignmentRetry(){
+ const draft={id:'save-id',work_id:'a',contractor_id:'a-id',concept_id:'c-id',activity_id:'activity',entry_date:'2026-12-07',planned_end:'2026-12-08',planned_quantity:2.5,notes:'Prueba'};
+ const saved={...draft,planned_quantity:'2.500',entry_date:'2026-12-07T00:00:00+00:00'};
+ let reads=0,writes=0,live=true,records=[];
+ const recover=(write,read=async()=>{reads++;return records})=>context.tcNewAssignmentSaver({current:()=>live,read,write});
+ let save=recover(async()=>{writes++;records=[saved];throw Error('Pérdida de respuesta');});
+ assert.equal(await save(draft),true);
+ assert.equal(writes,1);assert.equal(reads,1);
+ records=[];writes=0;reads=0;
+ save=recover(async()=>{writes++;if(writes===1)throw Error('Sin red');return [saved]});
+ await assert.rejects(save(draft),/Sin red/);assert.equal(writes,1);
+ assert.equal(await save(draft),true);assert.equal(writes,2);assert.equal(reads,2);
+ records=[];writes=0;let canRead=false;
+ save=recover(async()=>{writes++;records=[saved];throw Error('Sin respuesta')},async()=>{if(!canRead)throw Error('Sin lectura');return records});
+ await assert.rejects(save(draft),/Sin respuesta/);await assert.rejects(save(draft),/Sin lectura/);
+ canRead=true;await assert.rejects(save({...draft,notes:'Otro borrador'}),/distintos/);assert.equal(writes,1);
+ assert.equal(await save(draft),true);assert.equal(writes,1);
+ save=recover(async()=>{live=false;throw Error('Cierre')},async()=>{throw Error('No debe leer otra cuenta')});
+ assert.equal(await save(draft),false);
+}
+(async()=>{await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
 context.selectedSection='gantts';await run("tcQuickCreate('task')");assert.deepEqual(calls.pop(),['task',null,'a']);
 let waiting=run("tcQuickCreate('part')");context.selectSection('tasks');resolveReports([]);await waiting;assert.equal(calls.length,0);
 context.selectedSection='gantts';waiting=run("tcQuickCreate('part')");const obsolete=resolveReports;await run("tcQuickCreate('task')");obsolete([]);await waiting;assert.deepEqual(calls.pop(),['task',null,'a']);assert.equal(calls.length,0);
