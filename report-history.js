@@ -98,8 +98,8 @@ openFollowup=async function(){
 };
 root.tcNewDailyReport=function(){
  const day=filters.kind==='day'&&filters.day?filters.day:planningToday();
- const existing=DAILY_REPORTS.find(r=>r.work_id===followWork&&r.report_date===day);
- editDailyReport(existing?.id||null,followWork,day);
+ const work=NATIVE_WORKS.some(row=>row.id===followWork&&!row.archived_at)?followWork:'';
+ return editDailyReport(null,work,day);
 };
 renderFollowup=function(){
  selectSection('followup');

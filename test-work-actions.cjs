@@ -45,6 +45,12 @@ context.selectedSection='gantts';
 const headerOpen=run("tcQuickCreate('part')");assert.equal(resolveReports,undefined,'header delegates without downloading reports');await headerOpen;
 assert.deepEqual(calls.pop(),['part',null,'a']);assert.equal(resolveReports,undefined,'header delegates without downloading reports');
 assert.equal(context.followWork,'a');assert.equal(context.DAILY_REPORTS.length,0);
+context.tcNewDailyReport=()=>calls.push(['history-day']);
+context.selectSection('followup');await run("tcQuickCreate('part')");
+assert.deepEqual(calls.pop(),['history-day']);
+context.selectSection('calendar');await run("tcQuickCreate('part')");
+assert.deepEqual(calls.pop(),['part',null,'']);
+
 context.CONTRACTORS=[{id:'company-a',name:'Empresa A'}];context.esc=String;
 context.fieldOptions=()=>'';context.workDateLabel=String;
 let dialogs=0;context.dialogForm=()=>{dialogs++;node('incFormWork').value='a';node('incCompany').value='';};
