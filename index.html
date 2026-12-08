@@ -429,16 +429,25 @@ function workStateOrder(){
  const valid=Array.isArray(raw)?[...new Set(raw.filter(k=>DEFAULT_WORK_STATE_ORDER.includes(k)))]:[];
  return [...valid,...DEFAULT_WORK_STATE_ORDER.filter(k=>!valid.includes(k))];
 }
+function visibleWorkStateOrder(){
+ return [...document.querySelectorAll('#portfolioRows [data-work-state]:not([hidden])')].map(section=>section.dataset.workState).filter(Boolean);
+}
 function reorderWorkStateGroup(state,target){
- const key=workStateOrderKey(),order=workStateOrder(),from=order.indexOf(state),to=order.indexOf(target);
+ const key=workStateOrderKey(),visible=visibleWorkStateOrder(),from=visible.indexOf(state),to=visible.indexOf(target);
  if(!key||from<0||to<0||from===to||workMoveBusy)return false;
- order.splice(from,1);order.splice(to,0,state);
+ const slots=new Set(visible);
+ visible.splice(from,1);visible.splice(to,0,state);
+ const order=workStateOrder().map(item=>slots.has(item)?visible.shift():item);
  try{localStorage.setItem(key,JSON.stringify(order))}catch(e){statusMessage('No se pudo guardar el orden en este dispositivo.',true);return false}
  return true;
 }
 function moveWorkStateGroup(state,direction){
- const order=workStateOrder(),target=order[order.indexOf(state)+direction];
- if(target&&reorderWorkStateGroup(state,target)){works();document.querySelector('[data-state-move="'+state+':'+direction+'"]')?.focus()}
+ const order=visibleWorkStateOrder(),index=order.indexOf(state),target=index>=0&&order[index+direction];
+ if(target&&reorderWorkStateGroup(state,target)){
+  works();
+  const control=d=>document.querySelector('[data-state-move="'+state+':'+d+'"]:not([disabled])');
+  (control(direction)||control(-direction))?.focus();
+ }
 }
 function startStateGroupDrag(event,state){
  if(!workStateOrderKey()||workMoveBusy){event.preventDefault();return}
@@ -451,11 +460,12 @@ function workState(w){return Object.hasOwn(WORK_STATES,w.execution_state)?w.exec
 function workStateOptions(w){return fieldOptions({'':'Elige el estado…',...WORK_STATES},workState(w))}
 function renderWorkCard(w){const cards=w.cards.filter(c=>!c.closed),p=measuredWorkProgress(w);return `<article class="work" draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><button class="work-open" onclick="if(Date.now()>workDragClickUntil)detail('${w.id}')"><h3>${esc(w.name)}</h3><div class="small">Inicio: ${workDateLabel(w.start_date)}<br>Fin: ${workDateLabel(w.end_date)}<br>Pendientes con fecha: <b>${cards.filter(c=>!taskDone(c)&&validTaskDate(c)).length}</b></div>${p==null?'<div class="small">Sin mediciones</div>':`<div class="bar"><i style="width:${p}%"></i></div><div class="small">${planningNumber(p)}% avance físico</div>`}</button>${desktopWorkTasks(cards)}</article>`}
 function renderWorkStateGroups(ws,prices=new Map()){
- const order=workStateOrder();
- return [...order,''].map((state,index)=>{
+ const order=workStateOrder(),occupied=new Set(ws.map(workState)),visible=order.filter(state=>occupied.has(state));
+ return [...order,''].map(state=>{
   const rows=ws.filter(w=>workState(w)===state),execution=state==='execution',label=WORK_STATES[state]||'Sin clasificar';
   if(!state&&!rows.length)return '';
-  const moves=state?`<span class="tc-phase-actions"><span class="tc-phase-grip" draggable="true" ondragstart="startStateGroupDrag(event,'${state}')" ondragend="endStateGroupDrag()" title="Arrastrar fase" aria-hidden="true">⠿</span><button type="button" data-state-move="${state}:-1" aria-label="Subir ${esc(label)}" onclick="moveWorkStateGroup('${state}',-1)" ${index===0?'disabled':''}>↑</button><button type="button" data-state-move="${state}:1" aria-label="Bajar ${esc(label)}" onclick="moveWorkStateGroup('${state}',1)" ${index===order.length-1?'disabled':''}>↓</button></span>`:'';
+  const index=visible.indexOf(state);
+  const moves=state?`<span class="tc-phase-actions"><span class="tc-phase-grip" draggable="true" ondragstart="startStateGroupDrag(event,'${state}')" ondragend="endStateGroupDrag()" title="Arrastrar fase" aria-hidden="true">⠿</span><button type="button" data-state-move="${state}:-1" aria-label="Subir ${esc(label)}" onclick="moveWorkStateGroup('${state}',-1)" ${index<=0?'disabled':''}>↑</button><button type="button" data-state-move="${state}:1" aria-label="Bajar ${esc(label)}" onclick="moveWorkStateGroup('${state}',1)" ${index<0||index===visible.length-1?'disabled':''}>↓</button></span>`:'';
   const body=rows.map(w=>{
    const rowStart=`<tr draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><td><button class="tc-work-name" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(w.name)}</button>${workDetails(w).location?'<small class="tc-work-location">'+esc(workDetails(w).location)+'</small>':''}<small class="tc-work-price">Precio de venta: <span data-price="${w.id}">${prices.has(w.id)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(prices.get(w.id)):'—'}</span></small></td>`;
    if(!execution)return rowStart+'</tr>';
