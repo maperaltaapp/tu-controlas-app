@@ -4,6 +4,15 @@ const term={id:T,mode:'unit',unit:'h',price:40.125,valid_from:'2026-11-01',refer
 const E=require('./economic-v1.js');assert.equal(E.finance({phases:[]},[{kind:'actual',activity_id:null,amount:100.31,entry_date:'2026-11-10'}],'2026-11-10').ac,100.31);
 assert.equal(C.amount(2.5,40.125),100.31);assert.equal(C.amount(1.5,4.125),6.19);assert.throws(()=>C.amount(1e11,1e10));assert.throws(()=>C.amount(1.0001,1));assert.equal(C.amount(999999999.999,0.0001),100000);assert.equal(C.groups({activities:[qty(1.25),qty(1.25)]})[0].quantity,2.5);assert.equal(C.groups({activities:[qty(1),{...qty(1),actual_quantity:null}]})[0].quantity,null);
 assert.equal(C.fixedAmount(40,1000),400);assert.equal(C.fixedAmount(100,10.125),10.13);assert.equal(C.fixedAmount(.001,1000),.01);for(const n of ['',null,-1,100.001,1.0001])assert.throws(()=>C.fixedAmount(n,1000));
+// History rows keep original ordering, orphan warnings and the newest revision.
+const valuationFixture=(id,reportId,activityKey,{previous,voided=false}={})=>({id,kind:'accrual',valuation:{input:{report_id:reportId,activity_key:activityKey,previous_id:previous,void:voided},snapshot:{activity:'Histórica',company:'Empresa QA',resource:'Recurso QA'}}});
+const costFixtureReports=[{id:'p1',work_id:WA,report_date:'2026-11-10',activities:[qty(2.5)]},{id:'p2',work_id:WA,report_date:'2026-11-09',activities:[qty(1)]}];
+const first=valuationFixture('old','p1',key),second=valuationFixture('new','p1',key,{previous:'old'}),orphan=valuationFixture('orphan','p1',['m','Otro recurso',CO,CON]),voided=valuationFixture('void','p1',['m','Anulado',CO,CON],{voided:true});
+const relevant={id:AS,work_id:WA,contractor_id:CO,concept_id:CON,economic_terms:[term]};
+const fixture=[first,second,orphan,voided];
+const panelRows=C.valuationRows(costFixtureReports,[{...relevant,id:'other',work_id:'other-work'},relevant],fixture);
+assert.deepEqual(panelRows.map(r=>[r.report.id,r.group.name,r.prior?.id,!!r.orphan,r.options.length]),[['p1','Bomba QA','new',false,1],['p1','Histórica','orphan',true,0],['p2','Bomba QA',undefined,false,1]]);
+assert.equal(panelRows[0].options[0].total,100.31);
 const fixedAssignment={id:AS,economic_terms:[{mode:'fixed',price:1000,valid_from:'2026-11-01'},{mode:'fixed',price:1500,valid_from:'2026-12-01'}]},fixedRows=[{id:'one',kind:'accrual',amount:400,valuation:{input:{assignment_id:AS,void:false},snapshot:{mode:'fixed'}}},{id:'two',kind:'accrual',amount:300,valuation:{input:{assignment_id:AS,previous_id:'one',void:false},snapshot:{mode:'fixed'}}}];
 assert.deepEqual(C.fixedBalance(fixedAssignment,fixedRows,'2026-11-10'),{ceiling:1000,spent:300,remaining:700});assert.equal(C.fixedBalance(fixedAssignment,fixedRows,'2026-12-01','two').remaining,1500);assert.equal(C.preview({work_id:WA,report_date:'2026-11-10'},{key,quantity:null,unit:'h'},[{...fixedAssignment,work_id:WA,contractor_id:CO,concept_id:CON}])[0].error,'');
 // A late UTC retirement belongs to the next civil date in Madrid, with summer and winter offsets.

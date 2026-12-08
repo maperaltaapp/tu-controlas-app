@@ -34,6 +34,36 @@ function assignmentActiveOn(assignment,date){
  return Number.isFinite(retired.getTime())&&date<=workDayFormat.format(retired);
 }
 function preview(report,group,assignments){return assignments.filter(a=>a.work_id===report.work_id&&a.contractor_id===group.key[2]&&a.concept_id===group.key[3]&&assignmentActiveOn(a,report.report_date)&&(!a.activity_id||a.activity_id===(group.key[0]==='g'?group.key[1]:null))).map(a=>{const term=rateFor(a.economic_terms,report.report_date);let error='',total=null;if(!term)error='Sin tarifa vigente';else if(term.mode==='fixed'){const basis=fixedBasis(term,group.key);return {assignment:a,term,basis,total:null,error:basis===null?'Partida sin importe asignado.':''}}else if(group.quantity===null)error='Falta cantidad real en el parte';else if(term.unit!==group.unit)error='La unidad del parte no coincide con la tarifa';else try{total=amount(group.quantity,term.price)}catch(e){error=e.message}return {assignment:a,term,total,error}})}
+function valuationRows(reports,assignments,raw){
+ const byResource=new Map(),byReport=new Map();
+ const resourceKey=(work,company,concept)=>JSON.stringify([work,company,concept]);
+ for(const assignment of assignments){
+  const k=resourceKey(assignment.work_id,assignment.contractor_id,assignment.concept_id);
+  if(!byResource.has(k))byResource.set(k,[]);
+  byResource.get(k).push(assignment);
+ }
+ for(const valuation of latest(raw)){
+  const input=valuation.valuation.input;
+  if(!byReport.has(input.report_id))byReport.set(input.report_id,{first:new Map(),all:[]});
+  const group=byReport.get(input.report_id),k=JSON.stringify(input.activity_key);
+  if(!group.first.has(k))group.first.set(k,valuation);
+  group.all.push({valuation,k});
+ }
+ const rows=[];
+ for(const report of reports){
+  const found=byReport.get(report.id),present=new Set();
+  for(const group of groups(report)){
+   const k=JSON.stringify(group.key),resource=resourceKey(report.work_id,group.key[2],group.key[3]);
+   present.add(k);
+   rows.push({report,group,options:preview(report,group,byResource.get(resource)||[]),prior:found?.first.get(k)});
+  }
+  for(const {valuation:prior,k} of found?.all||[])if(!prior.valuation.input.void&&!present.has(k)){
+   const {input,snapshot}=prior.valuation;
+   rows.push({report,group:{key:input.activity_key,name:snapshot.activity,company:snapshot.company,concept:snapshot.resource},options:[],prior,orphan:true});
+  }
+ }
+ return rows;
+}
 async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===workId&&w.user_id===owner);if(!owner||!session?.access_token||!work||!guard())return;
  const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Costes de partes</h2><button id="closeTask" type="button" class="light">Volver</button></div><div id="costReportBody" role="status">Cargando partes y tarifas…</div></div>');
@@ -41,9 +71,11 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  const back=()=>{if(live())onSaved();dialog.remove()};dialog.querySelector('#closeTask').onclick=back;dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
  try{
  const [reports,assignments,raw]=await Promise.all([readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(workId)+'&order=report_date.desc'),readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(workId)),readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(workId))]);if(!live())return;
- const leaves=latest(raw),rows=[];
- for(const report of reports){const resourceGroups=groups(report);for(const group of resourceGroups)rows.push({report,group,options:preview(report,group,assignments),prior:leaves.find(v=>v.valuation.input.report_id===report.id&&same(v.valuation.input.activity_key,group.key))});for(const prior of leaves.filter(v=>v.valuation.input.report_id===report.id&&!v.valuation.input.void&&!resourceGroups.some(g=>same(g.key,v.valuation.input.activity_key))))rows.push({report,group:{key:prior.valuation.input.activity_key,name:prior.valuation.snapshot.activity,company:prior.valuation.snapshot.company,concept:prior.valuation.snapshot.resource},options:[],prior,orphan:true})}
- const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),eur=n=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(n),rateEuro=n=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4}).format(n),num=n=>new Intl.NumberFormat('es-ES',{maximumFractionDigits:3}).format(n);
+ const rows=valuationRows(reports,assignments,raw);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const eur=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format;
+ const rateEuro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4}).format;
+ const num=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3}).format;
  host.innerHTML=''+rows.map((r,i)=>`<section class="tc-report-cost-row"><h3>${esc(workDateLabel(r.report.report_date))} · ${esc(r.group.name)}</h3><p>${esc(r.group.company)} · ${esc(r.group.concept)}</p>${r.group.quantity!=null?`<p class="small">${num(r.group.quantity)} ${esc(r.group.unit)} reales</p>`:''}${r.prior&&!r.prior.valuation.input.void&&!r.orphan&&((r.prior.valuation.snapshot.mode==='fixed'?Date.parse(r.report.updated_at)!==Date.parse(r.prior.valuation.input.expected_report):r.group.quantity!==Number(r.prior.valuation.snapshot.quantity))||!r.options.some(o=>!o.error&&o.assignment.id===r.prior.valuation.input.assignment_id&&o.term?.id===r.prior.valuation.input.terms_id))?'<p class="status err">El parte o la tarifa cambió. Revisa su valoración.</p>':''}${r.prior?`<p class="small">Última valoración: ${eur(Number(r.prior.amount))}${r.prior.valuation.input.void?' · Anulada':r.prior.valuation.input.covered?' · Ya incluida en costes registrados':' · Coste incurrido estimado'}</p>`:''}${work.archived_at?'':`<button class="light" type="button" data-cost-value="${i}" ${r.options.some(o=>!o.error)?'':'disabled'}>${r.prior?'Revisar valoración':'Valorar'}</button>${r.prior&&!r.prior.valuation.input.void?`<button class="light" type="button" data-cost-void="${i}">Anular valoración</button>`:''}`}<p class="small">${esc(r.orphan?'El recurso cambió en el parte. Anula su valoración anterior antes de añadir el nuevo.':r.options.length?r.options.filter(o=>o.error).map(o=>o.error).join(' · '):'Asigna este recurso a la obra y registra su tarifa para valorarlo.')}</p></section>`).join('');if(!rows.length)host.innerHTML+='<p>No hay recursos con cantidades para valorar.</p>';
  host.querySelectorAll('[data-cost-value]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.costValue],false));host.querySelectorAll('[data-cost-void]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.costVoid],true));
  function edit(row,cancel){if(!live())return;const options=row.options.filter(o=>!o.error),prior=row.prior,manualSources=raw.filter(r=>r.kind==='actual'&&!r.valuation&&(row.group.key[0]!=='g'||r.activity_id===row.group.key[1]));let operation=crypto.randomUUID(),busy=false;const payloadBase={operation_id:operation,target_report:row.report.id,activity_key:row.group.key,expected_report:row.report.updated_at,previous_id:prior?.id||null,cancel_valuation:cancel};
@@ -55,5 +87,5 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  }
  }catch(e){if(live()){host.textContent='No se pudieron cargar los costes. '+e.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(live())open(workId,{guard,onSaved})};host.append(retry)}}
 }
-return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,open};
+return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,valuationRows,open};
 });
