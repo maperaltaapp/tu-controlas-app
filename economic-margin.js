@@ -62,9 +62,46 @@ function worksheetInitialBaseline(v0,records,date){
    found.set(item.activity_id,cents);
   }
   if(expected===null||found.size!==ids.size||[...found.values()].reduce((sum,n)=>sum+n,0)!==expected)continue;
-  return {id:r.id+':initial-v0',as_of:r.as_of,total_cost:expected/100,activity_costs:[...found].map(([activity_id,amount])=>({activity_id,amount:amount/100})),_worksheetV0:true};
+  return {id:r.id+':initial-v0',as_of:r.as_of,total_cost:expected/100,activity_costs:[...found].map(([activity_id,amount])=>({activity_id,amount:amount/100})),cost_includes_indirect:m.input.includes_indirect?.initial??null,_worksheetV0:true};
  }
  return null;
+}
+// Only label a difference against the original plan when the worksheet's
+// initial column can be traced to that plan, not just to a matching total.
+function closingCostComparison(worksheet,versions,records,cutoff,scope,summary){
+ const {initial,forecast,kPercent}=summary;
+ if(!initial||!forecast)return {reason:null,difference:null};
+ const unverified={reason:'unverified',difference:null};
+ if(!worksheet||!initial._worksheet||!forecast._worksheet)return unverified;
+ if(scope.initialRelation==='different')return {reason:'scope',difference:null};
+ if(scope.initialRelation!=='same')return unverified;
+ const v0=versions.find(v=>v.kind==='planned'&&v.status==='approved'&&v.version===0&&!v.legacy&&v.approved_date&&v.approved_date<=cutoff);
+ if(!v0)return unverified;
+ const baseline=v0.economic_id
+  ?records.find(r=>r.id===v0.economic_id&&['baseline','pm_initial'].includes(r.snapshot_type)&&r.as_of<=cutoff)
+  :worksheetInitialBaseline(v0,records,cutoff);
+ const lines=baseline?.activity_costs,worksheetLines=worksheet.worksheet_meta?.input?.rows;
+ const expected=new Set(leaves(v0.phases).map(row=>row.id));
+ if(!expected.size||!Array.isArray(lines)||!Array.isArray(worksheetLines)||
+    lines.length!==expected.size||worksheetLines.length!==expected.size)return unverified;
+ const cents=n=>(typeof n==='number'||typeof n==='string'&&n.trim())&&Number.isFinite(Number(n))&&Number(n)>=0&&Number(n)<=2e10?Math.round(Number(n)*100):null;
+ const amounts=new Map(lines.map(row=>[row.activity_id,cents(row.amount)]));
+ const ids=new Set(worksheetLines.map(row=>row.activity_id));
+ const initialCents=cents(initial.total_cost);
+ if(ids.size!==expected.size||amounts.size!==expected.size||initialCents===null||
+    cents(baseline.total_cost)!==initialCents||[...amounts.values()].some(n=>n===null)||
+    [...amounts.values()].reduce((sum,n)=>sum+n,0)!==initialCents||
+    worksheetLines.some(row=>!expected.has(row.activity_id)||cents(row.initial)===null||cents(row.initial)!==amounts.get(row.activity_id)))return unverified;
+ const basis=record=>record.cost_includes_indirect===true?'included':
+  validK(kPercent)&&kPercent>0?'factor':record.cost_includes_indirect===false?'direct':null;
+ const openingBasis=basis(initial),closingBasis=basis(forecast);
+ if(!openingBasis||openingBasis!==closingBasis)return {reason:'basis',difference:null};
+ // An approved monetary record and an editable worksheet can use a different
+ // inclusion basis even if the sums and all rows happen to match.
+ if(basis(baseline)!==openingBasis)return {reason:'basis',difference:null};
+ const start=cents(effectiveCost(Number(initial.total_cost),kPercent,isIncluded(initial)));
+ const end=cents(effectiveCost(Number(forecast.total_cost),kPercent,isIncluded(forecast)));
+ return start===null||end===null?unverified:{reason:null,difference:(end-start)/100};
 }
 function effectiveCost(raw,k,included){
  if(!valid(raw))return null;
@@ -406,5 +443,5 @@ function parseForm(form,info){
  const note=form.querySelector('#ecMarginNote').value.trim();
  return {work_id:info.id,snapshot_type:kind,as_of:asOf,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
-return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison,worksheetInitialBaseline};
+return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison,worksheetInitialBaseline,closingCostComparison};
 });

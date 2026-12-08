@@ -1071,6 +1071,42 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#ecIndirects').scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});
   }
+  // The actual dashboard may show a numeric difference only with compatible evidence.
+  const scopeWork=await page.evaluate(work=>{
+   const live=planOf(work),old=live.reference_versions,phases=TCCostMargin.leaves(live.phases);
+   live.reference_versions=[0,1].map(version=>({id:'scope-test-'+version,kind:'planned',status:'approved',version,scope:'Alcance QA',approved_date:'2026-11-02',phases}));
+   return {old,ids:phases.map(p=>p.id)};
+  },cutoffWork);
+  const scopeRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
+  let scenario='same';
+  await page.route(scopeRoute,route=>{
+   const make=(v,initial,updated,scope,indirect)=>({
+    id:'scope-test-sheet-'+v,snapshot_type:'worksheet',as_of:'2026-11-26',created_at:'2026-11-26T1'+v+':00Z',
+    worksheet_meta:{input:{rows:scopeWork.ids.map((id,i)=>({activity_id:id,initial:i?0:initial})),actual_mode:'manual',includes_indirect:{initial:false,updated:indirect}},
+     actual_cost:40000,remaining_cost:updated-40000,totals:{offer:340000,initial,updated},
+     planning:{reference_id:'scope-test-'+v,reference_version:v,reference_scope:scope}}
+   });
+   return route.fulfill({json:[make(0,350000,350000,'Alcance QA',false),make(1,350000,365000,scenario==='scope'?'Ampliación QA':'Alcance QA',scenario==='basis')]});
+  });
+  const compareAt=async(width,label)=>{
+   await page.setViewportSize({width,height:900});await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+   await page.getByText(label).waitFor();
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Closing comparison fits at '+width);
+  };
+  try{
+   for(const width of [320,390,1366])await compareAt(width,/\+15\.000,00.*frente al plan inicial/);
+   scenario='basis';
+   await compareAt(390,'Indirectos no comparables entre el plan inicial y el actualizado.');
+   assert.equal(await page.getByText(/\+15\.000,00.*frente al plan inicial/).count(),0);
+   scenario='scope';
+   await page.evaluate(work=>{planOf(work).reference_versions[1].scope='Ampliación QA'},cutoffWork);
+   await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
+   assert.equal(await page.getByText(/\+15\.000,00.*frente al plan inicial/).count(),0);
+   assert.equal(await page.locator('.compare-bars').count(),2,'Both charts remain visible when scopes differ');
+  }finally{
+   await page.unroute(scopeRoute);
+   await page.evaluate(({work,old})=>{planOf(work).reference_versions=old},{work:cutoffWork,old:scopeWork.old});
+  }
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
   assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
   await page.fill('#ecMarginK','');await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});

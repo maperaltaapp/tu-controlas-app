@@ -385,6 +385,12 @@ function renderSummary(body,data){
  const scope=marginLib.worksheetComparison(margin.forecast?worksheet:null,versionRows,data.plan.reference_scope);
  const scopeInfo=(scope.label?`<p class="ec-source">Previsión guardada con ${escape(scope.label)}${scope.scope?' · '+escape(scope.scope):''}</p>`:'')+
   (scope.note?`<p class="ec-source" data-ec-scope-note>${escape(scope.note)}</p>`:'');
+ const comparisonResult=marginLib.closingCostComparison(worksheet,versionRows,data.forecasts,data.date,scope,margin);
+ const costDelta=comparisonResult.difference;
+ const comparisonNote=data.forecastError?'':Number.isFinite(costDelta)
+  ?'<p class="ec-source" data-ec-cost-comparison>'+escape(new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',signDisplay:'exceptZero',maximumFractionDigits:2}).format(costDelta))+' frente al plan inicial</p>'
+  :comparisonResult.reason==='basis'?'<p class="ec-source" data-ec-cost-comparison>Indirectos no comparables entre el plan inicial y el actualizado.</p>'
+  :comparisonResult.reason==='unverified'&&scope.initialRelation!=='unknown'?'<p class="ec-source" data-ec-cost-comparison>No se ha podido confirmar la referencia del coste inicial.</p>':'';
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const indirects=data.forecastError?pending:marginLib.indirectHTML(inputs,margin);
  const sections=[
@@ -402,7 +408,7 @@ function renderSummary(body,data){
  const costsHTML=costCard(data,margin,pmi,progressData.progressProjection,scope);
  const detailsHTML='<section class="ec-card comparison"><h2>Previsión de cierre</h2>'+(worksheet?'<p class="ec-source">Corte económico: '+escape(workDateLabel(data.date))+'</p>':'')+scopeInfo+'<div class="compare-pair">'+
   comparison('Márgenes',[margin.offerMargin,margin.initialMargin,margin.forecast?margin.currentMargin:null],percent)+
-  comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div>'+indirects+'</section>'+
+  comparison('Costes',[margin.offerCostWithK,margin.initial?marginLib.effectiveCost(Number(margin.initial.total_cost),margin.kPercent,margin.initial.cost_includes_indirect):null,margin.forecast?margin.finalCost:null],euro)+'</div>'+comparisonNote+indirects+'</section>'+
   '<section class="ec-card"><h2>Plazo y coste</h2><div class="brief-values">'+metric('Plazo · SPI',decimal(pmi.spi))+metric('Coste · CPI',decimal(pmi.cpi))+'</div></section>'+
   '<section class="ec-card"><h2>Certificación y contrato</h2><div class="brief-values">'+metric('Precio de venta',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),f.contract>0&&f.certified!=null?percent(f.certified/f.contract*100):'')+'</div></section>'+
   sections.map(([id,title])=>`<details id="${id}" class="ec-card ec-fold"><summary>${title}</summary><div></div></details>`).join('');
