@@ -73,6 +73,12 @@ const csv=I.csvRows('Partida;Importe\n"Preparación";"12.000,00"\n"Estructura";"
 assert.equal(I.detect(csv,'budget',d.plan.phases).entries.length,2);
 const commaHeavy='Partida;Oferta;Plan inicial;Plan actualizado\n"Montaje, traslado, ajuste, control, limpieza";"1.000,25";"0,00";"1.200,50"\n';
 assert.deepEqual(I.csvRows(commaHeavy),[['Partida','Oferta','Plan inicial','Plan actualizado'],['Montaje, traslado, ajuste, control, limpieza','1.000,25','0,00','1.200,50']]);
+const {DOMParser}=require('linkedom'),sheetPath='xl/worksheets/sheet1.xml';
+const numericSample=new Map([[sheetPath,`<worksheet><row><c r="A1" t="inlineStr"><is>Demo</is></c><c r="B1"><v>1234.567</v></c><c r="C1" t="n"><v>1.005</v></c><c r="D1" t="n"><v>2.5e2</v></c><c r="E1" t="inlineStr"><is>1.234</is></c><c r="F1" t="n"><f>SUM(1,2)</f><v>3</v></c><c r="G1"><v>0</v></c></row></worksheet>`]]);
+const typed=I.rowsFromSheet(numericSample,sheetPath,DOMParser,{skipFormulas:true,typedNumbers:true})[0];
+assert.deepEqual(typed,['Demo',1234.567,1.005,250,'1.234','',0]);
+assert.deepEqual(typed.slice(1).map(I.number),[1234.57,1.01,250,1234,null,0]);
+assert.equal(I.rowsFromSheet(numericSample,sheetPath,DOMParser)[0][1],'1234.567','non-economic XLSX import preserves raw fields');
 const quotedSemicolons='Partida,Importe\n"Montaje; control; limpieza","1234.56"\n';
 assert.deepEqual(I.csvRows(quotedSemicolons),[['Partida','Importe'],['Montaje; control; limpieza','1234.56']]);
 const tabbed='Partida\tImporte\n"Montaje, control; limpieza"\t"1234,56"\n';
