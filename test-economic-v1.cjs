@@ -71,6 +71,13 @@ assert(broken.warnings.some(w=>w.includes('una fila con importes')));
 
 const csv=I.csvRows('Partida;Importe\n"Preparación";"12.000,00"\n"Estructura";"30.000,00"\n');
 assert.equal(I.detect(csv,'budget',d.plan.phases).entries.length,2);
+const commaHeavy='Partida;Oferta;Plan inicial;Plan actualizado\n"Montaje, traslado, ajuste, control, limpieza";"1.000,25";"0,00";"1.200,50"\n';
+assert.deepEqual(I.csvRows(commaHeavy),[['Partida','Oferta','Plan inicial','Plan actualizado'],['Montaje, traslado, ajuste, control, limpieza','1.000,25','0,00','1.200,50']]);
+const quotedSemicolons='Partida,Importe\n"Montaje; control; limpieza","1234.56"\n';
+assert.deepEqual(I.csvRows(quotedSemicolons),[['Partida','Importe'],['Montaje; control; limpieza','1234.56']]);
+const tabbed='Partida\tImporte\n"Montaje, control; limpieza"\t"1234,56"\n';
+assert.deepEqual(I.csvRows(tabbed),[['Partida','Importe'],['Montaje, control; limpieza','1234,56']]);
+
 assert.equal(I.detect([['Concepto','Coste real'],['Cimentación','35000']],'budget',d.plan.phases).entries[0].kind,'actual');
 assert.match(fs.readFileSync('economic-v1.js','utf8'),/confirm\('¿Incorporar/);
 assert.match(fs.readFileSync('economic-v1.js','utf8'),/confirmed|Confirmar importes/);
