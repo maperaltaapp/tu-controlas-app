@@ -652,7 +652,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(movedAssignment.id,assignmentBeforeDate.id);
   assert.equal(movedAssignment.incident_review.availability_count,1);
   assert.equal(Number(movedAssignment.planned_quantity),2.5);
-  assert.equal(movedAssignment.planned_end,'2026-12-07');
+  assert.equal(movedAssignment.planned_end,assignmentBeforeDate.planned_end);
   assert.equal(await resourceRow.count(),1);
   await page.setViewportSize({width:1366,height:900});
   await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
