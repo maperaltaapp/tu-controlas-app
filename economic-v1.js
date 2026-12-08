@@ -380,13 +380,18 @@ function renderSummary(body,data){
   const total=worksheet.worksheet_meta.totals.updated;
   const meta={...worksheet.worksheet_meta,actual_cost:worksheetActual,remaining_cost:worksheetActual===null||total===null||total<worksheetActual?null:Math.round((total-worksheetActual)*100)/100,
    totals:{...worksheet.worksheet_meta.totals,updated:total!==null&&worksheetActual!==null&&total<worksheetActual?null:total}};
-  data={...data,date:cut,entries,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
+  // The financial cutoff uses the reference approved by that date, not the one used by today's physical view.
+  const source=data.originalPlan||data.plan;
+  const atCut=root.TCGanttVersions?.activePlan(source,cut)||source;
+  const plan={...atCut,working_calendar:data.plan.working_calendar};
+  if(plan.baseline_at?.slice(0,10)>cut){plan.baseline=[];plan.baseline_at=null;}
+  data={...data,plan,date:cut,entries,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
  }
  const f=finance(data.plan,data.entries,data.date);if(worksheetActual!==undefined){f.ac=worksheetActual;f.bac=worksheet.worksheet_meta.totals.offer;for(const row of f.rows){const line=worksheet.worksheet_meta.input.rows.find(l=>l.activity_id===row.id);row.budget=line?.offer??null;if(worksheet.worksheet_meta.input.actual_mode==='manual')row.actual=null;}}
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
  const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline,worksheetActual);
  const versionRows=root.TCGanttVersions?.refs(data.originalPlan||data.plan)||[];
- const scope=marginLib.worksheetComparison(margin.forecast?worksheet:null,versionRows,data.plan.reference_scope);
+ const scope=marginLib.worksheetComparison(margin.forecast?worksheet:null,versionRows,progressData.plan.reference_scope);
  const scopeInfo=(scope.label?`<p class="ec-source">Previsión guardada con ${escape(scope.label)}${scope.scope?' · '+escape(scope.scope):''}</p>`:'')+
   (scope.note?`<p class="ec-source" data-ec-scope-note>${escape(scope.note)}</p>`:'');
  const comparisonResult=marginLib.closingCostComparison(worksheet,versionRows,data.forecasts,data.date,scope,margin);
