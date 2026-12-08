@@ -625,6 +625,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#controlRowForm').waitFor({state:'detached'});
   const acceptedOverlap=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work)?.incident_review,{company:companyId,work:noGanttWork});
   assert.equal(acceptedOverlap.availability_count,1);
+  // A resource's inline Checklist date must not bypass the shared availability review.
+  const assignmentBeforeDate=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work),{company:companyId,work:noGanttWork});
+  await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
+  await page.setViewportSize({width:390,height:900});
+  const resourceRow=page.locator('.tc-sheet-table tbody tr').filter({hasText:'Bomba estacionaria QA'});
+  const inlineEntry=resourceRow.locator('input[type=date]').first();
+  const storedAssignment=()=>page.evaluate(async id=>(await readAll('elite_work_contractors','id=eq.'+id))[0],assignmentBeforeDate.id);
+  const editInline=async()=>{await inlineEntry.fill('2026-12-04');await inlineEntry.dispatchEvent('change');};
+  await editInline();
+  try{await page.locator('#controlRowForm').waitFor({timeout:3500})}
+  catch(error){throw Error('Checklist omitió revisar la nueva fecha: '+(await storedAssignment()).entry_date,{cause:error})}
+  assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-04');
+  assert.equal(await page.locator('#controlEnd').inputValue(),'2026-12-07');
+  assert.equal(await page.locator('#controlQuantity').inputValue(),'2.5');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  assert.equal((await storedAssignment()).entry_date,'2026-12-05','No assignment write before explicit save');
+  await page.locator('#closeTask').click();
+  assert.equal(await inlineEntry.inputValue(),'2026-12-05');
+  await editInline();
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.querySelector('.tc-sheet-table tbody input[type=date]')?.value==='2026-12-04');
+  const movedAssignment=await storedAssignment();
+  assert.equal(movedAssignment.id,assignmentBeforeDate.id);
+  assert.equal(movedAssignment.incident_review.availability_count,1);
+  assert.equal(Number(movedAssignment.planned_quantity),2.5);
+  assert.equal(movedAssignment.planned_end,'2026-12-07');
+  assert.equal(await resourceRow.count(),1);
+  await page.setViewportSize({width:1366,height:900});
   await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
   await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
 
@@ -637,7 +667,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
   assert((await page.locator('#ecCompanyList').innerText()).includes('Cantidad prevista: 2,5'));
-  assert((await page.locator('#ecCompanyList').innerText()).includes('Periodo previsto: 05/12/2026 – 07/12/2026'));
+  assert((await page.locator('#ecCompanyList').innerText()).includes('Periodo previsto: 04/12/2026 – 07/12/2026'));
   assert.equal(await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).count(),1);
   await page.setViewportSize({width:390,height:900});
   assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Assigned companies must fit the mobile dialog');
