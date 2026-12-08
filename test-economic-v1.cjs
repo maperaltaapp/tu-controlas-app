@@ -287,3 +287,19 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  const withZero={phases:[{...phases[0],weight:100,observations:[obs(3,0)]}]};
  assert.equal(E.curve(withZero,date).points.find(p=>p.real!==null).real,0);
 }
+{
+ const row={id:'physical',weight:100,start:'2026-11-01',end:'2026-12-30',
+  observations:[{date:'2026-11-11',percent:20},{date:'2026-11-18',percent:35},{date:'2026-11-25',percent:50}]};
+ const extra={id:'noncontributing',weight:0,start:row.start,end:row.end,observations:[]};
+ const plan={phases:[row,extra],baseline:[]},asOf='2026-11-27';
+ const metric=E.physicalMeasurement(plan,asOf);
+ assert.equal(metric.count,1);assert.equal(metric.total,2);assert.equal(metric.coverage,100);
+ assert.equal(metric.complete,true);assert.equal(E.physical(plan,asOf),50);
+ const without=E.curve({phases:[row],baseline:[]},asOf);
+ assert(without.projection);assert.deepEqual(E.curve(plan,asOf),without);
+ extra.observations.push({date:'2026-11-26',percent:95});
+ assert.deepEqual(E.curve(plan,asOf),without,'A zero-contribution measurement must not prolong or flatten the observed trend');
+ const partial={...plan,phases:[{...row,weight:90},{...extra,weight:10,observations:[]}]};
+ assert.equal(E.physical(partial,asOf),null);
+ assert.equal(E.physicalMeasurement(partial,asOf).complete,false);
+}
