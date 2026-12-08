@@ -925,10 +925,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   const originalPlans=await page.evaluate(()=>structuredClone(WORK_PLANS));
   const progressCard=page.locator('.ec-progress');
-  for(const [kind,expected] of [['empty',[]],['planned',['planned']],['real',['recorded']],['both',['planned','recorded']]]){
+  for(const [kind,expected] of [['empty',[]],['planned',['planned']],['single',['recorded']],['real',['recorded']],['both',['planned','recorded']]]){
    await page.evaluate(async ({id,kind})=>{
     const row={id:'fixture-physical',name:'Partida QA',weight:100,start:'2026-10-01',end:'2026-12-30',
-     observations:['real','both'].includes(kind)?[{date:'2026-10-15',percent:20},{date:'2026-11-18',percent:35}]:[]};
+     observations:kind==='single'?[{date:'2026-11-18',percent:35}]:['real','both'].includes(kind)?[{date:'2026-10-15',percent:20},{date:'2026-11-18',percent:35}]:[]};
     const hasPlan=['planned','both'].includes(kind);
     WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==id).concat({work_id:id,revision:0,phases:kind==='empty'?[]:[row],
      baseline:hasPlan?[{...row,observations:[]}]:[],baseline_at:hasPlan?'2026-10-01':null});
@@ -942,9 +942,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await progressCard.waitFor();
    assert.deepEqual(await progressCard.locator('[data-series]').evaluateAll(nodes=>nodes.map(el=>el.dataset.series)),expected);
    assert.equal(await progressCard.locator('svg.ec-chart').count(),expected.length?1:0);
-   assert.equal(await progressCard.getByText('Sin planificación aprobada',{exact:true}).count(),['empty','real'].includes(kind)?1:0);
+   assert.equal(await progressCard.getByText('Sin planificación aprobada',{exact:true}).count(),['empty','single','real'].includes(kind)?1:0);
    assert.equal(await progressCard.getByText('Sin mediciones',{exact:true}).count(),['empty','planned'].includes(kind)?1:0);
-   if(['real','both'].includes(kind))assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'35%');
+   if(['single','real','both'].includes(kind))assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'35%');
+   if(kind==='single'){
+    const mark=progressCard.locator('[data-single-measurement]');
+    await page.setViewportSize({width:320,height:900});
+    assert.equal(await mark.evaluate(el=>el.getBoundingClientRect().width),8);
+    assert.equal(await mark.locator('title').textContent(),'2026-11-18 · 35 %');
+    assert.equal(await progressCard.locator('svg circle,path[data-series="recorded"],[data-series="cpi"]').count(),0);
+    await progressCard.screenshot({path:path.join(dir,'avance-una-medicion-320.png')});
+    await page.setViewportSize({width:1366,height:900});
+   }
    assert(!((await progressCard.innerText()).includes('Para ver las curvas')));
   }
   await page.evaluate(plans=>{WORK_PLANS=plans},originalPlans);
