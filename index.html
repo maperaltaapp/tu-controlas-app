@@ -1265,7 +1265,7 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
  provider.addEventListener('change',()=>{quantity.value='';end.value='';loadConcepts()});
  concept.addEventListener('change',()=>{quantity.value='';end.value='';updateResourceFields()});
  entry.addEventListener('change',updateResourceFields);
- const assignmentChanged=()=>((activity.value||null)!==(c.activity_id||null))||!!concept.value&&((concept.value||null)!==(c.concept_id||null)||entry.value!==originalEntry||end.value!==originalEnd||Number(quantity.value||0)!==Number(c.planned_quantity||0));
+ const assignmentChanged=()=>((activity.value||null)!==(c.activity_id||null))||((concept.value||null)!==(c.concept_id||null))||!!concept.value&&(entry.value!==originalEntry||end.value!==originalEnd||Number(quantity.value||0)!==Number(c.planned_quantity||0));
  const review=tcCompanyAssignmentNotice(provider,id?c.contractor_id:null,{changed:assignmentChanged,target:()=>JSON.stringify([workField?.value||c.work_id||'',activity.value,concept.value,entry.value,end.value,quantity.value]),related:[workField,activity,concept,entry,end,quantity],resource:()=>({id,concept:concept.value,from:entry.value,to:end.value})});
  const saveAssignment=tcNewAssignmentSaver({
   current:live,previous:id?c:null,
