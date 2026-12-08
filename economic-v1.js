@@ -288,7 +288,27 @@ function graph(data,amountScale=null){
 
  return svg+'</svg></div>';
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit};
+const referenceDayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'});
+function referenceDay(value){
+ if(typeof value!=='string')return null;
+ if(/^\d{4}-\d{2}-\d{2}$/.test(value)){
+  const key=new Date(value+'T00:00:00Z');
+  return Number.isFinite(key.getTime())&&key.toISOString().slice(0,10)===value?value:null;
+ }
+ if(!/^\d{4}-\d{2}-\d{2}T/.test(value)||!/(?:Z|[+-]\d{2}:\d{2})$/.test(value))return null;
+ const timestamp=new Date(value);
+ return Number.isFinite(timestamp.getTime())?referenceDayFormat.format(timestamp):null;
+}
+function costInitialReference(original,forecasts,date,margin){
+ const v0=(original.reference_versions||[]).find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved');
+ const approved=referenceDay(v0?v0.approved_date:original.baseline_at);
+ if(!approved||approved>date)return null;
+ const rows=leaves(v0?.phases||original.baseline||[]);
+ const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):
+  margin.worksheetInitialBaseline(v0,forecasts,date)||margin.first(forecasts,'baseline',date);
+ return {rows,initial};
+}
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -304,12 +324,10 @@ function inputCell(data,kind,activity,value,name='obra'){
 function costCard(data,margin,pmi,displayedPhysical,scope){
  const {entries,date,plan,forecasts}=data;
  const original=data.originalPlan||plan;
- const v0=(original.reference_versions||[]).find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved'&&v.approved_date<=date);
- const rows=leaves(v0?.phases||original.baseline||[]);
- const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):
-  marginLib.worksheetInitialBaseline(v0,forecasts,date)||marginLib.first(forecasts,'baseline',date);
+ const selected=costInitialReference(original,forecasts,date,marginLib);
+ const rows=selected?.rows||[],initial=selected?.initial;
  const costs=new Map((initial?.activity_costs||[]).map(c=>[c.activity_id,Number(c.amount)]));
- const hasPlan=(v0||original.baseline_at)&&rows.length&&costs.size===rows.length&&rows.every(row=>VALID(costs.get(row.id)));
+ const hasPlan=!!selected&&rows.length&&costs.size===rows.length&&rows.every(row=>VALID(costs.get(row.id)));
  const fraction=scheduleFraction(plan.working_calendar,rows);
  const actual=new Map();
  for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
@@ -429,7 +447,8 @@ function renderSummary(body,data){
   const source=data.originalPlan||data.plan;
   const atCut=root.TCGanttVersions?.activePlan(source,cut)||source;
   const plan={...atCut,working_calendar:data.plan.working_calendar};
-  if(plan.baseline_at?.slice(0,10)>cut){plan.baseline=[];plan.baseline_at=null;}
+  const baselineDay=referenceDay(plan.baseline_at);
+  if(plan.baseline_at&&(!baselineDay||baselineDay>cut)){plan.baseline=[];plan.baseline_at=null;}
   data={...data,plan,date:cut,entries,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
  }
  const f=finance(data.plan,data.entries,data.date);if(worksheetActual!==undefined){f.ac=worksheetActual;f.bac=worksheet.worksheet_meta.totals.offer;for(const row of f.rows){const line=worksheet.worksheet_meta.input.rows.find(l=>l.activity_id===row.id);row.budget=line?.offer??null;if(worksheet.worksheet_meta.input.actual_mode==='manual')row.actual=null;}}
