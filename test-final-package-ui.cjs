@@ -258,7 +258,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  const priorReader=ctx.readAll;ctx.readAll=async()=>[];
  run(`openWorkForm('${id}')`);await new Promise(resolve=>setTimeout(resolve,0));el('workNumber').value='02608';el('workLocation').value='Museros';
  for(const field of ['workAddress','workDocumentURL','workDocumentAdd','workStages','workChat','workDescription'])assert(!el(field),'Removed from compact work editor: '+field);
- ctx.eliteRequest=async(path,opts)=>{assert.equal(path,'/rest/v1/rpc/tc_save_work_editor');const body=JSON.parse(opts.body);assert.equal(body.work_fields.number,'02608');assert.equal(body.work_fields.location,'Museros');assert(!Object.hasOwn(body.work_fields,'workspace_layout'));throw Error('La obra cambió. Vuelve a abrirla.')};
+ ctx.eliteRequest=async(path,opts)=>{assert.equal(path,'/rest/v1/rpc/tc_save_work_editor');const body=JSON.parse(opts.body);assert.equal(body.work_fields.number,'02608');assert.equal(body.work_fields.location,'Museros');assert(!Object.hasOwn(body.work_fields,'workspace_layout'));throw Object.assign(Error('La obra cambió. Vuelve a abrirla.'),{status:400})};
  assert.equal(run("workDocumentURL('javascript:alert(1)')"),'');assert.equal(run("workDocumentURL('https://user:password@example.com')"),'');
  await el('workForm').onsubmit({preventDefault(){},submitter:el('workSave')});
  assert.match(el('ownFormStatus').textContent,/La obra cambió/);assert(el('workForm'));run('closeTaskDialog()');ctx.readAll=priorReader;

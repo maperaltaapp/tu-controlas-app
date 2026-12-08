@@ -64,5 +64,32 @@ function result(body){return {work:{...ctx.fixture,id:body.target_work,user_id:A
  await get('workForm').onsubmit({preventDefault(){}});assert.equal(calls,0);assert.match(get('ownFormStatus').textContent,/conservará/);
  reset();run('openWorkForm()');get('workName').value='Cero explícito';get('workSale').value='0';ctx.eliteRequest=async(_p,opts)=>{body=JSON.parse(opts.body);return result(body)};
  await get('workForm').onsubmit({preventDefault(){}});assert.equal(body.sale_total,0);assert.equal(body.expected_work,null);assert.deepEqual(body.expected_sale_rows,[]);
+ // Lost create response: confirm the stable work and explicit zero without repeating the write.
+ reset();let landed,reads=[];
+ ctx.readAll=async (table,query)=>{if(!['elite_works','elite_work_economic_entries'].includes(table))return [];reads.push([table,query]);return table==='elite_works'?[landed.work]:[{...saleRow,work_id:landed.work.id,amount:0}]};
+ ctx.eliteRequest=async(_p,opts)=>{calls++;landed=result(JSON.parse(opts.body));throw new TypeError('Corte de red')};
+ run('openWorkForm()');get('workName').value='Nueva obra sin segunda escritura';get('workSale').value='0';calls=0;
+ await get('workForm').onsubmit({preventDefault(){}});
+ assert.equal(calls,1);assert.equal(get('workForm'),null);
+ assert.equal(reads[0][1],'id=eq.'+landed.work.id);assert(reads[1][1].includes('work_id=eq.'+landed.work.id+'&kind=eq.contract'));
+
+ // If the previous save cannot be verified yet, retain the draft and don't send another write.
+ reset();let backendOnline=false;
+ ctx.readAll=async table=>{if(table==='elite_works'){if(!backendOnline)throw Error('Sin conexión');return [landed.work]}return [saleRow]};
+ ctx.eliteRequest=async(_p,opts)=>{calls++;landed=result(JSON.parse(opts.body));throw new TypeError('Respuesta perdida')};
+ run(`openWorkForm('${work}')`);await tick();get('workName').value='Nombre ya guardado';calls=0;
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(calls,1);assert.match(get('ownFormStatus').textContent,/confirmar/);
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(calls,1);
+ backendOnline=true;get('workName').value='Borrador nuevo';
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(calls,1);
+ assert.equal(get('workName').value,'Borrador nuevo');assert.match(get('ownFormStatus').textContent,/Los cambios nuevos no se guardaron/);
+
+ // A confirmed absence after a failed creation permits a later explicit retry with the same ID.
+ reset();const attempted=[];ctx.readAll=async()=>[];
+ ctx.eliteRequest=async(_p,opts)=>{const sent=JSON.parse(opts.body);attempted.push(sent.target_work);if(attempted.length===1)throw new TypeError('Sin guardar');return result(sent)};
+ run('openWorkForm()');get('workName').value='Reintento de la misma obra';
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(attempted.length,1);assert(get('workForm'));
+ await get('workForm').onsubmit({preventDefault(){}});assert.equal(attempted.length,2);
+ assert.equal(attempted[0],attempted[1]);assert.equal(get('workForm'),null);
  console.log('PASS: compact work editor, canonical sale, imported read-only source, retry without losing drafts, blank/zero, verified single save and stale session/read/write guards.');
 })().catch(error=>{console.error(error);process.exitCode=1});
