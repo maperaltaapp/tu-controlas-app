@@ -955,6 +955,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
   assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');assert.equal(await page.locator('#workNumber').inputValue(),'02608');assert.equal(await page.locator('#workLocation').inputValue(),'Museros, Valencia');
   await page.locator('#closeTask').click();
+  let workSaveResponses=0;
+  const workSaveRoute=/\/rest\/v1\/rpc\/tc_save_work_editor$/;
+  await page.route(workSaveRoute,async route=>{
+   const serverResponse=await route.fetch();
+   assert(serverResponse.ok(),'The isolated database must have committed before dropping the reply');
+   workSaveResponses++;return route.abort('failed');
+  });
   await page.evaluate(()=>openWorkForm());
   await page.locator('#workName').fill('Obra de precio manual QA');await page.locator('#workNumber').fill('VENTA-QA');await page.locator('#workSale').fill('50000');
   await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
@@ -972,6 +979,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert((await page.locator('#ecBody').innerText()).includes('52.000'));
   const saleHistory=await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada'),manualWork);
   assert.equal(saleHistory.length,2);assert(saleHistory.some(row=>row.fields.join(' ').includes('50000')&&row.fields.join(' ').includes('52000')));
+  assert.equal(workSaveResponses,2,'Each lost response was recovered by reads instead of repeating the write');
+  await page.unroute(workSaveRoute);
+  assert.equal(await page.evaluate(()=>NATIVE_WORKS.filter(w=>w.name==='Obra de precio manual QA').length),1);
+
 
   await page.locator('#ecEntryToggle').click();await page.locator('#ecContractValues').click();
   const contractInput=page.locator('[data-cost-kind="contract"]');assert(await contractInput.isEditable());

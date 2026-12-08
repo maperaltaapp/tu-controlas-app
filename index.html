@@ -645,7 +645,29 @@ function openWorkForm(id=null){
  const dialog=dialogForm(`<form id="workForm"><div class="top"><h2>${id?'Editar obra':'Nueva obra'}</h2><button type="button" id="closeTask" class="light">✕</button></div><label>N.º de obra<input id="workNumber" maxlength="40" value="${esc(details.number)}"></label><label>Nombre<input id="workName" required maxlength="160" value="${esc(w.name)}"></label><label>Estado<select id="workState" required>${workStateOptions(w)}</select></label><label>Ubicación<input id="workLocation" maxlength="160" value="${esc(details.location)}"></label><div class="form-pair"><label>Inicio<input id="workStart" type="date" value="${esc(w.start_date||'')}"></label><label>Fin<input id="workEnd" type="date" value="${esc(w.end_date||'')}"></label></div><label>Precio de venta (€)<input id="workSale" type="number" inputmode="decimal" min="0" max="10000000000" step="0.01" placeholder="${id?'Cargando…':'Sin datos'}" ${id?'disabled':''}></label><div id="ownFormStatus" class="status err" role="status"></div><button id="workPriceRetry" type="button" class="light" hidden>Reintentar carga del precio</button><div class="form-actions"><button id="workSave" class="dark" ${id?'disabled':''}>Guardar</button></div></form>`);
  const form=dialog.querySelector('#workForm'),field=key=>form.querySelector('#'+key);
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&!!session?.access_token&&dialog.isConnected&&$('workForm')===form;
- let saving=false,loaded=!id,sources=[],known=false,priceReadonly=false,loadGeneration=0;
+ let saving=false,loaded=!id,sources=[],known=false,priceReadonly=false,loadGeneration=0,pending=null;
+ const sameSaved=(saved,data)=>saved?.id===target&&saved.user_id===owner&&!!saved.updated_at&&saved.name===data.name&&saved.execution_state===data.state&&saved.start_date===data.start_date&&saved.end_date===data.end_date&&saved.workspace_layout?.work_details?.number===data.number&&saved.workspace_layout?.work_details?.location===data.location;
+ const sameCents=(amount,sale)=>amount!=null&&String(amount).trim()!==''&&Number.isFinite(Number(amount))&&Math.round(Number(amount)*100)===Math.round(sale*100);
+ async function verifyPending(draft){
+  const works=await readAll('elite_works','id=eq.'+encodeURIComponent(target));
+  if(!current())return 'stale';
+  if(!Array.isArray(works)||works.length>1||works.some(row=>row.id!==target||row.user_id!==owner||!row.updated_at))return 'unknown';
+  const saved=works[0];
+  if(!saved)return id?'conflict':'unchanged';
+  if(id&&saved.updated_at===w.updated_at)return 'unchanged';
+  if(!sameSaved(saved,draft.data))return 'conflict';
+  if(draft.sale!==null){
+   const rows=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(target)+'&kind=eq.contract&order=id.asc','id,user_id,work_id,kind,entry_date,amount');
+   if(!current())return 'stale';
+   if(!Array.isArray(rows)||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>!r.id||r.user_id!==owner||r.work_id!==target||r.kind!=='contract'||!/^\d{4}-\d{2}-\d{2}$/.test(r.entry_date)||r.amount==null||String(r.amount).trim()===''||!Number.isFinite(Number(r.amount))||Number(r.amount)<0))return 'unknown';
+   const active=rows.filter(row=>row.entry_date<=cut);
+   if(!active.length||!sameCents(active.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0)/100,draft.sale))return 'conflict';
+  }
+  return 'saved';
+ }
+ async function finish(){
+  closeTaskDialog();mode='works';await load();
+ }
  async function loadSale(){
   const request=++loadGeneration;loaded=false;field('workSave').disabled=true;field('workSale').disabled=true;field('workPriceRetry').hidden=true;
   try{
@@ -673,15 +695,38 @@ function openWorkForm(id=null){
   if(data.start_date&&data.end_date&&data.end_date<data.start_date){field('ownFormStatus').textContent='El fin debe ser posterior al inicio.';return}
   if(!priceReadonly&&known&&raw===''){field('ownFormStatus').textContent='Indica el precio de venta; se conservará el importe guardado.';return}
   if(sale!==null&&(!Number.isFinite(sale)||sale<0||sale>1e10||field('workSale').validity?.stepMismatch)){field('ownFormStatus').textContent='Introduce un precio entre 0 y 10.000.000.000 con un máximo de dos decimales.';return}
-  saving=true;field('workSave').disabled=true;field('ownFormStatus').textContent='Guardando…';
+  const draft={data,sale},editable=[...form.querySelectorAll('input,select')].filter(el=>!el.disabled);
+  const retryMessage='No se pudo confirmar el guardado. Pulsa Guardar para comprobarlo.';
+  saving=true;field('workSave').disabled=true;editable.forEach(el=>el.disabled=true);
   try{
-   const rawResult=await eliteRequest('/rest/v1/rpc/tc_save_work_editor',{method:'POST',body:JSON.stringify({target_work:target,expected_work:id?w.updated_at:null,work_fields:data,expected_sale_rows:sources,sale_total:sale})});
-   if(!current())return;
-   const result=Array.isArray(rawResult)?rawResult[0]:rawResult,saved=result?.work;
-   if(!saved||saved.id!==target||saved.user_id!==owner||!saved.updated_at||saved.name!==data.name||saved.execution_state!==data.state||saved.start_date!==data.start_date||saved.end_date!==data.end_date||saved.workspace_layout?.work_details?.number!==data.number||saved.workspace_layout?.work_details?.location!==data.location||sale!==null&&(result.sale_total==null||Math.round(Number(result.sale_total)*100)!==Math.round(sale*100)))throw Error('No se pudo verificar el guardado. Vuelve a abrir la obra antes de reintentar.');
-   closeTaskDialog();mode='works';await load();
+   if(pending){
+    field('ownFormStatus').textContent='Comprobando el guardado anterior…';
+    const state=await verifyPending(pending).catch(()=> 'unknown');
+    if(!current())return;
+    if(state==='saved'){
+     if(JSON.stringify(pending)!==JSON.stringify(draft))throw Error('El guardado anterior se confirmó. Los cambios nuevos no se guardaron. Vuelve a abrir la obra antes de aplicarlos.');
+     await finish();return;
+    }
+    if(state!=='unchanged')throw Error(state==='conflict'?'La obra o su precio cambiaron. Vuelve a abrirla antes de guardar.':retryMessage);
+    pending=null;
+   }
+   field('ownFormStatus').textContent='Guardando…';
+   try{
+    const rawResult=await eliteRequest('/rest/v1/rpc/tc_save_work_editor',{method:'POST',body:JSON.stringify({target_work:target,expected_work:id?w.updated_at:null,work_fields:data,expected_sale_rows:sources,sale_total:sale})});
+    if(!current())return;
+    const result=Array.isArray(rawResult)?rawResult[0]:rawResult;
+    if(!sameSaved(result?.work,data)||sale!==null&&!sameCents(result?.sale_total,sale))throw Error('No se pudo verificar la respuesta.');
+   }catch(error){
+    if(!current())return;
+    if(error.status>=400&&error.status<500&&error.status!==408)throw error;
+    pending=draft;
+    const state=await verifyPending(draft).catch(()=> 'unknown');
+    if(!current())return;
+    if(state!=='saved')throw Error(state==='conflict'?'La obra o su precio cambiaron. Vuelve a abrirla antes de guardar.':retryMessage);
+   }
+   await finish();
   }catch(error){if(current())field('ownFormStatus').textContent=error.message}
-  finally{saving=false;if(current())field('workSave').disabled=false}
+  finally{saving=false;if(current()){field('workSave').disabled=false;editable.forEach(el=>el.disabled=false)}}
  };
 }
 
