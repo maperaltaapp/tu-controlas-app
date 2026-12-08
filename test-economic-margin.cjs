@@ -165,3 +165,30 @@ try{
  assert.equal(JSON.stringify(calendarPlan),frozen);
 }finally{delete global.TCWorkCalendar;}
 console.log('PASS: economic PV and SPI use the effective work calendar including weekends, holidays and working exceptions; CPI is unchanged.');
+
+{
+ const v0={...versions[0],phases:[{id:'a'},{id:'b'}]},v1={...versions[1],scope:'Inicial'};
+ const make=(ref,initial=[100000,250000],updated=365000,basis={initial:false,updated:false})=>({
+  id:'sheet-'+ref.id,snapshot_type:'worksheet',as_of:date,created_at:'2026-11-26T1'+ref.version+':00Z',
+  worksheet_meta:{input:{rows:initial.map((n,i)=>({activity_id:i?'b':'a',initial:n})),includes_indirect:basis},
+   totals:{initial:initial.reduce((x,y)=>x+y,0),updated},planning:{reference_id:ref.id,reference_version:ref.version,reference_scope:ref.scope}}
+ });
+ const original=make(v0),check=(latest,opts={})=>{
+  const all=opts.versions||[v0,v1];
+  const records=[opts.original||original,latest,...(opts.k?[{snapshot_type:'k_setting',as_of:date,k_indirect_pct:opts.k}]:[])];
+  const snapshot=JSON.stringify(records);
+  const result=M.closingCostComparison(latest,all,records,date,M.worksheetComparison(latest,all,v1.scope),M.summary({records,date}));
+  assert.equal(JSON.stringify(records),snapshot,'Comparison must not change saved cost history');
+  return result;
+ };
+ assert.deepEqual(check(make(v1)),{reason:null,difference:15000});
+ assert.deepEqual(check(make(v1,[100000,250000],350000.01)),{reason:null,difference:.01});
+ assert.deepEqual(check(make(v1,[100000,250000],350000)),{reason:null,difference:0});
+ assert.deepEqual(check(make(v1,[100000,250000],345000),{k:8}),{reason:null,difference:-5400});
+ assert.deepEqual(check(make(v1,[110000,240000])),{reason:'unverified',difference:null},'Equal sum alone does not establish the original per-activity costs');
+ const changed={...v1,scope:'Alcance ampliado'};
+ assert.deepEqual(check(make(changed),{versions:[v0,changed]}),{reason:'scope',difference:null});
+ assert.deepEqual(check(make(v1,[100000,250000],365000,{initial:false,updated:true})),{reason:'basis',difference:null});
+ assert.deepEqual(check(make(v1,[100000,250000],365000,{initial:null,updated:null})),{reason:'basis',difference:null});
+ assert.deepEqual(check(make(v1,[100000,250000],null)),{reason:null,difference:null});
+}
