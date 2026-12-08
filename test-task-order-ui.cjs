@@ -4,6 +4,30 @@ const map=new Map();function el(id){if(!map.has(id))map.set(id,{id,innerHTML:'',
 const ctx=vm.createContext({console,Date,Map,URL,URLSearchParams,crypto,MutationObserver:class{observe(){}},localStorage:{getItem(){return null},setItem(){},removeItem(){}},document:{getElementById:el,querySelectorAll(){return []},querySelector(){return null},createElement(){return el('taskDialog')},body:{appendChild(){},append(){}}},window:{isSecureContext:true},navigator:{},location:{search:'',pathname:'/'},history:{replaceState(){}},setTimeout,clearTimeout});
 ctx.window=ctx;vm.runInContext(fs.readFileSync(__dirname+'/work-calendar.js','utf8'),ctx);vm.runInContext(fs.readFileSync(__dirname+'/shared-holidays.js','utf8'),ctx);ctx.structuredClone=structuredClone;vm.runInContext(fs.readFileSync(__dirname+'/planning-engine.js','utf8'),ctx);vm.runInContext(fs.readFileSync(__dirname+'/planning-hierarchy.js','utf8'),ctx);vm.runInContext(script,ctx);const run=s=>vm.runInContext(s,ctx);const t=(id,patch={})=>({id,title:'Revisar planos de prueba',category:'work',work_id:'w1',work_name:'Obra prueba',due_at:'2026-10-12T08:00:00Z',start_at:null,status:'pending',completed:false,priority:'normal',stage:'Preparación',labels:[],checklists:[],recurrence:'none',updated_at:'2026-10-12T07:00:00Z',...patch});
 
+// Indexed boards must retain the exact legacy stages/cards, including undated control stages.
+run(`{
+ NATIVE_WORKS=[{id:'wa',stages:['Inicio','General','Inicio']},{id:'wb',archived_at:'2026-01-01'},{id:'wc'}];
+ const fixture=[
+  {id:'one',work_id:'wa',stage:'Inicio',title:'Uno'},
+  {id:'hidden',work_id:'wa',stage:'Control',control_id:'x',title:'Oculta'},
+  {id:'dated',work_id:'wa',control_id:'x',start_at:'2026-01-02',title:'Con fecha'},
+  {id:'done',work_id:'wa',stage:'Cierre',deleted_at:'2026-01-03',completed:true,title:'Borrada'},
+  {id:'old',work_id:'wb',title:'En archivo'},{id:'personal',work_id:null,category:'personal',title:'Personal'},
+  {id:'other',work_id:'other',title:'Sin correspondencia'}
+ ];
+ const legacy=flag=>NATIVE_WORKS.filter(w=>flag||!w.archived_at).map(w=>({...w,lists:[...new Set([...(w.stages||[]),...fixture.filter(t=>t.work_id===w.id).map(t=>t.stage||'General')])].map(name=>({id:name,name})),cards:fixture.filter(t=>t.work_id===w.id&&(!t.control_id||t.due_at||t.start_at)).map(nativeCard)}));
+ let visits=0;
+ OWN_TASKS=fixture.map(t=>({...t,get work_id(){visits++;return t.work_id}}));
+ globalThis.boardParity=[false,true].every(flag=>JSON.stringify(nativeBoards(flag))===JSON.stringify(legacy(flag)));
+ visits=0;nativeBoards();
+ // Each task is visited once for the index, plus once when a visible card copies its fields.
+ globalThis.boardVisits=visits;
+ globalThis.personalUntouched=ownBoards()[0].cards[0].id;
+ OWN_TASKS[0]={...fixture[0],work_id:'wc'};
+ globalThis.newCard=nativeBoards().find(b=>b.id==='wc').cards[0].id;
+}`);
+assert.equal(ctx.boardParity,true);assert.equal(ctx.boardVisits,10);
+assert.equal(ctx.personalUntouched,'personal');assert.equal(ctx.newCard,'one');
 ctx.structuredClone=structuredClone;el('taskResults').prepend=node=>{el('taskResults').innerHTML=node.textContent+el('taskResults').innerHTML};run("session={access_token:'fixture',user:{id:'owner'}};nativeReady=true;NATIVE_WORKS=[{id:'w1',name:'Obra A'},{id:'w2',name:'Obra B'}];OWN_TASKS=['a','b','c'].map((id,i)=>({id,user_id:'owner',work_id:i===2?'w2':'w1',category:'work',title:id.toUpperCase(),due_at:madridDay()+'T12:00:00Z',stage:'General',status:'pending',completed:false,updated_at:'stamp'}));persisted=[];readAll=async()=>persisted;load=async()=>{};taskWork='w1';taskSource='all';taskFilter='all';taskPriority='all';taskQuery='Obra A';mode='tasks'");vm.runInContext(fs.readFileSync(__dirname+'/task-order.js','utf8'),ctx);
 (async()=>{await run('load()');run('tasks()');assert(el('taskResults').innerHTML.includes('task-order-handle'));assert(!el('taskResults').innerHTML.includes('data-task-order="task:c"'));const before=run('JSON.stringify(OWN_TASKS)');run("eliteRequest=async(path,options)=>{const data=JSON.parse(options.body);lastPayload=data;persisted=[{group_key:data.target_group,revision:1,items:data.new_order}];return persisted}");assert.equal(await run("tcMoveTask('task:b','task:a',false)"),true);assert.equal(run('JSON.stringify(lastPayload.new_order)'),JSON.stringify(['task:b','task:a','task:c']));assert.equal(run('JSON.stringify(OWN_TASKS)'),before);assert(el('taskResults').innerHTML.indexOf('data-task-order="task:b"')<el('taskResults').innerHTML.indexOf('data-task-order="task:a"'));
 run("eliteRequest=async()=>{throw Error('Conflicto de revisión')}");assert.equal(await run("tcMoveTask('task:a','task:b',false)"),false);assert(el('taskResults').innerHTML.includes('Conflicto de revisión'));assert(el('taskResults').innerHTML.indexOf('data-task-order="task:b"')<el('taskResults').innerHTML.indexOf('data-task-order="task:a"'));
