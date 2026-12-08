@@ -444,6 +444,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(report.activities[0].contractor_name,'Aridos QA');
   assert.equal(report.activities[0].concept_name,'Bomba estacionaria QA');
   assert.equal(report.activities[0].actual_quantity,2.5);
+  assert.equal(await page.locator('#reportWork').inputValue(),daily.work,'Saving a report keeps its work selected in the history');
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await page.locator('[data-report-id]').count(),1);
   assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
@@ -622,6 +623,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyBatchForm').waitFor({state:'detached'});
   assert.equal(batchEdits,2,'Confirmed edit recovers without a third write');
   await page.unroute(batchEditRoute);
+  await page.waitForSelector('#reportWork');
+  assert.equal(await page.locator('#reportWork').inputValue(),noGanttWork,'Saving a batch opens the history of the same work');
   const editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
   assert.equal(editedLot.length,2);
   assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
