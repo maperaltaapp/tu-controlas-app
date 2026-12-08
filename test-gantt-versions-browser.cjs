@@ -317,6 +317,35 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('[data-gantt-resource="'+reviewed.id+'"]').count(),1);
   await page.locator('#closeTask').click();
 
+  const activityPlan=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
+  await page.setViewportSize({width:390,height:900});
+  await page.click('#gvProgressSwitch');
+  const companyCell=page.locator('[data-gv-resources="'+selectedActivity+'"]');
+  assert.equal(await companyCell.innerText(),'Aridos QA','A directory name is not duplicated by the legacy activity');
+  await companyCell.click();await page.locator('#ganttNewResource').click();
+  const anotherCompany=await page.evaluate(()=>CONTRACTORS.find(c=>c.name==='Equipo de prueba'));
+  assert(anotherCompany,'A distinct existing company is available in the local fixture');
+  await page.selectOption('#controlProvider',anotherCompany.id);
+  await page.fill('#controlNotes','Segunda subcontrata desde Avances QA');
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  await page.waitForFunction(({id,name})=>document.querySelector('[data-gv-resources="'+id+'"]')?.textContent.includes(name),{id:selectedActivity,name:anotherCompany.name});
+  assert.deepEqual((await companyCell.innerText()).split(' · ').sort(),['Aridos QA',anotherCompany.name].sort());
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Assigned names do not create mobile horizontal scrolling');
+  await companyCell.click();
+  const sameResource=page.locator('[data-gantt-resource="'+reviewed.id+'"]');
+  await sameResource.click();assert.equal(await page.locator('#controlActivity').inputValue(),selectedActivity);
+  await page.fill('#controlNotes','No guardar Avances QA');await page.locator('#closeTask').click();
+  const fromList=await page.evaluate(async ({row,activity})=>{
+   const linked=(await readAll('elite_work_contractors')).filter(x=>x.activity_id===activity&&!x.unlinked_at);
+   return {same:linked.find(x=>x.id===row),people:linked.map(x=>x.contractor_id)};
+  },{row:reviewed.id,activity:selectedActivity});
+  assert.equal(fromList.same.notes,linkedResource.notes);
+  assert(fromList.people.includes(anotherCompany.id));
+  assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),activityPlan);
+  await page.click('#gvProgressSwitch');
+  assert.equal(await page.locator('.g-grid-row [data-gv-resources]').count(),0);
+
   await page.setViewportSize({width:390,height:900});
   const daily=await page.evaluate(async()=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
