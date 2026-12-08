@@ -27,6 +27,17 @@ function result(body){return {work:{...ctx.fixture,id:body.target_work,user_id:A
  assert(document.querySelector('[data-state-move="execution:1"]').hasAttribute('disabled'));
  assert.deepEqual(Array.from(run('NATIVE_WORKS.map(w=>w.execution_state)')),['execution','studies'],'moving headings never changes works');
  storage.clear();
+ reset();
+ run("fixture.name='Obra Ñandú';fixture.workspace_layout={work_details:{location:'València',number:'0037',address:'Calle del Mar 1'}};works()");
+ const findWork=value=>{get('portfolioQuery').value=value;get('portfolioQuery').oninput();return !!document.querySelector('#portfolioRows .tc-work-name')};
+ assert.equal(findWork('nandu valencia 0037'),true);
+ assert.equal(findWork('10/10/26'),true);
+ assert.equal(findWork('mar 1'),true);
+ assert.equal(findWork('mar 9'),false);
+ run("fixture.workspace_layout.work_details.location='Castellón';works()");
+ assert.equal(findWork('valencia'),false);
+ assert.equal(findWork('castellon'),true);
+
  reset();ctx.readAll=async()=>[saleRow];ctx.load=async()=>{};run(`openWorkForm('${work}')`);await tick();
  assert.equal(get('workSale').value,'118000');assert.equal(get('workSave').disabled,false);
  for(const field of ['workAddress','workDocumentURL','workStages','workChat','workDescription'])assert.equal(get(field),null);
