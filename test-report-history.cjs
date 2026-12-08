@@ -58,7 +58,23 @@ node('reportDateKind').onchange({target:{value:'day'}});node('reportDay').onchan
 assert(!node('content').innerHTML.includes('id="reportHistory"'));assert(!node('content').innerHTML.includes('id="reportNew"'));await (async()=>{pending=context.openFollowup();resolveRead(records);await pending})();assert.equal(node('reportWork').value,'a');assert(!node('content').innerHTML.includes('tc-report-work'));assert(node('content').innerHTML.includes('Intermedia'));assert(!node('content').innerHTML.includes('Actual'));
 node('reportWork').onchange({target:{value:''}});node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});node('reportDateKind').onchange({target:{value:'all'}});assert(node('content').innerHTML.includes('Actual'));
 node('reportCompany').onchange({target:{value:'b-id'}});assert(node('content').innerHTML.includes('Hormigón · Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));
-node('reportCompany').onchange({target:{value:''}});assert(node('content').innerHTML.includes('Intermedia'));
+// The search and the displayed/exported activities honor the same company scope.
+records[1].activities[0].activity_name='Extendido';
+records[1].activities[0].observations='Compactación verificada';
+records[1].activities.push({contractor_id:'b-id',contractor_name:'Hormigón',activity_name:'Bombeo auxiliar',concept_name:'Bomba móvil',observations:'Revisión de manguera'});
+const typeSearch=value=>node('reportSearch').oninput({target:{value,selectionStart:value.length}});
+node('reportCompany').onchange({target:{value:'a-id'}});
+for(const term of ['bombeo','bomba movil','manguera','hormigon','extendido manguera']){
+ typeSearch(term);assert(!node('content').innerHTML.includes('data-report-id="2"'),'Incorrect result for company A / '+term);
+ assert(!node('content').innerHTML.includes('id="reportExportCsv"'));
+}
+typeSearch('aridos compactacion');assert(node('content').innerHTML.includes('data-report-id="2"'));
+typeSearch('obra a actual');assert(node('content').innerHTML.includes('data-report-id="2"'));
+node('reportCompany').onchange({target:{value:'b-id'}});
+typeSearch('manguera');assert(node('content').innerHTML.includes('data-report-id="2"'));
+node('reportCompany').onchange({target:{value:''}});
+typeSearch('bomba movil');assert(node('content').innerHTML.includes('data-report-id="2"'));
+typeSearch('');assert(node('content').innerHTML.includes('Intermedia'));
 context.followWork='work-no-longer-available';
 pending=context.openFollowup();resolveRead(records);await pending;assert.equal(node('reportWork').value,'');
 context.followWork='b';pending=context.openFollowup();rejectRead(Error('Sin red'));await pending;
