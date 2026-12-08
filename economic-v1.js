@@ -14,9 +14,13 @@ function summarizeMeasurements(rows,measured){
  const result={value:null,count,total:rows.length,coverage:null,complete:count>0&&count===rows.length};
  const weight=rows.reduce((n,r)=>n+Number(r.weight),0);
  if(!count||!rows.every(r=>VALID(r.weight))||Math.abs(weight-100)>.01)return result;
- let contribution=0,coverage=0;
- measured.forEach((v,i)=>{if(v!==null){coverage+=rows[i].weight;contribution+=rows[i].weight*v/100;}});
- return {...result,coverage:Math.min(100,coverage),value:coverage>0?Math.min(100,contribution):null};
+ let contribution=0,coverage=0,complete=true;
+ measured.forEach((v,i)=>{
+  const weight=rows[i].weight;
+  if(v!==null){coverage+=weight;contribution+=weight*v/100;}
+  else if(weight>0)complete=false;
+ });
+ return {...result,complete,coverage:Math.min(100,coverage),value:coverage>0?Math.min(100,contribution):null};
 }
 function physical(plan,date){const m=physicalMeasurement(plan,date);return m.complete?m.value:null;}
 function scheduleFraction(calendar,rows){
@@ -51,7 +55,7 @@ function curve(plan,asOf){
  const measured=new Set(),latest=actual.map(()=>null);
  const histories=actual.map(row=>{
   const observations=(row.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100);
-  for(const entry of observations)measured.add(entry.date);
+  if(row.weight>0)for(const entry of observations)measured.add(entry.date);
   return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
  });
  const from=Math.min(...rows.map(r=>day(r.start)-1),...Array.from(measured,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
