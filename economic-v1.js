@@ -7,7 +7,10 @@ const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString()
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
 const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
 function physicalMeasurement(plan,date,rows=leaves(plan.phases||[])){
- const measured=rows.map(r=>observed(r,date)),count=measured.filter(v=>v!==null).length;
+ return summarizeMeasurements(rows,rows.map(r=>observed(r,date)));
+}
+function summarizeMeasurements(rows,measured){
+ const count=measured.filter(v=>v!==null).length;
  const result={value:null,count,total:rows.length,coverage:null,complete:count>0&&count===rows.length};
  const weight=rows.reduce((n,r)=>n+Number(r.weight),0);
  if(!count||!rows.every(r=>VALID(r.weight))||Math.abs(weight-100)>.01)return result;
@@ -44,12 +47,27 @@ function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
 }
 function curve(plan,asOf){
  const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline];
- const measured=new Set(actual.flatMap(r=>(r.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100).map(o=>o.date)));
+ // Walk each chronological history once, preserving the original order for observations on the same day.
+ const measured=new Set(),latest=actual.map(()=>null);
+ const histories=actual.map(row=>{
+  const observations=(row.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100);
+  for(const entry of observations)measured.add(entry.date);
+  return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
+ });
  const from=Math.min(...rows.map(r=>day(r.start)-1),...Array.from(measured,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
  const fraction=scheduleFraction(plan.working_calendar,baseline),points=[];
  if(to-from<=3660)for(let n=from;n<=to;n++){
   const date=iso(n);
-  const m=measured.has(date)?physicalMeasurement(plan,date,actual):null;
+  let m=null;
+  if(measured.has(date)){
+   for(let i=0;i<histories.length;i++){
+    const history=histories[i],observations=history.observations;
+    while(history.next<observations.length&&observations[history.next].date<=date){
+     latest[i]=observations[history.next++].percent;
+    }
+   }
+   m=summarizeMeasurements(actual,latest);
+  }
   points.push({date,planned:planned(plan,date,fraction,baseline),real:m?.value??null,partial:!!m&&!m.complete});
  }
  const samples=points.filter(p=>p.real!==null&&!p.partial);

@@ -219,3 +219,20 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  assert.equal(missing.rows[1].actual,null);
  assert.equal(missing.certified,null);
 }
+
+// The curve walks each observation history chronologically, without changing its tied-day semantics.
+{
+ const date='2026-11-12',start='2026-11-01',end='2026-11-30';
+ const obs=(day,percent)=>({date:'2026-11-'+String(day).padStart(2,'0'),percent});
+ const phases=[
+  {id:'a',weight:60,start,end,observations:[obs(10,55),obs(3,10),obs(10,50),obs(30,99),obs(11,101)]},
+  {id:'b',weight:40,start,end,observations:[obs(8,25),obs(12,40),obs(3,-1)]}
+ ];
+ const plan={phases,baseline:[],baseline_at:null},copy=JSON.stringify(plan),chart=E.curve(plan,date);
+ const got=chart.points.filter(p=>p.real!==null).map(p=>[p.date,p.real,p.partial]);
+ assert.deepEqual(got,[['2026-11-03',6,true],['2026-11-08',16,false],['2026-11-10',40,false],['2026-11-12',46,false]]);
+ for(const [date,value,partial] of got){const m=E.physicalMeasurement(plan,date);assert.equal(value,m.value);assert.equal(partial,!m.complete)}
+ assert.equal(JSON.stringify(plan),copy,'Never sort the stored observations in place');
+ const withZero={phases:[{...phases[0],weight:100,observations:[obs(3,0)]}]};
+ assert.equal(E.curve(withZero,date).points.find(p=>p.real!==null).real,0);
+}
