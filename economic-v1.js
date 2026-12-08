@@ -206,6 +206,8 @@ function graph(data,amountScale=null){
   }
   return line;
  };
+ const realPoints=amountScale===null?points.filter(p=>Number.isFinite(p.real)):[];
+ const singleReal=realPoints.length===1?realPoints[0]:null;
  const label=amountScale===null?'Curva de avance previsto y real por partidas':'Curva S de costes: Plan inicial, Real acumulado, Plan actualizado y Tendencia CPI';
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of amountScale===null?[0,25,50,75,100]:[0,20,40,60,80,100]){
@@ -224,10 +226,12 @@ function graph(data,amountScale=null){
  svg+='<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible">';
  const draw=(name,color,d,dash='')=>d?`<path data-series="${name}" d="${d}" stroke="${color}" fill="none" stroke-width="${amountScale===null?2.1:2.6}" stroke-linecap="round" stroke-linejoin="round"${dash?' stroke-dasharray="'+dash+'"':''} vector-effect="non-scaling-stroke"/>`:'';
  svg+=draw('planned','#246c9e',path('planned',points,true));
- svg+=draw('recorded','#16835d',path('real',points,true));
+ if(!singleReal)svg+=draw('recorded','#16835d',path('real',points,true));
  if(data.updated?.length>1)svg+=draw('updated','#7540a5',path('updated',data.updated,true),'5 4');
  if(data.trend.length>1)svg+=draw('cpi','#bf610f',path('real',data.trend),'5 5');
  svg+='</svg>';
+ // One observation has a location but no slope. Keep the indication 8 px wide, not a time interval.
+ if(singleReal)svg+=`<svg x="${x(singleReal.date)}%" y="${y(singleReal.real)}%" width="1" height="1" overflow="visible"><line data-series="recorded" data-single-measurement x1="-4" x2="4" y1="0" y2="0" stroke="#16835d" stroke-width="2.1" stroke-linecap="round"><title>${escape(singleReal.date)} · ${percent(singleReal.real)}</title></line></svg>`;
  if(amountScale!==null){
   const lastReal=points.findLast(p=>Number.isFinite(p.real));
   if(lastReal)svg+=`<circle data-cost-end="recorded" cx="${x(lastReal.date)}%" cy="${y(lastReal.real)}%" r="2.6" fill="#16835d"><title>${lastReal.date} · ${euro(lastReal.real*amountScale/100)}</title></circle>`;
