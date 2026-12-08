@@ -870,6 +870,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#portfolioQuery').fill(query);
    assert.equal(await page.locator('.tc-work-name:visible').count(),1,'Obra found by '+query);
   }
+  const listedPrice=page.locator('.tc-work-price:visible');
+  await page.waitForFunction(()=>document.querySelector('.tc-work-price [data-price]')?.textContent.includes('118.000'));
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert.match(await listedPrice.innerText(),/^Precio de venta:\s*118\.000\s*€$/u);
+   assert(await listedPrice.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Price stays inside the work cell at '+width);
+  }
+  await page.locator('#portfolioQuery').fill('sin planificación qa');
+  await page.waitForFunction(()=>!document.querySelector('#priceState')?.textContent);
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  assert.equal(await listedPrice.innerText(),'Precio de venta: —','Missing price is not zero');
+  await page.locator('#portfolioQuery').fill('museros 17/12/26');
   await page.locator('.tc-work-name:visible').click();
   assert.equal(await page.locator('#ecWork').inputValue(),editedWork,'One click opens the right Control de Avance directly');
   await page.locator('.tc-panel-tabs').getByRole('button',{name:'Obras',exact:true}).click();
@@ -897,6 +909,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#workSale').fill('52000');await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
   await page.locator('#portfolioQuery').fill('precio manual');
   await page.waitForFunction(id=>document.querySelector('[data-price="'+id+'"]')?.textContent.includes('52.000'),manualWork);
+  assert.match(await listedPrice.innerText(),/^Precio de venta:\s*52\.000\s*€$/u);
   await page.evaluate(id=>tcOpenEconomy(id),manualWork);
   assert((await page.locator('#ecBody').innerText()).includes('52.000'));
   const saleHistory=await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada'),manualWork);
