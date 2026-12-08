@@ -170,9 +170,16 @@ root.tcReweightGantt=async function(work,records,entries=[]){
 
 
 /* Execution is separate from the planning board and always uses operational rows. */
-function progressCompanies(row){
- const company=CONTRACTORS.find(c=>c.id===row.contractor_id);
- return company?.name||'—';
+function progressCompanies(row,assignments){
+ const names=new Set();
+ for(const assignment of assignments||[]){
+  const name=CONTRACTORS.find(c=>c.id===assignment.contractor_id)?.name||assignment.name;
+  if(name)names.add(name);
+ }
+ // Keep older activity assignments visible, without listing the company twice.
+ const legacy=CONTRACTORS.find(c=>c.id===row.contractor_id);
+ if(legacy?.name)names.add(legacy.name);
+ return [...names].join(' · ');
 }
 function progressAlive(s,epoch,work){return state===s&&sessionEpoch===epoch&&G2.work===work&&mode==='gantts'&&s.progressMode&&isUpdated();}
 async function saveProgressEdit(){
@@ -219,14 +226,25 @@ gRender=function(){
  document.querySelector('.g-footer')?.setAttribute('hidden','');
  $('gSelection')?.setAttribute('hidden','');
  const fieldset=document.querySelector('.g-editable');if(!fieldset)return;
- const rows=planOf(G2.work).phases||[],nums=M.numbers(rows);
+ const work=G2.work,epoch=sessionEpoch,rows=planOf(work).phases||[],nums=M.numbers(rows),assigned=new Map();
+ for(const record of WORK_CONTRACTORS)if(record.work_id===work&&record.activity_id&&!record.unlinked_at){
+  if(!assigned.has(record.activity_id))assigned.set(record.activity_id,[]);
+  assigned.get(record.activity_id).push(record);
+ }
  fieldset.innerHTML='<div id="gvProgressList" class="gv-progress-list"><table><thead><tr><th>Actividad · Avance</th><th>Subcontrata</th></tr></thead><tbody>'+rows.map(row=>{
   const progress=gProgress(row),group=TCGantt.isGroup(rows,row),active=s.progressEdit?.id===row.id,value=active?s.progressEdit.value:progress;
   const control=active?'<input type="range" min="0" max="100" step="1" value="'+(value??0)+'" aria-label="'+esc('Avance de '+row.name)+'" data-gv-progress="'+row.id+'">':'';
-  return '<tr><td><span class="gv-progress-name" title="'+esc(row.name)+'">'+nums.get(row.id)+' · '+esc(row.name)+'</span><div class="gv-progress-bar '+(active?'is-editing':'')+'" '+(!group&&!row.milestone?'data-gv-activate="'+row.id+'" tabindex="0" role="button" aria-label="'+esc('Editar avance de '+row.name)+'"':'role="progressbar" aria-label="'+esc('Avance de '+row.name)+'" aria-valuemin="0" aria-valuemax="100"'+(progress==null?'':' aria-valuenow="'+progress+'"'))+'><i style="width:'+(value??0)+'%"></i>'+control+'<span>'+(value==null?'Sin medición':Math.round(value)+'%')+'</span></div></td><td>'+esc(progressCompanies(row))+'</td></tr>';
+  const companyNames=progressCompanies(row,assigned.get(row.id));
+  const companies=group||row.milestone?esc(companyNames||'—'):
+   '<button type="button" class="gv-progress-companies" data-gv-resources="'+esc(row.id)+'" aria-label="'+esc('Recursos de '+row.name)+(companyNames?': '+esc(companyNames):'')+'">'+esc(companyNames||'Sin subcontrata')+'</button>';
+  return '<tr><td><span class="gv-progress-name" title="'+esc(row.name)+'">'+nums.get(row.id)+' · '+esc(row.name)+'</span><div class="gv-progress-bar '+(active?'is-editing':'')+'" '+(!group&&!row.milestone?'data-gv-activate="'+row.id+'" tabindex="0" role="button" aria-label="'+esc('Editar avance de '+row.name)+'"':'role="progressbar" aria-label="'+esc('Avance de '+row.name)+'" aria-valuemin="0" aria-valuemax="100"'+(progress==null?'':' aria-valuenow="'+progress+'"'))+'><i style="width:'+(value??0)+'%"></i>'+control+'<span>'+(value==null?'Sin medición':Math.round(value)+'%')+'</span></div></td><td>'+companies+'</td></tr>';
  }).join('')+'</tbody></table></div>';
  $('gvProgressList').scrollTop=oldScroll;
- const epoch=sessionEpoch,work=G2.work;
+ fieldset.querySelectorAll('[data-gv-resources]').forEach(button=>button.onclick=async()=>{
+  if(!progressAlive(s,epoch,work)||G2.busy)return;
+  if(s.progressEdit&&!await saveProgressEdit())return;
+  if(progressAlive(s,epoch,work)&&!G2.busy)root.tcGanttActivityResources?.(button.dataset.gvResources);
+ });
  fieldset.querySelectorAll('[data-gv-activate]').forEach(bar=>{
   const activate=()=>{if(!progressAlive(s,epoch,work)||G2.busy||s.progressEdit?.id===bar.dataset.gvActivate)return;
    if(s.progressEdit){saveProgressEdit();return}
@@ -244,7 +262,7 @@ gRender=function(){
  });
 };
 document.addEventListener('pointerdown',event=>{
- if(!state?.progressMode||!state.progressEdit||event.target.closest?.('.gv-progress-bar'))return;
+ if(!state?.progressMode||!state.progressEdit||event.target.closest?.('.gv-progress-bar,[data-gv-resources]'))return;
  saveProgressEdit();
 },true);
 

@@ -129,6 +129,7 @@ function showGanttResources(id){
  dialog.querySelector('#ganttNewResource').onclick=()=>editWorkContractor(null,activity.contractor_id,{workId:work,activityId:id});
  dialog.querySelectorAll('[data-gantt-resource]').forEach(button=>button.onclick=()=>editWorkContractor(button.dataset.ganttResource,null,{workId:work,activityId:id}));
 }
+root.tcGanttActivityResources=showGanttResources;
 function activityAvailabilityReview(work,form){
  const panel=form.querySelector('#gaAvailability');
  const reason=form.querySelector('#gaReason');

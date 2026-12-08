@@ -43,7 +43,8 @@ const execution=fs.readFileSync(__dirname+'/gantt-version-ui.js','utf8');
 assert.doesNotMatch(source,/<small class="g-contractor"/);
 assert.doesNotMatch(source,/class="tc-row-progress"/);
 assert.ok(execution.includes("CONTRACTORS.find(c=>c.id===row.contractor_id)"));
-assert.ok(execution.includes("company?.name||'—'"));
+assert.match(execution,/record.work_id===work&&record.activity_id&&!record.unlinked_at/);
+assert.match(execution,/tcGanttActivityResources/);
 assert.ok(execution.includes('Avances y Subcontratas'));
 
 // TC-050: exercise deletion without server calls using an isolated sandbox.
