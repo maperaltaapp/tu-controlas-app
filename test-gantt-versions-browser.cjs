@@ -1127,6 +1127,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const importName=await page.locator('.ec-sheet-table tbody th').first().innerText();
   const beforeImport=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork);
   await page.locator('[data-sheet-import]').click();
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-dañados.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Plan inicial\nExcavación;1"25"\n')});
+  await page.getByText(/comillas mal cerradas o fuera de sitio/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A damaged amount must not become an applicable amount');
+  const overLimit='Partida;Plan inicial\n'+Array.from({length:275},(_,i)=>'Actuación '+i+';'+i).join('\n');
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-extensos.csv',mimeType:'text/csv',buffer:Buffer.from(overLimit)});
+  await page.getByText(/supera 275 filas/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A partial import must never reach the draft');
   await page.locator('[data-sheet-file]').setInputFiles({name:'planilla-costes.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Oferta;Plan inicial;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;99000\nTotal;90000;94000;99000\n')});
   await page.locator('[data-import-apply]:not([disabled])').waitFor();
   for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Worksheet import preview fits at '+width)}

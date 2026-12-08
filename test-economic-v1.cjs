@@ -90,6 +90,21 @@ const commaHeavy='Partida;Oferta;Plan inicial;Plan actualizado\n"Montaje, trasla
 assert.deepEqual(I.csvRows(commaHeavy),[['Partida','Oferta','Plan inicial','Plan actualizado'],['Montaje, traslado, ajuste, control, limpieza','1.000,25','0,00','1.200,50']]);
 const {DOMParser}=require('linkedom'),sheetPath='xl/worksheets/sheet1.xml';
 const numericSample=new Map([[sheetPath,`<worksheet><row><c r="A1" t="inlineStr"><is>Demo</is></c><c r="B1"><v>1234.567</v></c><c r="C1" t="n"><v>1.005</v></c><c r="D1" t="n"><v>2.5e2</v></c><c r="E1" t="inlineStr"><is>1.234</is></c><c r="F1" t="n"><f>SUM(1,2)</f><v>3</v></c><c r="G1"><v>0</v></c></row></worksheet>`]]);
+// Financial CSV rejects damaged or truncated imports before a preview can be applied.
+(async()=>{
+ const file=text=>({size:Buffer.byteLength(text),name:'costes.csv',text:async()=>text}),header='Partida;Plan inicial\n';
+ for(const malformed of ['Excavación;1"25"', '"Excavación;125\nHormigón;300','Excavación;"125"fuera']){
+  await assert.rejects(I.readTables(file(header+malformed)),/comillas/);
+  await assert.rejects(I.read(file(header+malformed)),/comillas/);
+ }
+ const rows=n=>Array.from({length:n},(_,i)=>'Actuación '+i+';'+i).join('\n');
+ assert.equal((await I.readTables(file(header+rows(274))))[0].rows.length,275,'Keep every record at the limit');
+ await assert.rejects(I.readTables(file(header+rows(275))),/275 filas/);
+ const [table]=await I.readTables(file('\uFEFFPartida;Plan inicial\r\n"Montaje; fase ""A""\r\nacceso";"1.250,50"\r\n'));
+ assert.deepEqual(table.rows,[['Partida','Plan inicial'],['Montaje; fase "A"\r\nacceso','1.250,50']]);
+ assert.equal(I.number(table.rows[1][1]),1250.5);
+ assert.equal(I.csvRows(header+'Excavación;1"25"')[1][1],'125','Unchanged generic reader used by company imports');
+})().catch(err=>{console.error(err);process.exitCode=1;});
 const typed=I.rowsFromSheet(numericSample,sheetPath,DOMParser,{skipFormulas:true,typedNumbers:true})[0];
 assert.deepEqual(typed,['Demo',1234.567,1.005,250,'1.234','',0]);
 assert.deepEqual(typed.slice(1).map(I.number),[1234.57,1.01,250,1234,null,0]);
