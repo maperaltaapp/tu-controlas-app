@@ -15,7 +15,7 @@ dispositivo. La entrada es una instantánea validada con IDs de obra y actividad
 únicos en sus respectivos ámbitos, fechas ISO y periodos máximos de 3660 días.
 
 El borrador añade una llamada de guardado revisado para QA. Solo el entorno de
-pruebas instala el SQL; todavía no está empaquetado como migración ni publicado.
+pruebas instala el SQL. La migración candidata 20261208203500 está preparada, no aplicada.
 El guardado revisado llama primero a la operación canónica bajo el mismo
 bloqueo, comprueba los datos normalizados y revierte toda la transacción si es
 necesario revisar las coincidencias. Clientes sin esa RPC solo conservan el
@@ -27,20 +27,20 @@ Pruebas con datos ficticios: `node test-gantt-overlap-preview.cjs`,
 ## Integración que falta antes de publicar
 
 1. La edición individual, edición global, fechas en línea y arrastre ya están
-   probadas en Chromium con el guardado revisado. Falta combinar la revisión con
-   los avisos existentes de disponibilidad e incidencias entre obras. No eliminar
-   el control vigente ni registrar la misma aceptación dos veces.
+   probadas en Chromium con el guardado revisado. La edición individual entre obras y el editor global
+   muestran las coincidencias que revisan en el aviso existente; el global
+   incluye las incidencias. Las dos vistas se probaron en Chromium. No se
+   elimina la comprobación previa de capacidad.
 2. La prueba local verifica la reversión de plan, tareas, revisiones e
    historial; simula una segunda obra que cambia **entre** ver y confirmar.
    Todavía no mide dos transacciones simultáneas. Ampliar la prueba de
    concurrencia al servidor de pruebas apropiado y medir el coste con varias
    obras antes de desplegar.
-3. Probar cambios de calendario de una obra y festivos comunes porque también
-   pueden crear o eliminar solapes. Validar que el mismo identificador se
-   conserva desde Checklist, Control de Avance y Avances y Subcontratas y que
-   no aparece dos veces el mismo aviso al consultar una asignación ya guardada.
-   Hacer una prueba de concurrencia real antes de aceptar, una del historial,
-   una de carga con varias obras y una de navegador en móvil y escritorio.
+3. Calendario de obra y festivos comunes se probaron tanto en SQL como en
+   Chromium. La cancelación conserva cambios sin aplicar y no toca las tareas.
+   Mantener la comprobación de reservas de recursos desde Checklist, Control de
+   Avance y Avances y Subcontratas como regla separada y completar la prueba de
+   conjunto y de carga antes de desplegar.
 4. Si hace falta desplegar una nueva función o migración, mantener el
    comportamiento de clientes antiguos, probar con y sin aquella, documentar
    versión exacta y preparar reversión. No desplegar este borrador ni el PR #81.
@@ -50,3 +50,8 @@ los avisos actuales de incidencias o disponibilidad por obra. El conjunto
 retornado incluye solo pares que involucren la obra consultada. Los textos
 visibles se resuelven por identificador en el ámbito de la vista, no se usan
 como identidad de aceptación.
+
+El job «QA de solapes de Gantt» ejecuta la prueba con dos conexiones reales
+sobre PostgreSQL desechable. Para revertir el despliegue, primero volver a la
+versión web anterior y luego retirar solo las funciones añadidas. No revertir
+datos de obra ni comprobaciones de disponibilidad ya aceptadas.

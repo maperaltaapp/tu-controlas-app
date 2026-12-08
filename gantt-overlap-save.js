@@ -1,8 +1,12 @@
 /* Reviewed Gantt save. This candidate is not yet a beta release. */
 (function(root){
 'use strict';
-const newRoute='/rest/v1/rpc/tc_save_gantt_reviewed';
-const legacyRoute='/rest/v1/rpc/elite_save_gantt';
+const rpc='/rest/v1/rpc/';
+const endpoints={
+ gantt:['tc_save_gantt_reviewed','elite_save_gantt'],
+ workCalendar:['tc_save_work_calendar_reviewed','elite_save_work_calendar'],
+ commonCalendar:['tc_save_shared_holidays_reviewed','elite_save_shared_holidays']
+};
 const json=fields=>({method:'POST',body:JSON.stringify(fields)});
 const date=/^\d{4}-\d{2}-\d{2}$/;
 function details(error){
@@ -12,34 +16,35 @@ function details(error){
   date.test(item.from)&&date.test(item.to)&&Array.isArray(item.activities)&&item.activities.length===2&&
   item.activities.every(a=>a&&typeof a.work_id==='string'&&typeof a.id==='string'&&date.test(a.start)&&date.test(a.end)))?issues:null;
 }
-async function send(payload,{request=eliteRequest,review=ask,current=()=>true}={}){
- let accepted=null;
+async function send(payload,{request=eliteRequest,review=ask,current=()=>true,entry='gantt',initialReview=null}={}){
+ const [next,legacy]=endpoints[entry];
+ let accepted=initialReview;
  while(current()){
   try{
-   await request(newRoute,json({...payload,accepted_overlaps:accepted}));
+   await request(rpc+next,json({...payload,accepted_overlaps:accepted}));
    return current();
   }catch(error){
    if(!current())return false;
    // Compatibility only for a definitively missing endpoint, never a network
    // error, denied call, review challenge or ambiguous response after writing.
-   if(accepted===null&&error.code==='PGRST202'&&error.status===404&&error.message.includes('tc_save_gantt_reviewed')){
-    await request(legacyRoute,json(payload));
+   if(accepted===initialReview&&error.code==='PGRST202'&&error.status===404&&error.message.includes('public.'+next)){
+    await request(rpc+legacy,json(entry==='commonCalendar'?{...payload,simulate:false}:payload));
     return current();
    }
    if(error.message!=='GANTT_AVAILABILITY_REVIEW')throw error;
    const issues=details(error);
    if(!issues)throw Error('No se pudieron leer las coincidencias de disponibilidad. No se guardó el cambio.');
    if(accepted&&JSON.stringify(accepted)===JSON.stringify(issues))throw Error('No se pudo confirmar la disponibilidad. Actualiza antes de reintentar.');
-   if(!await review(issues,payload)||!current())return false;
+   if(!await review(issues,payload,entry)||!current())return false;
    accepted=issues;
   }
  }
  return false;
 }
-function ask(issues,payload){
+function ask(issues,payload,entry){
  const work=id=>NATIVE_WORKS.find(w=>w.id===id)?.name||'Obra';
  const company=id=>CONTRACTORS.find(c=>c.id===id)?.name||'Empresa';
- const phase=(a)=>((a.work_id===payload.target_work?payload.new_phases:planOf(a.work_id).phases)||[]).find(p=>p.id===a.id)?.name||'Actividad';
+ const phase=(a)=>((a.work_id===payload.target_work&&payload.new_phases?payload.new_phases:planOf(a.work_id).phases)||[]).find(p=>p.id===a.id)?.name||'Actividad';
  return new Promise(resolve=>{
   const dialog=document.createElement('dialog');
   dialog.className='task-dialog';
@@ -50,7 +55,7 @@ function ask(issues,payload){
     (i.from===i.to?'':' a '+esc(workDateLabel(i.to)))+'<br>'+
     i.activities.map(a=>esc(work(a.work_id)+' · '+phase(a))).join(' / ')+'</li>').join('')+'</ul>'+
    '<div class="top"><button type="button" class="light" data-overlap-edit autofocus>Modificar</button>'+
-   '<button type="button" class="dark" data-overlap-accept>Asignar igualmente</button></div>';
+   '<button type="button" class="dark" data-overlap-accept>'+(entry==='gantt'?'Asignar igualmente':'Aplicar igualmente')+'</button></div>';
   const finish=value=>{dialog.remove();resolve(value);};
   dialog.addEventListener('cancel',e=>{e.preventDefault();finish(false);},{once:true});
   dialog.addEventListener('close',()=>finish(false),{once:true});

@@ -16,7 +16,7 @@ const challenge=value=>Object.assign(Error('GANTT_AVAILABILITY_REVIEW'),{details
  const calls=[];
  assert.equal(await send(payload,{request:async path=>{
   calls.push(path);
-  if(path===req)throw Object.assign(Error('Could not find tc_save_gantt_reviewed'),{status:404,code:'PGRST202'});
+  if(path===req)throw Object.assign(Error('Could not find public.tc_save_gantt_reviewed'),{status:404,code:'PGRST202'});
  }}),true);
  assert.deepEqual(calls,[req,legacy]);
  const states=[],seen=[];

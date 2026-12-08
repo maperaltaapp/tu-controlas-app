@@ -24,7 +24,7 @@ returns jsonb language sql immutable set search_path='' as $$
    and a.first_day<=b.last_day and b.first_day<=a.last_day
   cross join lateral generate_series(0,least(a.last_day,b.last_day)-greatest(a.first_day,b.first_day)) span(delta)
   cross join lateral (select greatest(a.first_day,b.first_day)+span.delta as on_day) d
-  where (a.work_id=target or b.work_id=target)
+  where (target is null or a.work_id=target or b.work_id=target)
    and (a.calendar is null or elite_private.work_day(d.on_day,a.calendar))
    and (b.calendar is null or elite_private.work_day(d.on_day,b.calendar))
  ), spans as (

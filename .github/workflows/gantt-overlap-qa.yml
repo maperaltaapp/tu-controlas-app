@@ -1,0 +1,37 @@
+name: TU CONTROLAS · QA de solapes de Gantt
+on:
+  pull_request:
+    paths:
+      - '*gantt-overlap*'
+      - '.github/workflows/gantt-overlap-qa.yml'
+permissions:
+  contents: read
+jobs:
+  overlap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-ephemeral-qa
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node test-gantt-overlap-client.cjs && node test-gantt-overlap-preview.cjs && node test-gantt-overlap-save.cjs
+      - run: node test-gantt-overlap-concurrent.cjs
+        env:
+          TC_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+      - run: node test-gantt-overlap-browser.cjs
+        env:
+          TC_GANTT_OVERLAP_QA: '1'
+          CHROME_BIN: /usr/bin/google-chrome
