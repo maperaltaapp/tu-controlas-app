@@ -83,6 +83,10 @@ for(const term of ['bombeo','bomba movil','manguera','hormigon','extendido mangu
  assert(!node('content').innerHTML.includes('id="reportExportCsv"'));
 }
 typeSearch('aridos compactacion');assert(node('content').innerHTML.includes('data-report-id="2"'));
+assert(node('content').innerHTML.includes('Extendido'),'The work description must include the recorded activity in addition to general notes');
+assert(!node('content').innerHTML.includes('Bombeo auxiliar'),'Do not show another company’s activity');
+assert(node('content').innerHTML.includes('Actual'),'General report note is preserved');
+
 typeSearch('obra a actual');assert(node('content').innerHTML.includes('data-report-id="2"'));
 node('reportCompany').onchange({target:{value:'b-id'}});
 typeSearch('manguera');assert(node('content').innerHTML.includes('data-report-id="2"'));
