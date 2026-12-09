@@ -3,6 +3,19 @@
 'use strict';
 const SIZE_LIMIT=60*1024*1024;
 const MAX_WARNINGS=20;
+const WORK_SECTIONS={
+ elite_tasks:'Tareas',
+ elite_work_plans:'Planificación de obra',
+ elite_plan_versions:'Versiones y borradores',
+ elite_contract_plan_versions:'Versiones y borradores',
+ elite_contract_plan_drafts:'Versiones y borradores',
+ elite_work_checklist_items:'Filas de listas de comprobación',
+ elite_daily_reports:'Partes',
+ elite_incidents:'Incidencias',
+ elite_work_contractors:'Empresas y recursos asignados',
+ elite_work_economic_entries:'Apuntes económicos',
+ tc_cost_forecast_snapshots:'Previsiones guardadas'
+};
 async function inspect({file,userId,exportApi=root.TCExport}){
  if(!file||typeof file.text!=='function')throw Error('Selecciona un archivo JSON válido.');
  if(Number.isFinite(file.size)&&file.size>SIZE_LIMIT)throw Error('Archivo demasiado grande para comprobar en este dispositivo.');
@@ -13,7 +26,8 @@ async function inspect({file,userId,exportApi=root.TCExport}){
  try{snapshot=JSON.parse(raw)}catch{throw Error('El archivo no es un JSON válido.');}
  await exportApi.verify(snapshot,userId);
  const tables=snapshot.tables;
- const works=new Set(tables.elite_works.map(row=>row.id));
+ const perWork=new Map(tables.elite_works.filter(row=>row.id!=null).map(row=>[row.id,{name:typeof row.name==='string'?row.name:'',sections:new Map()}]));
+ const works=new Set(perWork.keys());
  const tasks=new Map(tables.elite_tasks.map(row=>[row.id,row]));
  const contractors=new Set(tables.elite_contractors.map(row=>row.id));
  const controls=new Map(tables.elite_work_contractors.map(row=>[row.id,row]));
@@ -27,6 +41,8 @@ async function inspect({file,userId,exportApi=root.TCExport}){
   const seen=new Set();
   for(const row of tables[name]){
    records++;
+   const section=Object.hasOwn(WORK_SECTIONS,name)?WORK_SECTIONS[name]:null,scope=section?perWork.get(row.work_id):null;
+   if(scope)scope.sections.set(section,(scope.sections.get(section)||0)+1);
    const id=JSON.stringify(keys.map(k=>row[k]??null));
    if(keys.some(k=>row[k]===undefined||row[k]===null))warn(name+': registro sin clave completa');
    if(seen.has(id))warn(name+': clave duplicada');
@@ -91,7 +107,7 @@ async function inspect({file,userId,exportApi=root.TCExport}){
  return {
   valid:true,owner_id:snapshot.owner_id,version:snapshot.version,
   exported_at:snapshot.exported_at,table_count:exportApi.sources.length,
-  records,counts,warnings,issue_count:issueCount,
+  records,counts,warnings,issue_count:issueCount,works:[...perWork.values()].map(({name,sections})=>({name,sections:[...sections]})),
   references_consistent:issueCount===0,warnings_truncated:issueCount>warnings.length,
   restoration_supported:snapshot.version===3&&snapshot.restoration_supported===true,
   message:'Integridad SHA-256 comprobada en este dispositivo. '+(issueCount?'Se detectaron incoherencias entre registros. ':'')+'No se han restaurado ni subido datos.'

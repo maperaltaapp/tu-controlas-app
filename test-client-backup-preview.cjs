@@ -63,6 +63,20 @@ const asFile=text=>({size:Buffer.byteLength(text),text:async()=>text});
  const inspected=await P.inspect({file:asFile(mismatched.json),userId:A});
  assert.equal(inspected.issue_count,3,'Cross-work references must not be silently accepted');
  assert.equal(inspected.references_consistent,false);
+ const V4=require('./client-backup-v4.js');
+ const v4Tables=Object.fromEntries(V4.sources.map(([name])=>[name,[]]));
+ v4Tables.elite_works=[{id:work,user_id:A,name:'A'},{id:otherWork,user_id:A,name:'B'}];
+ v4Tables.elite_tasks=[{id:'one',work_id:work,user_id:A},{id:'private',work_id:null,user_id:A}];
+ v4Tables.elite_daily_reports=[{id:'part',work_id:otherWork,user_id:A}];
+ v4Tables.tc_cost_forecast_snapshots=[{id:'forecast',work_id:work,user_id:A}];
+ v4Tables.elite_contractors=[{id:'shared-catalog',user_id:A}];
+ const sample=await V4.build({userId:A,read:async()=>({owner_id:A,exported_at:'2026-12-01T10:00:00Z',tables:v4Tables,counts:Object.fromEntries(Object.entries(v4Tables).map(([name,rows])=>[name,rows.length]))})});
+ const byWork=await P.inspect({file:asFile(sample.json),userId:A,exportApi:V4});
+ assert.deepEqual(byWork.works,[
+  {name:'A',sections:[['Tareas',1],['Previsiones guardadas',1]]},
+  {name:'B',sections:[['Partes',1]]}
+ ]);
+ assert.equal(byWork.records,7,'Circuits for whole-account checks still include personal and shared records');
  const companyId='company-1';
  const companyRows={elite_contractors:[{id:companyId,user_id:A}],elite_incidents:[{id:'incident-company',contractor_id:companyId,work_id:null,user_id:A}]};
  const companyCopy=await E.build({userId:A,read:async table=>companyRows[table]||[]});
