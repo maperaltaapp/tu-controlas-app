@@ -383,3 +383,27 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  }finally{if(before===undefined)delete global.TCWorkCalendar;else global.TCWorkCalendar=before;}
  console.log('PASS: approved Friday–Monday calendar, holiday and working exception; zero lines do not suppress a valid planned curve or PV');
 }
+
+{
+ const rows=[
+  {report_date:'2026-11-18',progress_pct:'30.50'},
+  {report_date:'2026-11-19',progress_pct:null,activities:[{progress_pct:77}]},
+  {report_date:'2026-11-20',progress_pct:0},
+  {report_date:'2026-11-21',progress_pct:''},
+  {report_date:'2026-11-22',progress_pct:-1},
+  {report_date:'2026-11-23',progress_pct:101},
+  {report_date:'2026-11-24',progress_pct:85},
+  {report_date:'2026-11-31',progress_pct:85},
+  {report_date:'2026-11-17',progress_pct:20},
+  {report_date:'2026-11-17',progress_pct:25},
+ ];
+ const before=JSON.stringify(rows);
+ const points=E.reportMeasurements(rows,'2026-11-23');
+ assert.deepEqual(points,[{date:'2026-11-18',real:30.5},{date:'2026-11-20',real:0}]);
+ assert.equal(JSON.stringify(rows),before);
+ assert(E.lacksActivities({phases:[],baseline:[]}));
+ assert(!E.lacksActivities({phases:[],baseline:[{id:'p',weight:100}]}));
+ assert(!E.lacksActivities({phases:[{id:'p',weight:100}]}));
+ assert.match(E.graph({points,trend:[],workMeasurements:true}),/Curva de avance real de la obra/);
+ console.log('PASS: only explicit whole-work report measurements; exact date, zero, conflict handling and no accidental activity percentages');
+}

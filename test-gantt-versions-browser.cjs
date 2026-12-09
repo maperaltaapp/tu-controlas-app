@@ -2304,6 +2304,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(csv.trim().split('\r\n').length,4,'General row and separate resource rows');
    assert.deepEqual(await historicalPage.evaluate(async id=>(await readAll('elite_daily_reports','id=eq.'+id))[0],historical.id),historical);
    console.log('PASS previous-format reports: legacy labor, equipment, units and duration visible and exported, unchanged in PostgreSQL.');
+   await historicalPage.evaluate(async work=>{
+    await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id:crypto.randomUUID(),work_id:work,report_date:'2020-04-22',notes:'Medición global QA',progress_pct:45,labor:[],machines:[],incidents:[]})});
+   },historical.work_id);
+   let projectedReads=0,releaseLedger;
+   const projected=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('select')==='id,user_id,work_id,report_date,progress_pct';
+   const ledger=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+historical.work_id;
+   const gate=new Promise(done=>releaseLedger=done);
+   await historicalPage.route(projected,async route=>{
+    projectedReads++;const q=new URL(route.request().url()).searchParams;
+    assert.equal(q.get('work_id'),'eq.'+historical.work_id);
+    assert.equal(q.get('progress_pct'),'not.is.null');
+    assert.match(q.get('report_date'),/^lte\.\d{4}-\d{2}-\d{2}$/);
+    return route.continue();
+   });
+   await historicalPage.route(ledger,async route=>{await gate;return route.continue()});
+   try{
+    await historicalPage.evaluate(work=>{window.qaHistoryAdvance=tcOpenEconomy(work)},historical.work_id);
+    const physical=historicalPage.locator('.ec-progress');
+    await physical.getByText('2 mediciones de partes',{exact:false}).waitFor();
+    assert.equal((await physical.locator('dd').first().innerText()).replace(/\s/g,''),'45%');
+    await physical.getByRole('img',{name:'Curva de avance real de la obra'}).waitFor();
+    assert.equal(await physical.locator('path[data-series="planned"],path[data-series="cpi"]').count(),0);
+    assert(await historicalPage.locator('[data-ec-costs-loading]').isVisible(),'Economic ledger must not block measured physical history');
+   }finally{releaseLedger();await historicalPage.unroute(ledger)}
+   await historicalPage.evaluate(()=>window.qaHistoryAdvance);
+   await historicalPage.evaluate(()=>{
+    const planned=NATIVE_WORKS.find(w=>!w.archived_at&&planOf(w.id)?.phases.some(p=>!p.is_group&&!p.milestone));
+    if(!planned)throw Error('Missing work with Gantt in isolated QA');
+    return tcOpenEconomy(planned.id);
+   });
+   assert.equal(projectedReads,1,'A work with Gantt never requests old aggregate progress');
+   await historicalPage.unroute(projected);
+   await historicalPage.evaluate(()=>openFollowup());
+   console.log('PASS aggregate physical history: confirmed 0 and 45 percent without Gantt, costs do not block and planned work stays independent.');
+
    const dateAt=i=>new Date(Date.parse('2026-01-01T00:00:00Z')+i*86400000).toISOString().slice(0,10);
    const archive=Array.from({length:124},(_,i)=>({id:'synthetic-'+(i+1),work_id:historical.work_id,user_id:historical.user_id,report_date:dateAt(i),notes:'Jornada ficticia '+(i+1),activities:[]}));
    archive.push(historical);
