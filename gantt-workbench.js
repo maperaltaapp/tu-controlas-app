@@ -151,11 +151,11 @@ gRender=function(){
 };
 // Leaves are topologically sorted before calculating float; containers never consume float.
 gCritical=function(rows){return criticalFloat(rows,gDay)};
-root.tcWorkCompanyGroups=function(work,selected,date=null){
+root.tcWorkCompanyGroups=function(work,selected,date=null,context=null){
  const sameDay=value=>String(value).slice(0,10);
- const links=WORK_CONTRACTORS.filter(row=>row.work_id===work&&!row.unlinked_at&&(!date||
+ const links=(context?context.assignments:WORK_CONTRACTORS).filter(row=>row.work_id===work&&!row.unlinked_at&&(!date||
   ((!row.entry_date||sameDay(row.entry_date)<=date)&&(!row.planned_end||sameDay(row.planned_end)>=date))));
- const activities=planOf(work).phases.filter(row=>!date||row.start<=date&&row.end>=date);
+ const activities=(context?context.plan?.phases||[]:planOf(work).phases).filter(row=>!date||row.start<=date&&row.end>=date);
  const linked=new Set([...links.map(row=>row.contractor_id),...activities.map(row=>row.contractor_id)]);
  return companyGroups(CONTRACTORS,linked,selected);
 };

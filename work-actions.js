@@ -77,6 +77,23 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  const previousDialog=$('taskDialog'),initialWork=old?.work_id||workId||'';
  const reportsFor=work=>readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(work)+'&order=report_date.desc,id.asc','id,work_id,report_date');
  let reports=[],reportsUnavailable=false,reportsLoading=false,reportSequence=0;
+ const emptyPlanning=work=>({work,plan:null,assignments:[],unavailable:false});
+ async function planningFor(work){
+  if(!work)return emptyPlanning(work);
+  const scope='work_id=eq.'+encodeURIComponent(work), columns='work_id,user_id,activity_id,contractor_id,entry_date,planned_end,unlinked_at';
+  try{
+   const [plans,assignments]=await Promise.all([
+    readAll('elite_work_plans',scope,'work_id,user_id,phases,working_calendar'),
+    typeof readActiveAssignments==='function'?readActiveAssignments(scope,columns):Promise.resolve([])
+   ]);
+   if(!Array.isArray(plans)||plans.length>1||plans.some(row=>row.work_id!==work||row.user_id!==owner||!Array.isArray(row.phases))||
+    !Array.isArray(assignments)||assignments.some(row=>row.work_id!==work||row.user_id!==owner))throw Error('Planificación no disponible.');
+   return {work,plan:plans[0]??null,assignments:assignments.filter(row=>!row.unlinked_at),unavailable:false};
+  }catch{return {...emptyPlanning(work),unavailable:true};}
+ }
+ const initialPlanning=planningFor(initialWork);
+ let planContext=emptyPlanning(initialWork),planningSequence=0,planningLoading=false;
+
  try{
   if(initialWork)reports=await reportsFor(initialWork);
  }catch(error){
@@ -85,16 +102,17 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   if(old?.report_id){statusMessage(error.message,true);return}
   reportsUnavailable=true;
  }
+ planContext=await initialPlanning;
  if(!current()||$('taskDialog')!==previousDialog)return;
  const incidentId=old?.id||crypto.randomUUID();
  const d=old||{work_id:workId||null,contractor_id:companyId||null,report_id:null,incident_date:planningToday(),severity:'warning',status:'open',description:'',followup:''};
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===d.work_id);
  const companies=CONTRACTORS.filter(c=>!c.archived_at||c.id===d.contractor_id);
- const workPlan=work=>typeof planOf==='function'?planOf(work):null;
+ const workPlan=work=>planContext.work===work?planContext.plan:null;
  const activities=work=>root.TCDailyActivities?.leaves(workPlan(work))||[];
  function suggestedActivity(work,date,selected=null){
   const explicit=selected&&activities(work).find(activity=>activity.id===selected);
-  if(explicit)return explicit;
+  if(selected)return explicit||null;
   const shared=typeof SHARED_HOLIDAYS==='undefined'?null:SHARED_HOLIDAYS;
   const scheduled=root.TCDailyActivities?.scheduled(workPlan(work),date,shared)||[];
   return scheduled.length===1?scheduled[0]:null;
@@ -102,7 +120,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  function suggestedCompany(work,date,activity){
   if(!work||!activity)return '';
   const day=value=>String(value).slice(0,10);
-  const links=WORK_CONTRACTORS.filter(row=>row.work_id===work&&row.activity_id===activity.id&&!row.unlinked_at&&
+  const links=planContext.assignments.filter(row=>row.work_id===work&&row.activity_id===activity.id&&
    (!row.entry_date||day(row.entry_date)<=date)&&(!row.planned_end||day(row.planned_end)>=date));
   const candidates=new Set([activity.contractor_id,...links.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
   return candidates.size===1?[...candidates][0]:'';
@@ -111,7 +129,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  const initialCompany=d.contractor_id||suggestedCompany(d.work_id,d.incident_date,suggestion);
  function companyOptions(work,date,selected){
   const option=c=>`<option value="${esc(c.id)}" ${c.id===selected?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`;
-  const groups=work&&root.tcWorkCompanyGroups?.(work,selected,date);
+  const groups=work&&root.tcWorkCompanyGroups?.(work,selected,date,{plan:workPlan(work),assignments:planContext.assignments});
   const options=groups?groups.filter(([,entries])=>entries.length).map(([label,entries])=>`<optgroup label="${label}">${entries.map(option).join('')}</optgroup>`).join(''):companies.map(option).join('');
   return '<option value="">Sin empresa</option>'+options;
  }
@@ -128,13 +146,13 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   <label>Seguimiento<textarea id="incFollowup" maxlength="10000">${esc(d.followup)}</textarea></label>
   <label id="incReportField">Parte vinculado · opcional<select id="incReport"></select></label>
   ${d.legacy_index?'<p class="small">Procede de un parte anterior. Su registro original se conserva.</p>':''}
-  <div id="incError" role="status" class="status err"></div><button id="incSave" class="dark">Guardar incidencia</button></form>`);
+  <p id="incPlanningStatus" class="small" role="status"></p><div id="incError" role="status" class="status err"></div><button id="incSave" class="dark">Guardar incidencia</button></form>`);
  const form=$('incForm'),active=()=>current()&&$('incForm')===form;
  const linkButton=$('incLinkCompany'),companyField=$('incCompany'),workField=$('incFormWork'),save=$('incSave'),error=$('incError');
- const canLink=()=>!reportsLoading&&!save.disabled&&
+ const canLink=()=>!reportsLoading&&!planningLoading&&!planContext.unavailable&&!save.disabled&&
   works.some(w=>w.id===workField.value&&w.user_id===owner&&!w.archived_at)&&
   companies.some(c=>c.id===companyField.value&&c.user_id===owner&&!c.archived_at)&&
-  !WORK_CONTRACTORS.some(r=>r.work_id===workField.value&&r.contractor_id===companyField.value&&!r.unlinked_at);
+  !planContext.assignments.some(r=>r.work_id===workField.value&&r.contractor_id===companyField.value);
  const refreshLink=()=>{linkButton.hidden=!canLink()};
  linkButton.onclick=()=>{
   if(!active()||!canLink())return;
@@ -146,6 +164,8 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
    document.body.appendChild(incidentDialog);
    incidentDialog.showModal();
    if(linked){
+    const confirmed=WORK_CONTRACTORS.find(row=>row.work_id===work&&row.contractor_id===company&&!row.unlinked_at);
+    if(confirmed&&!planContext.assignments.some(row=>row.work_id===work&&row.contractor_id===company))planContext.assignments.push(confirmed);
     companyField.innerHTML=companyOptions(work,$('incDate').value,company);
     companyField.value=company;
     statusMessage('Empresa vinculada. La incidencia sigue sin guardar.');
@@ -200,24 +220,36 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   refreshLink();
  }
  const chosenActivity=()=>activities($('incFormWork').value).find(activity=>activity.id===$('incActivity').value);
+ const planningStatus=()=>{const el=$('incPlanningStatus');el.textContent=planningLoading?'Consultando planificación…':planContext.unavailable?'No se pudo consultar la planificación. Puedes registrar la incidencia sin actividad.':'';if(el.dataset)el.dataset.state=planningLoading?'loading':planContext.unavailable?'unavailable':'ready';};
+ planningStatus();
+ async function refreshPlanning(){
+  const work=$('incFormWork').value,date=$('incDate').value,ticket=++planningSequence;
+  const unchanged=()=>active()&&ticket===planningSequence&&$('incFormWork').value===work&&$('incDate').value===date;
+  planContext=emptyPlanning(work);planningLoading=!!work;planningStatus();
+  activityOptions(work===old?.work_id?old.activity_id:null);
+  $('incActivity').disabled=planningLoading;save.disabled=planningLoading;
+  refreshCompanyOptions(null);
+  const context=await planningFor(work);
+  if(!unchanged())return;
+  planContext=context;planningLoading=false;planningStatus();$('incActivity').disabled=false;save.disabled=false;
+  const candidate=old?null:suggestedActivity(work,date);
+  activityOptions(candidate?.id||(work===old?.work_id?old.activity_id:null));
+  refreshCompanyOptions(candidate);
+ }
  $('incCompany').onchange=()=>{companyChosen=true;refreshLink();};
  $('incFormWork').onchange=()=>{
   activityChosen=false;
   void loadReportOptions();
-  const work=$('incFormWork').value,date=$('incDate').value;
-  const candidate=old?null:suggestedActivity(work,date);
-  activityOptions(candidate?.id||(work===old?.work_id?old.activity_id:null));
-  refreshCompanyOptions(candidate);
+  void refreshPlanning();
  };
  $('incActivity').onchange=()=>{
+  if(planningLoading)return;
   activityChosen=true;
   refreshCompanyOptions(chosenActivity());
  };
  $('incDate').onchange=()=>{
-  if(old||activityChosen){refreshCompanyOptions(chosenActivity());return;}
-  const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
-  $('incActivity').value=candidate?.id||'';
-  refreshCompanyOptions(candidate);
+  if(!planningLoading&&(old||activityChosen)){refreshCompanyOptions(chosenActivity());return;}
+  void refreshPlanning();
  };
  form.onsubmit=async e=>{
   e.preventDefault();
@@ -225,6 +257,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   const data={work_id:$('incFormWork').value||null,contractor_id:$('incCompany').value||null,activity_id:$('incActivity').value||null,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value};
   const error=$('incError');
   if(!data.description){error.textContent='Escribe una descripción.';return}
+  if(planningLoading){error.textContent='Espera a que se compruebe la planificación.';return;}
   const date=new Date(data.incident_date+'T00:00:00Z');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(data.incident_date)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==data.incident_date||data.incident_date<'2000-01-01'||data.incident_date>planningToday()||!Object.hasOwn(SEVERITY,data.severity)||!Object.hasOwn(STATES,data.status)){
    error.textContent='Revisa la fecha, gravedad y estado de la incidencia.';return;
