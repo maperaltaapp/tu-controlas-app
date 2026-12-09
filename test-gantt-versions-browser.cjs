@@ -2642,8 +2642,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const phase={id:'v0-bars-qa',name:'Excavación QA',start:'2026-10-19',end:'2026-12-20',level:1,weight:100,observations:[]};
     const v0={id:'cost-bars-v0',kind:'planned',title:'V0',version:0,status:'approved',scope:'Inicial',approved_date:'2026-10-19',economic_id:'cost-bars-initial',phases:[phase]};
     const v1={...v0,id:'cost-bars-v1',title:'V1',version:1,scope:'Ampliado',approved_date:'2026-11-18',economic_id:'cost-bars-revision',phases:[{...phase,end:'2026-12-23'}]};
-    WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat({...planOf(work),work_id:work,phases:v1.phases,reference_versions:[v0,v1]});
-    return {work,phase,v0,v1};
+    const owner=session.user.id,plan={...planOf(work),work_id:work,user_id:owner,phases:v1.phases,reference_versions:[v0,v1]};
+    WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat(plan);
+    return {work,phase,v0,v1,owner,plan};
    });
    const base={id:fixture.v0.economic_id,snapshot_type:'baseline',as_of:'2026-10-19',total_cost:94000,forecast_revenue:118000,cost_includes_indirect:false,activity_costs:[{activity_id:fixture.phase.id,amount:94000}]};
    const revision={...base,id:fixture.v1.economic_id,as_of:'2026-11-18',total_cost:113000,forecast_revenue:140000,activity_costs:[{activity_id:fixture.phase.id,amount:113000}]};
@@ -2654,8 +2655,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    let stored=[base,revision,sheet],writes=0;
    await costBars.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
     const request=route.request(),url=new URL(request.url());
-    if(request.method()!=='GET')writes++;
-    if(url.pathname.endsWith('/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:stored});
+    if(request.method()!=='GET'&&!url.pathname.endsWith('/tc_cost_sheet_context'))writes++;
+    if(url.pathname.endsWith('/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:stored.map(r=>({...r,work_id:fixture.work,user_id:fixture.owner}))});
+    if(url.pathname.endsWith('/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[fixture.plan]});
     if(url.pathname.endsWith('/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[]});
     await route.continue();
    });
@@ -2682,6 +2684,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await amount('Costes',2),'115.000€');
    assert.equal(writes,0,'Rendering different references does not alter registered amounts');
    console.log('PASS Plan inicial bars use exact V0 cost and its own sale, while an unlinked V1 cannot replace it.');
+   // Opening the first editable worksheet uses the linked V0 as well.
+   const firstSheet=async()=>{
+    await costBars.evaluate(work=>tcOpenEconomy(work,'entry'),fixture.work);
+    await costBars.locator('#ecDirects').click();
+    const initial=costBars.locator('[data-sheet-column="initial"]').first();
+    await initial.waitFor();return initial.inputValue();
+   };
+   stored=[{...revision,as_of:'2026-10-10'},base];
+   assert.equal(await firstSheet(),'94000');
+   stored=[revision];
+   assert.equal(await firstSheet(),'');
+   assert.match(await costBars.locator('.ec-cost-sheet').innerText(),/no se pudo verificar el reparto de V0/);
+   assert.equal(writes,0,'Seeding the first worksheet must not save any costs');
+   console.log('PASS first editable worksheet uses only the linked Plan inicial V0, and a missing link never writes.');
   }finally{await costBars.close()}
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
