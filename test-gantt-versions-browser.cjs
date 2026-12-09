@@ -2166,8 +2166,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#ecMarginForm input:visible').count(),1);
   assert.equal(await page.locator('#ecMarginForm select').count(),0);
   assert.equal(await page.locator('#ecMarginForm input[type=checkbox]').count(),0);
-  await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
-  await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  const kRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots');
+  let kWrites=0,kReads=0,kId;
+  await page.route(kRoute,async route=>{
+   const request=route.request(),url=new URL(request.url());
+   if(request.method()==='POST'&&request.postDataJSON().snapshot_type==='k_setting'){
+    kWrites++;
+    if(kWrites===1){const response=await route.fetch();assert(response.ok());kId=(await response.json())[0].id;return route.abort('failed')}
+   }
+   if(request.method()==='GET'&&kId&&url.searchParams.get('id')==='eq.'+kId){
+    assert.equal(url.searchParams.get('work_id'),'eq.'+cutoffWork);assert(url.searchParams.has('user_id'));
+    if(++kReads===1)return route.fulfill({status:503,json:{message:'No llegó la lectura de K QA'}});
+   }
+   return route.continue();
+  });
+  try{
+   await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginError').filter({hasText:/\S/}).waitFor();
+   assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
+   await page.fill('#ecMarginK','9');await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginError').filter({hasText:'El factor K anterior sí se guardó'}).waitFor();
+   assert.equal(await page.locator('#ecMarginK').inputValue(),'9');assert.equal(kWrites,1);
+   await page.fill('#ecMarginK','8');
+   await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginForm').waitFor({state:'detached'});
+   assert.equal(kWrites,1,'A confirmed factor K must not be recorded a second time');
+   assert.equal(kReads,3);
+  }finally{await page.unroute(kRoute)}
   const savedK=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(row=>row.snapshot_type==='k_setting'),cutoffWork);
   assert.equal(Number(savedK.k_indirect_pct),8);assert.equal(savedK.as_of,'2026-11-24','K applies to the same economic cut as the current worksheet');
   await page.locator('#ecEntryToggle').click();
