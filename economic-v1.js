@@ -627,6 +627,35 @@ function indicators(f,margin,pmi){
    metric('Coste planificado de referencia (BAC)',euro(pmi.bac),margin.baseline?.approval_reference)+metric('Coste final por tendencia',euro(pmi.eacTrend),'BAC / CPI')+
    metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified))+'</div>';
 }
+const certDraftEnabled=()=>typeof tcCertificationDraftEnabled==='function'&&tcCertificationDraftEnabled();
+const summaryCut=data=>root.TCCostSheet.history(data.forecasts,data.date)[0]?.as_of??data.date;
+async function refreshCertification(view){
+ if(!validView(view)||view.data.demo||!certDraftEnabled())return;
+ const data=view.data,cut=summaryCut(data),sequence=(view.certSequence||0)+1;view.certSequence=sequence;
+ const current=()=>validView(view)&&view.page==='summary'&&view.certSequence===sequence&&summaryCut(data)===cut;
+ try{
+  if(!await root.TCCertificationDraft.availability(eliteRequest))throw Error('Copia V5 no disponible.');
+  if(!current())return;
+  const amount=await root.TCCertificationDraft.at(eliteRequest,view.id,cut);
+  if(!current())return;
+  data.certification={cut,amount,error:false};
+ }catch{
+  if(!current())return;
+  data.certification={cut,amount:null,error:true};
+ }
+ renderSummary($('ecBody'),data);
+}
+function mountCertification(view){
+ const host=$('ecCertificationDraft');
+ if(!host||host.dataset.started||!certDraftEnabled()||view.data.demo)return;
+ host.dataset.started='true';
+ if(view.data.work.archived_at)return;
+ root.TCCertificationDraft.mount(host,{request:eliteRequest,work:view.id,owner:view.owner,today:planningToday(),cut:summaryCut(view.data),
+  guard:()=>validView(view)&&host.isConnected&&view.page==='entry'&&view.entrySection==='contract',
+  onBusy:busy=>{view.saving=busy;if(validView(view))$('ecEntryToggle').disabled=busy},
+  onSaved:()=>{view.data.certification=null;}
+ });
+}
 function renderSummary(body,data){
  const progressData=data,worksheet=root.TCCostSheet.history(data.forecasts,data.date)[0];
  let worksheetActual=undefined;
@@ -646,6 +675,7 @@ function renderSummary(body,data){
   data={...data,plan,date:cut,entries,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
  }
  const f=finance(data.plan,data.entries,data.date);
+ if(!data.demo&&certDraftEnabled())f.certified=data.certification?.cut===data.date?data.certification.amount:null;
  if(worksheetActual!==undefined)applyWorksheetAmounts(f,worksheet.worksheet_meta,worksheetActual);
  const versionRows=root.TCGanttVersions?.refs(data.originalPlan||data.plan)||[];
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,planningVersions:versionRows,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
@@ -691,7 +721,7 @@ function renderSummary(body,data){
   comparison('Márgenes',[margin.offerMargin,opening.percent,margin.forecast?margin.currentMargin:null],percent,opening.source)+
   comparison('Costes',[margin.offerCostWithK,opening.total,margin.forecast?margin.finalCost:null],euro,opening.source)+'</div>'+comparisonNote+indirects+'</section>'+
   '<section class="ec-card"><h2>Plazo y coste</h2><div class="brief-values">'+metric('Plazo · SPI',decimal(pmi.spi))+metric('Coste · CPI',decimal(pmi.cpi))+'</div></section>'+
-  '<section class="ec-card"><h2>Certificación y contrato</h2><div class="brief-values">'+metric('Precio de venta',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),f.contract>0&&f.certified!=null?percent(f.certified/f.contract*100):'')+'</div></section>'+
+  '<section class="ec-card"><h2>Certificación y contrato</h2><div class="brief-values">'+metric('Precio de venta',euro(f.contract))+metric('Certificado acumulado',euro(f.certified),f.contract>0&&f.certified!=null?percent(f.certified/f.contract*100):'')+'</div>'+(certDraftEnabled()&&data.certification?.error?'<p role="status">No se pudo consultar la certificación.</p>':'')+'</section>'+
   sections.map(([id,title])=>`<details id="${id}" class="ec-card ec-fold"><summary>${title}</summary><div></div></details>`).join('');
  // Keep the already visible chart in place when only the economic data arrives.
  const placeholder=body.querySelector('[data-ec-costs-loading]');
@@ -727,7 +757,7 @@ function entryPage(data,saleRetry=false){
     ${data.demo?'<p class="small">Ejemplo de demostración. La planilla se edita dentro de una obra.</p>':'<div id="ecSheetMount"></div>'}
    </div>
    <div data-entry-section="contract" hidden>
-    <div class="ec-contract-fields"><label>Precio de venta (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div><button type="button" class="light" id="ecConfirmSale"${saleRetry?'':' hidden'}>Comprobar guardado del precio</button>
+    <div class="ec-contract-fields"><label>Precio de venta (€)${inputCell(data,'contract',null,f.contract)}</label>${certDraftEnabled()&&!data.demo?'':`<label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label>`}</div><button type="button" class="light" id="ecConfirmSale"${saleRetry?'':' hidden'}>Comprobar guardado del precio</button>${certDraftEnabled()&&!data.demo?'<div id="ecCertificationDraft"></div>':''}
    </div>
   </fieldset><p id="ecCellStatus" role="status" aria-live="polite"></p></section>`;
 }
@@ -739,6 +769,7 @@ function entrySection(view,section=null,focus=false,render=false){
  $('ecEntryMenu').hidden=!!section;$('ecEntryBack').hidden=!section;
  document.querySelectorAll('[data-entry-section]').forEach(el=>el.hidden=el.dataset.entrySection!==section);
  if(section==='costs')mountCostSheet(view);
+ if(section==='contract')mountCertification(view);
  if(focus)$('ecEntryTitle').focus({preventScroll:true});
 }
 function mountCostSheet(view){
@@ -833,7 +864,7 @@ function showPage(view,page,focus=false){
  const cutLabel=view.host.querySelector('.ec-cutoff');if(cutLabel)cutLabel.hidden=entry;
  toggle.className=entry?'light':'dark';
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
- if(entry)body.innerHTML=entryPage(data,!!view.pendingSale);else renderSummary(body,data);
+ if(entry)body.innerHTML=entryPage(data,!!view.pendingSale);else{renderSummary(body,data);void refreshCertification(view);}
  if(focus){const title=body.querySelector('h2');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
  if(entry){
   if($('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
