@@ -162,7 +162,11 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
    return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:valid(contract)?contract:null,
     actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:null,_worksheet:true};
   };
-  offer=record('offer');initial=record('initial');forecast=record('updated');
+  // A formal contractual version owns both its sale and offer cost. The
+  // worksheet does not link that column to a contractual version, so it
+  // cannot replace an explicit offer (or fill an unlinked revision).
+  if(offerEconomicId===undefined)offer=record('offer');
+  initial=record('initial');forecast=record('updated');
  }
  const kSnapshot=latest(records,'k_setting',date),k=latestK(records,date);
  const amount=value=>value===null||value===undefined?null:Number(value);
@@ -274,7 +278,10 @@ function indirectHTML(inputs,s=summary(inputs)){
  const scopes=rows.filter(row=>row.record).map(row=>String(({Oferta:inputs.offerScope,'Plan inicial':inputs.plannedScope,'Plan actualizado':inputs.forecastScope})[row.label]||'').trim());
  const warning=new Set(scopes.filter(Boolean)).size>1?'Cambios de alcance entre referencias. Lee cada margen por separado.':scopes.length>1&&scopes.some(scope=>!scope)?'Alcance sin confirmar para alguna referencia. La comparación es orientativa.':'';
  const stages=rows.map(row=>{
-  if(!row.record)return '<section class="ec-indirect-version"><h3>'+row.label+'</h3><p class="ec-source">Sin datos</p></section>';
+  if(!row.record){
+   const label=row.label==='Oferta'&&inputs.offerEconomicId!==undefined?referenceLabels[row.label]:null;
+   return '<section class="ec-indirect-version"><h3>'+row.label+'</h3>'+(label?'<p class="ec-source">'+esc(label)+'</p>':'')+'<p class="ec-source">'+(label?'Sin oferta vinculada':'Sin datos')+'</p></section>';
+  }
   const values=[['Indirectos añadidos',row.included?'Incluidos de origen':!row.record?'Sin datos':s.hasK?money(row.indirect):'Sin K'],['Coste total',money(row.total)],['Beneficio',money(row.benefit)],['Margen',pct(row.margin)]];
   const source=row.record&&!row.record._worksheet?esc(referenceLabels[row.label]||'Versión sin indicar')+' · '+esc(displayDate(row.record.as_of)):'';
   return '<section class="ec-indirect-version"><h3>'+row.label+'</h3>'+(source?'<p class="ec-source">'+source+'</p>':'')+'<dl>'+values.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl></section>';

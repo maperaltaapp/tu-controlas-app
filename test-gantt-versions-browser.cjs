@@ -1613,6 +1613,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
     return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),exact(0,95000),...(scenario==='bridge'?[exact(1,113000)]:[])]});
    }
+   if(scenario==='offer-revision'){
+    const offer=(id,as_of,total_cost,forecast_revenue)=>({id,snapshot_type:'offer',as_of,total_cost,forecast_revenue,cost_includes_indirect:false});
+    return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),offer('offer-scope-0','2026-11-02',85000,100000),
+     offer('offer-scope-1','2026-11-19',102000,120000),offer('offer-scope-2','2026-12-01',105000,175000)]});
+   }
    if(scenario==='historical'||scenario==='v0missing'){
     const baseline=(v,as_of,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of,total_cost:total,
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
@@ -1647,6 +1652,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
    await page.locator('#ecForecast>summary').click();
    assert.equal(await bridge.count(),0,'Without the approved revised costs, neither difference is invented');
+   scenario='offer-revision';
+   await page.evaluate(work=>{
+    const versions=planOf(work).reference_versions;
+    for(const version of [0,1,2])versions.push({id:'contract-scope-'+version,kind:'contractual',status:'approved',version,
+     scope:version===0?'Alcance QA':'Ampliación QA',approved_date:['2026-11-02','2026-11-19','2026-12-01'][version],economic_id:'offer-scope-'+version,phases:versions[0].phases});
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const offerCosts=page.locator('.compare-bars').nth(1).locator('b').first();
+   const offerMargin=page.locator('.compare-bars').first().locator('b').first();
+   assert.match(await offerCosts.innerText(),/102\.000/);
+   assert.equal((await offerMargin.innerText()).replace(/\s/g,''),'15%');
+   await page.locator('#ecIndirects>summary').click();
+   await page.locator('#ecIndirects').getByText(/Contractual V1 · Aprobada ·.*19\/11\/2026/).waitFor();
+   await page.evaluate(work=>{planOf(work).reference_versions.find(v=>v.id==='contract-scope-1').economic_id=null},cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await offerCosts.innerText(),'—');
+   assert.equal(await offerMargin.innerText(),'—');
+   await page.locator('#ecIndirects>summary').click();
+   await page.locator('#ecIndirects').getByText('Sin oferta vinculada',{exact:true}).waitFor();
+   await page.evaluate(work=>{const p=planOf(work);p.reference_versions=p.reference_versions.filter(v=>v.kind!=='contractual')},cutoffWork);
    scenario='historical';
    await page.evaluate(work=>{
     const live=planOf(work),observations=[{date:'2026-11-18',percent:50},{date:'2026-12-04',percent:80}];
