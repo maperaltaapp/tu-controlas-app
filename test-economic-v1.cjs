@@ -528,3 +528,53 @@ console.log('PASS: large planned curve validates each approved weight once, pres
  }finally{delete global.TCWorkCalendar}
 }
 console.log('PASS: prepared cost distribution matches original daily cents, half-cent ties and non-working periods.');
+
+{
+ const at=n=>new Date(Date.UTC(2026,0,n+1)).toISOString().slice(0,10);
+ const dates=Array.from({length:705},(_,i)=>at(i-1)),cut=at(350);
+ const cal={holidays:[at(20)],exceptions:[at(24)]};
+ const working=(date,c)=>c.exceptions.includes(date)||(!c.holidays.includes(date)&&![0,6].includes(new Date(date).getUTCDay()));
+ const oldCalendar=global.TCWorkCalendar;
+ global.TCWorkCalendar={working};
+ try{
+  let reads=0;
+  const rows=Array.from({length:1200},(_,i)=>({id:i,start:at(i%300),end:at(300+i%403)}));
+  const amounts=new Map(rows.map(r=>[r.id,r.id%13===0?0:1000+r.id*.31]));
+  const costs={get:id=>{reads++;return amounts.get(id)}};
+  const ms=()=>performance.now();
+  function previous(rows,costs,calendar,dates){
+   const started=Date.parse(dates[0])/86400000,idx=d=>Date.parse(d)/86400000-started;
+   const prefix=[0];
+   for(const date of dates)prefix.push(prefix.at(-1)+Number(!calendar||working(date,calendar)));
+   const prepared=rows.filter(r=>costs.get(r.id)>0).map(r=>({...r,a:idx(r.start),b:idx(r.end)+1}));
+   return dates.map((date,i)=>prepared.reduce((sum,r)=>{
+    const duration=prefix[r.b]-prefix[r.a];
+    return sum+costs.get(r.id)*(duration<=0?NaN:date<r.start?0:date>=r.end?1:(prefix[i+1]-prefix[r.a])/duration);
+   },0));
+  }
+  const t0=ms(),expected=previous(rows,costs,cal,dates),t1=ms(),oldReads=reads;
+  reads=0;
+  const actual=E.initialCostSeries(rows,costs,cal,dates,cut),t2=ms();
+  assert.equal(actual[dates.indexOf(cut)],expected[dates.indexOf(cut)],'Cut retains original arithmetic');
+  assert.equal(actual.at(-1),expected.at(-1),'Closing amount remains exact');
+  actual.forEach((value,i)=>{
+   assert(Math.abs(value-expected[i])<1e-6,`Unexpected drift at ${dates[i]}`);
+   assert(!i||value>=actual[i-1]-1e-8,'Cumulative curve cannot decrease');
+  });
+  assert.equal(reads,rows.length);
+  assert(oldReads>700000);
+  const plotted=values=>E.graph({cut,points:values.map((planned,i)=>({planned:planned/20000,date:dates[i],real:null})),trend:[]},2000000);
+  assert.equal(plotted(actual),plotted(expected),'Rounded chart geometry is unchanged');
+  const short=[{id:'one',start:at(1),end:at(3)},{id:'two',start:at(48),end:at(50)}], balances=new Map([['one',0.15],['two',5.31]]);
+  for(const sample of [dates,dates.slice(0,5),dates.slice(0,75)]){
+   const fixed=E.initialCostSeries(short,balances,null,sample,cut);
+   const comparison=previous(sample.length===5?short.slice(0,1):short,balances,null,sample);
+   if(sample.length===5)assert.deepEqual(fixed,comparison);
+   else fixed.forEach((x,i)=>assert(Math.abs(x-comparison[i])<1e-12));
+  }
+  assert(E.initialCostSeries([{id:'one',start:at(2),end:at(3)}],balances,cal,dates,cut).every(Number.isNaN),'Weekend-only positive cost does not become zero');
+  assert(E.initialCostSeries(short,new Map(),cal,dates,cut).every(v=>v===0),'Explicit zero-only initial plan stays zero');
+  assert(E.initialCostSeries([{id:'one',start:'invalid',end:at(3)}],balances,cal,dates,cut).every(Number.isNaN));
+  console.log(`PASS: initial S curve, ${rows.length} lines × ${dates.length} dates, ${oldReads}->${reads} amount reads, ${(t1-t0).toFixed(2)}->${(t2-t1).toFixed(2)} ms locally; identical rendered geometry.`);
+ }finally{if(oldCalendar===undefined)delete global.TCWorkCalendar;else global.TCWorkCalendar=oldCalendar}
+}

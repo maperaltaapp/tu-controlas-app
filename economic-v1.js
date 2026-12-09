@@ -57,6 +57,53 @@ function scheduleFraction(calendar,rows){
   return (datesIndex.get(date)-first)/duration;
  };
 }
+// Sum each workday's planned direct-cost rate once across a dense V0 series.
+function initialCostSeries(rows,costs,calendar,dates,exactDate){
+ const contributing=[];
+ for(const row of rows){
+  const amount=costs.get(row.id);
+  if(amount>0)contributing.push({row,amount});
+ }
+ if(!contributing.length)return dates.map(()=>0);
+ const direct=()=>{
+  const fraction=scheduleFraction(calendar,contributing.map(entry=>entry.row));
+  return date=>contributing.reduce((n,{row,amount})=>n+amount*fraction(row,date),0);
+ };
+ const spans=contributing.map(({row,amount})=>({start:day(row.start),end:day(row.end),amount}));
+ const from=Math.min(...spans.map(s=>s.start)),to=Math.max(...spans.map(s=>s.end));
+ const total=contributing.reduce((n,{amount})=>n+amount,0);
+ // Sparse, invalid or very large cases keep the original arithmetic, including NaN for unavailable data.
+ if(dates.length<16||to-from>3660||total>1e8||spans.some(s=>!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.end<s.start))
+  return dates.map(direct());
+ const span=to-from+1,points=Array.from({length:span},(_,i)=>iso(from+i));
+ const working=points.map(date=>!calendar||!root.TCWorkCalendar||root.TCWorkCalendar.working(date,calendar));
+ const count=[0];
+ for(const yes of working)count.push(count.at(-1)+Number(yes));
+ const workdays=count.at(-1),rates=new Float64Array(workdays+1),activeDelta=new Int32Array(workdays+1),settled=new Float64Array(workdays+1),ended=new Int32Array(workdays+1);
+ for(const {start,end,amount} of spans){
+  const a=count[start-from],b=count[end-from+1],duration=b-a;
+  if(!duration)return dates.map(()=>NaN);
+  const rate=amount/duration;
+  rates[a]+=rate;rates[b]-=rate;activeDelta[a]++;activeDelta[b]--;settled[b]+=amount;ended[b]++;
+ }
+ let rate=0,active=0,accumulated=0,completed=0,finished=0;
+ const values=[0];
+ for(let i=0;i<workdays;i++){
+  rate+=rates[i];active+=activeDelta[i];
+  completed+=settled[i+1];finished+=ended[i+1];
+  if(!active)rate=0;
+  if(active)accumulated=Math.max(accumulated,Math.min(total,accumulated+rate));
+  if(active+activeDelta[i+1]===0)accumulated=finished===spans.length?total:completed;
+  values.push(accumulated);
+ }
+ // The value printed at the cut preserves the exact original sum and rounding.
+ const exact=dates.includes(exactDate)?direct()(exactDate):null;
+ return dates.map(date=>{
+  if(date===exactDate)return exact;
+  const n=day(date);
+  return n<from?0:n>=to?total:values[count[n-from+1]];
+ });
+}
 function plannedSchedule(plan,rows,fraction){
  if(!plan.baseline_at||!rows.length)return ()=>null;
  // A plotted reference never changes over its dates. Validate coverage and prepare positive rows once.
@@ -433,7 +480,7 @@ function applyWorksheetAmounts(finance,meta,actual){
  }
  return finance;
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts,initialCostSeries};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -457,8 +504,6 @@ function costCard(data,margin,pmi,progressData,scope,selected){
  const costs=selected?.costs??new Map();
  const hasPlan=!!initial;
  // Initial costs follow the saved V0 calendar; projections use the live calendar.
- const contributing=rows.filter(row=>costs.get(row.id)>0);
- const fraction=scheduleFraction(selected?.calendar??plan.working_calendar,contributing);
  const actual=new Map();
  for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
  if(data.worksheet?.worksheet_meta.input.actual_mode==='manual'){
@@ -486,9 +531,11 @@ function costCard(data,margin,pmi,progressData,scope,selected){
   if(b-a<=3660)for(let d=a;d<=b;d++)dates.add(iso(d));
  }
  let sum=0;
- const points=[...dates].sort().map(d=>{
+ const orderedDates=[...dates].sort();
+ const initialPoints=hasPlan?initialCostSeries(rows,costs,selected?.calendar??plan.working_calendar,orderedDates,date):[];
+ const points=orderedDates.map((d,i)=>{
   sum+=actual.get(d)||0;
-  return {date:d,planned:hasPlan?contributing.reduce((n,row)=>n+costs.get(row.id)*fraction(row,d),0):null,
+  return {date:d,planned:hasPlan?initialPoints[i]:null,
    real:actual.has(d)||d===date&&actual.size?sum:null,forecast:d===end?final:null};
  });
  const max=costAxisLimit(Math.max(1,estimate?.total??0,initialTotal??0,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite)));
