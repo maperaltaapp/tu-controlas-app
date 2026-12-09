@@ -24,6 +24,13 @@ assert.equal(T.plannedActivityCost([linked,linked,secondResource,{...secondResou
 assert.equal(T.plannedActivityCost([linked,{...secondResource,economic_terms:[]}],WA,part),null,'No incomplete total');
 assert.equal(T.plannedActivityCost([{...linked,economic_terms:[{...one,price:0}]}],WA,part),0);
 assert.equal(T.plannedActivityCost([],WA,part),null);
+const fixedAllocation={...one,mode:'fixed',unit:'contrato',price:10000,activity_allocations:[{activity_id:part.id,amount:4000},{activity_id:'other-leaf',amount:6000}]};
+const allocated={id:'fixed-allocation',work_id:WA,economic_terms:[fixedAllocation],planned_quantity:99};
+assert.equal(T.plannedActivityCost([linked,secondResource,allocated,allocated],WA,part),4430.31,'Only the 4,000 € allocation counts once, never price × quantity or the full contract');
+assert.equal(T.plannedActivityCost([allocated],WA,{...part,id:'other-leaf'}),6000);
+assert.equal(T.plannedActivityCost([allocated],WA,{...part,id:'unallocated'}),null);
+assert.equal(T.plannedActivityCost([linked,{...allocated,economic_terms:[fixedAllocation,{...fixedAllocation,valid_from:'2026-11-09',activity_allocations:[{activity_id:part.id,amount:3700}]}]}],WA,part),null,'No incomplete total when the explicitly allocated amount changes during the period');
+assert.equal(T.plannedActivityCost([linked,{...allocated,economic_terms:[fixedAllocation,{...fixedAllocation,valid_from:'2026-11-10',activity_allocations:[{activity_id:part.id,amount:3700}]}]}],WA,part),4100.31);
 (async()=>{const db=new PGlite();try{
 await db.exec(`create role anon;create role authenticated;create schema auth;create schema elite_private;create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;
 create table public.elite_works(id uuid primary key,user_id uuid not null,archived_at timestamptz);

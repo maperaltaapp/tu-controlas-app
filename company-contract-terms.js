@@ -30,18 +30,22 @@ function validate(item){
  return item;
 }
 function forDate(items,date){return (items||[]).map((item,i)=>({item,i})).filter(({item})=>item.valid_from<=date).sort((a,b)=>a.item.valid_from.localeCompare(b.item.valid_from)||a.i-b.i).at(-1)?.item||null}
+const civilDay=value=>{const match=typeof value==='string'&&value.match(/^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/);if(!match)return null;const date=match[1],d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date?date:null};
+function intervalTerms(assignment,activity){
+ const terms=assignment.economic_terms||[];
+ const from=civilDay(assignment.entry_date||activity?.start),to=civilDay(assignment.planned_end||activity?.end);
+ if(!from||!to||from>to)return null;
+ const dates=[from,...new Set(terms.map(term=>term.valid_from).filter(date=>date>from&&date<=to))];
+ return dates.map(date=>forDate(terms,date));
+}
 function plannedCost(assignment,activity){
  // Quantities have no day-by-day split. A change of rate or unit inside the interval cannot be priced safely.
- const terms=assignment.economic_terms||[],unit=assignment.concept_unit,quantity=assignment.planned_quantity;
+ const unit=assignment.concept_unit,quantity=assignment.planned_quantity;
  if(assignment.unlinked_at||!assignment.concept_id||!UNITS.includes(unit)||quantity==null||String(quantity).trim()===''||Number(quantity)<=0||Number(quantity)>999999999.999)return null;
  const phase=assignment.activity_id&&assignment.activity_id===activity?.id?activity:null;
- const day=value=>{const match=typeof value==='string'&&value.match(/^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/);if(!match)return null;const date=match[1],d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date?date:null};
- const from=day(assignment.entry_date||phase?.start),to=day(assignment.planned_end||phase?.end);
- if(!from||!to||from>to)return null;
- const first=forDate(terms,from);
+ const effective=intervalTerms(assignment,phase),first=effective?.[0];
  if(first?.mode!=='unit'||first.unit!==unit||!Number.isFinite(first.price))return null;
- const changes=[...new Set(terms.map(term=>term.valid_from).filter(date=>date>from&&date<=to))];
- if(changes.some(date=>{const rate=forDate(terms,date);return rate.mode!=='unit'||rate.unit!==unit||rate.price!==first.price}))return null;
+ if(effective.some(rate=>rate?.mode!=='unit'||rate.unit!==unit||rate.price!==first.price))return null;
  const pricing=typeof module==='object'&&module.exports?require('./execution-costs.js'):root.TCExecutionCosts;
  try{return pricing.amount(quantity,first.price)}catch{return null}
 }
@@ -49,11 +53,20 @@ function plannedActivityCost(assignments,workId,activity){
  if(!workId||!activity?.id||activity.milestone)return null;
  const seen=new Set();let total=0;
  for(const row of assignments){
-  if(row.work_id!==workId||row.activity_id!==activity.id||row.unlinked_at)continue;
+  if(row.work_id!==workId||row.unlinked_at||row.activity_id&&row.activity_id!==activity.id)continue;
+  let cost;
+  if(row.activity_id===activity.id)cost=plannedCost(row,activity);
+  else{
+   const allocated=term=>term?.mode==='fixed'?term.activity_allocations?.find(r=>r.activity_id===activity.id)?.amount:null;
+   const effective=intervalTerms(row,activity);
+   if(!(effective||row.economic_terms||[]).some(term=>allocated(term)!=null))continue;
+   cost=effective?.length?allocated(effective[0]):null;
+   // Only the explicit, unchanged allocation for this activity counts, not the whole contract.
+   if(!Number.isFinite(cost)||cost<0||effective.some(term=>allocated(term)!==cost))return null;
+  }
   if(!row.id)return null;
   if(seen.has(row.id))continue;
   seen.add(row.id);
-  const cost=plannedCost(row,activity);
   if(cost===null)return null;
   total+=cents(cost);
   if(total>1e12)return null;
