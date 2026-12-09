@@ -82,11 +82,27 @@ function renderIncidents(){
 }
 root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId=null){
  if(!session?.access_token||!session?.user?.id)return;
- const old=id?incidents.find(i=>i.id===id):null;
- if(id&&!old)return;
+ const listed=id?incidents.find(i=>i.id===id):null;
+ if(id&&!listed)return;
  const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration,nav=navigationGeneration;
  const current=()=>!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;
- const previousDialog=$('taskDialog'),initialWork=old?.work_id||workId||'';
+ const previousDialog=$('taskDialog');
+ let old=null;
+ if(id){
+  // The list may be open for hours. Start editing from the current revision, not the list copy.
+  try{
+   const found=await readAll('elite_incidents','id=eq.'+encodeURIComponent(id));
+   if(!current()||$('taskDialog')!==previousDialog)return;
+   if(found.length!==1||found[0].id!==id||found[0].user_id!==owner||!found[0].updated_at){
+    statusMessage('La incidencia ya no está disponible. Actualiza la lista.',true);return;
+   }
+   old=found[0];
+  }catch{
+   if(current()&&$('taskDialog')===previousDialog)statusMessage('No se pudo comprobar la incidencia. Vuelve a abrirla.',true);
+   return;
+  }
+ }
+ const initialWork=old?old.work_id||'':workId||'';
  const reportsFor=work=>readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(work)+'&order=report_date.desc,id.asc','id,work_id,report_date');
  let reports=[],reportsUnavailable=false,reportsLoading=false,reportSequence=0;
  const emptyPlanning=work=>({work,plan:null,assignments:[],unavailable:false});

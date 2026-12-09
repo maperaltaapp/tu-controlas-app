@@ -2890,10 +2890,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await link.waitFor();
    assert(await incidentPage.locator('#incActivityField').isHidden(),'An unplanned work can still be linked');
    await incidentPage.locator('#closeTask').click();
-   await incidentPage.locator('[data-incident="'+fixture.id+'"]').click();
+   const row=incidentPage.locator('[data-incident="'+fixture.id+'"]');
+   const exactReads=url=>url.pathname.endsWith('/rest/v1/elite_incidents')&&url.searchParams.get('id')==='eq.'+fixture.id;
+   let exactIncidentReads=0;
+   // A concurrent browser operation changes the stored fields after rendering the list.
+   await incidentPage.evaluate(async id=>{
+    const [before]=await readAll('elite_incidents','id=eq.'+id);
+    await eliteRequest('/rest/v1/elite_incidents?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(before.updated_at),{method:'PATCH',body:JSON.stringify({followup:'Actualización posterior de otra sesión QA',severity:'critical'})});
+   },fixture.id);
+   await incidentPage.route(exactReads,async route=>{
+    exactIncidentReads++;
+    if(exactIncidentReads===1)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'Lectura temporalmente no disponible'})});
+    return route.continue();
+   });
+   await row.click();
+   await incidentPage.getByText('No se pudo comprobar la incidencia. Vuelve a abrirla.',{exact:true}).waitFor();
+   assert.equal(await incidentPage.locator('#incForm').count(),0,'An unavailable revision must not open the cached editor');
+   await row.click();
    await link.waitFor();
+   assert.equal(exactIncidentReads,2);
+   assert.equal(await incidentPage.locator('#incSeverity').inputValue(),'critical');
+   assert.equal(await incidentPage.locator('#incFollowup').inputValue(),'Actualización posterior de otra sesión QA');
+   await incidentPage.unroute(exactReads);
    const original=await incidentPage.evaluate(id=>readAll('elite_incidents','id=eq.'+id),fixture.id);
    assert.equal(original.length,1);
+   console.log('PASS incident editor reads current revision even with a stale list; unavailable reads cannot open the editor.');
    await incidentPage.selectOption('#incStatus','resolved');
    await incidentPage.selectOption('#incSeverity','critical');
    await incidentPage.fill('#incDate','2021-06-12');

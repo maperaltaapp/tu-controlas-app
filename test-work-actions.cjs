@@ -67,7 +67,7 @@ let dialogs=0;context.dialogForm=()=>{dialogs++;node('incFormWork').value='a';no
 const normalRead=context.readAll;
 context.readAll=async table=>{
  if(table==='elite_daily_reports')throw Error('Partes no disponibles');
- return [{id:'linked-incident',work_id:'a',report_id:'existing-link',incident_date:'2026-11-20',status:'open',severity:'warning',description:'Ya vinculada'}];
+ return [{id:'linked-incident',work_id:'a',user_id:'a',updated_at:'2026-11-20T12:00Z',report_id:'existing-link',incident_date:'2026-11-20',status:'open',severity:'warning',description:'Ya vinculada'}];
 };
 await run("tcEditIncident(null,'a')");
 assert.equal(dialogs,1,'an optional report failure does not block a new incident');
