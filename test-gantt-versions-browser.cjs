@@ -906,6 +906,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await page.evaluate(()=>window.lastDraftConfirm),'¿Descartar los cambios del parte?');
    }
    await page.getByRole('button',{name:'Repetir en otros días'}).click();
+   // Initial availability reload redraws the date fields; interact with the finished batch.
+   await page.locator('[data-batch-date-button][aria-pressed=true]:enabled').waitFor();
    const batchNote=page.locator('[data-batch-field="observations"]').first();
    await batchNote.fill('Anotado en el lote');
    await page.keyboard.press('Escape');
