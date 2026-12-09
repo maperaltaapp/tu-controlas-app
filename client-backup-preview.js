@@ -16,7 +16,8 @@ const WORK_SECTIONS={
  elite_work_economic_entries:'Apuntes económicos',
  tc_cost_forecast_snapshots:'Previsiones guardadas'
 };
-async function inspect({file,userId,exportApi=root.TCExport}){
+async function verifiedFile({file,userId,exportApi,guard}){
+ guard();
  if(!file||typeof file.text!=='function')throw Error('Selecciona un archivo JSON válido.');
  if(Number.isFinite(file.size)&&file.size>SIZE_LIMIT)throw Error('Archivo demasiado grande para comprobar en este dispositivo.');
  if(!exportApi?.verify||!Array.isArray(exportApi.sources))throw Error('No está disponible el verificador de copias.');
@@ -24,9 +25,31 @@ async function inspect({file,userId,exportApi=root.TCExport}){
  if(typeof raw!=='string'||new TextEncoder().encode(raw).byteLength>SIZE_LIMIT)throw Error('El archivo supera el límite permitido.');
  let snapshot;
  try{snapshot=JSON.parse(raw)}catch{throw Error('El archivo no es un JSON válido.');}
- await exportApi.verify(snapshot,userId);
+ guard();await exportApi.verify(snapshot,userId);guard();return snapshot;
+}
+async function buildWorkCopy({file,userId,exportApi,workId,expectedHash,guard=()=>{}}){
+ const snapshot=await verifiedFile({file,userId,exportApi,guard});
+ if(![3,4].includes(snapshot.version)||!expectedHash||snapshot.integrity?.sha256!==expectedHash)
+  throw Error('Vuelve a verificar la copia de origen.');
+ const work=snapshot.tables.elite_works.filter(row=>row.id===workId);
+ if(work.length!==1)throw Error('No se pudo encontrar la obra en la copia.');
+ const tables={elite_works:work};
+ for(const [name] of exportApi.sources)if(Object.hasOwn(WORK_SECTIONS,name))tables[name]=snapshot.tables[name].filter(row=>row.work_id===workId);
+ const copy={
+  format:'tu-controlas-obra-consulta',version:1,restoration_supported:false,
+  source_version:snapshot.version,source_exported_at:snapshot.exported_at,source_sha256:expectedHash,
+  work_id:workId,counts:Object.fromEntries(Object.entries(tables).map(([name,rows])=>[name,rows.length])),tables
+ };
+ const bytes=new TextEncoder().encode(JSON.stringify(copy));
+ if(bytes.byteLength>SIZE_LIMIT)throw Error('La copia de obra supera el tamaño permitido.');
+ const digest=await root.crypto.subtle.digest('SHA-256',bytes);guard();
+ const sha256=[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
+ return {json:JSON.stringify({...copy,integrity:{algorithm:'SHA-256',sha256}}),filename:'tu-controlas-obra-'+sha256.slice(0,12)+'.json'};
+}
+async function inspect({file,userId,exportApi=root.TCExport}){
+ const snapshot=await verifiedFile({file,userId,exportApi,guard:()=>{}});
  const tables=snapshot.tables;
- const perWork=new Map(tables.elite_works.filter(row=>row.id!=null).map(row=>[row.id,{name:typeof row.name==='string'?row.name:'',sections:new Map()}]));
+ const perWork=new Map(tables.elite_works.filter(row=>row.id!=null).map(row=>[row.id,{id:row.id,name:typeof row.name==='string'?row.name:'',sections:new Map()}]));
  const works=new Set(perWork.keys());
  const tasks=new Map(tables.elite_tasks.map(row=>[row.id,row]));
  const contractors=new Set(tables.elite_contractors.map(row=>row.id));
@@ -106,13 +129,13 @@ async function inspect({file,userId,exportApi=root.TCExport}){
  }
  return {
   valid:true,owner_id:snapshot.owner_id,version:snapshot.version,
-  exported_at:snapshot.exported_at,table_count:exportApi.sources.length,
-  records,counts,warnings,issue_count:issueCount,works:[...perWork.values()].map(({name,sections})=>({name,sections:[...sections]})),
+  exported_at:snapshot.exported_at,sha256:snapshot.integrity?.sha256,table_count:exportApi.sources.length,
+  records,counts,warnings,issue_count:issueCount,works:[...perWork.values()].map(({id,name,sections})=>({id,name,sections:[...sections]})),
   references_consistent:issueCount===0,warnings_truncated:issueCount>warnings.length,
   restoration_supported:snapshot.version===3&&snapshot.restoration_supported===true,
   message:'Integridad SHA-256 comprobada en este dispositivo. '+(issueCount?'Se detectaron incoherencias entre registros. ':'')+'No se han restaurado ni subido datos.'
  };
 }
-root.TCBackupPreview={inspect};
+root.TCBackupPreview={inspect,buildWorkCopy};
 if(typeof module!=='undefined')module.exports=root.TCBackupPreview;
 })(typeof window==='undefined'?globalThis:window);
