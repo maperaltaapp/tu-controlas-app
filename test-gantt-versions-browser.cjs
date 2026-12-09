@@ -736,6 +736,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await progressByDay.count(),2);
   assert.equal(await progressByDay.first().inputValue(),'');
   await progressByDay.first().fill('15');await progressByDay.last().fill('30');
+  const batchCompany=page.locator('select[data-batch-field=contractor_id]');
+  assert.equal(await batchCompany.count(),2,'Company can be changed independently for each day');
+  await batchCompany.first().selectOption(companyId);
+  assert.equal(await batchCompany.last().inputValue(),'');
+  await page.locator('select[data-batch-field=concept_id]').selectOption({label:'Bomba estacionaria QA · h'});
+  await page.locator('[data-batch-field=actual_quantity]').fill('2.5');
+  assert.equal(await progressByDay.first().inputValue(),'15');
+  assert.equal(await progressByDay.last().inputValue(),'30');
+
   const batchCreateRoute='**/rest/v1/rpc/tc_create_daily_report_batch',batchEditRoute='**/rest/v1/rpc/tc_update_daily_report_batch';
   let batchCreates=0,batchEdits=0;
   await page.route(batchCreateRoute,async route=>{
@@ -758,6 +767,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(lot[0].batch_id);
   assert.deepEqual(lot.map(row=>row.activities[0].progress_pct).sort((a,b)=>a-b),[15,30]);
   assert(lot.every(row=>row.activities[0].workers===3));
+  const withMachine=lot.find(row=>row.activities[0].progress_pct===15);
+  assert.equal(withMachine.activities[0].contractor_id,companyId);
+  assert.equal(withMachine.activities[0].concept_name,'Bomba estacionaria QA');
+  assert.equal(withMachine.activities[0].actual_quantity,2.5);
+  assert.equal(lot.find(row=>row.id!==withMachine.id).activities[0].contractor_id,undefined);
+
   await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
   await page.getByRole('button',{name:'Editar jornadas del lote',exact:true}).click();
   await page.locator('[data-batch-date-button][aria-pressed=false]').click();
@@ -765,6 +780,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await workersByDay.count(),2);
   await workersByDay.first().fill('4');
   await workersByDay.last().fill('5');
+  await batchCompany.first().selectOption(anotherCompany.id);
+  assert.equal(await page.locator('[data-batch-field=actual_quantity]').count(),0,'Changing the company clears only the incompatible resource and quantity');
+  assert.equal(await workersByDay.first().inputValue(),'4');
+  assert.equal(await workersByDay.last().inputValue(),'5');
+
   await page.route(batchEditRoute,async route=>{
    batchEdits++;
    if(batchEdits===1)return route.abort('failed');
@@ -796,6 +816,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(editedLot.length,2);
   assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
   assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
+  assert.equal(editedLot[0].activities[0].contractor_id,anotherCompany.id);
+  assert.equal(editedLot[0].activities[0].actual_quantity,undefined);
+  assert.equal(editedLot[1].activities[0].contractor_id,undefined);
+
   console.log('PASS batch retry: original draft preserved, known create and edit verified without a repeated write, changed draft protected.');
   const copyDay=new Date(Date.parse(editedLot[0].report_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:copyDay});

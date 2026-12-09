@@ -78,14 +78,17 @@ function newEntry(activity){
  // A suggested company does not imply a resource was used or a quantity was executed.
  return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:activity?progress(activity,draft.report_date)??'':'',observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned}:{})};
 }
-function companyField(activity,index,locked){
- const groups=root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,draft.report_date)||[];
- const active=groups.filter(([,companies])=>companies.length);
+function companyOptions(activity,date){
+ const active=(root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,date)||[]).filter(([,companies])=>companies.length);
  if(!active.length&&!activity.contractor_id)return '';
- if(locked)return activity.contractor_name?`<p class="small">Empresa ejecutora: ${esc(activity.contractor_name)}</p>`:'';
  const selected=activity.contractor_id;
  const known=active.some(([,companies])=>companies.some(company=>company.id===selected));
- return `<label>Empresa ejecutora<select id="daCompany${index}"><option value="">Sin empresa indicada</option>${active.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.id===selected&&activity.contractor_name?activity.contractor_name:company.name)}</option>`).join('')}</optgroup>`).join('')}${selected&&!known?`<option value="${esc(selected)}" selected>${esc(activity.contractor_name||'Empresa histórica')}</option>`:''}</select></label>`;
+ return `<option value="">Sin empresa indicada</option>${active.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.id===selected&&activity.contractor_name?activity.contractor_name:company.name)}</option>`).join('')}</optgroup>`).join('')}${selected&&!known?`<option value="${esc(selected)}" selected>${esc(activity.contractor_name||'Empresa histórica')}</option>`:''}`;
+}
+function companyField(activity,index,locked){
+ if(locked)return activity.contractor_name?`<p class="small">Empresa ejecutora: ${esc(activity.contractor_name)}</p>`:'';
+ const options=companyOptions(activity,draft.report_date);
+ return options?`<label>Empresa ejecutora<select id="daCompany${index}">${options}</select></label>`:'';
 }
 const storedLabels=new Set(['contractor_name','concept_name','concept_unit']);
 function resourceOptions(row,date=draft.report_date){
@@ -178,10 +181,24 @@ function openDailyBatch(){
  close.onclick=leaveBatch;
  confirmDraftExit(dialog,leaveBatch);
  function collectDays(){
-  for(const field of form.querySelectorAll('[data-batch-field]')){
+  for(const field of form.querySelectorAll('[data-batch-field]:not(select)')){
    const {batchDate,batchIndex,batchField}=field.dataset;
    const row=entries.get(batchDate).activities[Number(batchIndex)];
    row[batchField]=field.type==='number'&&field.value!==''?Number(field.value):batchField==='actual_quantity'?null:field.value;
+  }
+  for(const field of form.querySelectorAll('select[data-batch-field]')){
+   const {batchDate,batchIndex,batchField}=field.dataset;
+   const row=entries.get(batchDate).activities[Number(batchIndex)],value=field.value||null;
+   if(value===(row[batchField]||null))continue;
+   row[batchField]=value;
+   if(batchField==='contractor_id'){
+    delete row.contractor_name;
+    // The following resource select still belongs to the previous company.
+    const resource=form.querySelector('select[data-batch-date="'+batchDate+'"][data-batch-index="'+batchIndex+'"][data-batch-field="concept_id"]');
+    if(resource)resource.value='';
+    row.concept_id=null;
+   }
+   delete row.concept_name;delete row.concept_unit;row.actual_quantity=null;
   }
  }
  function renderDays(){
@@ -198,9 +215,12 @@ function openDailyBatch(){
    const fields=entries.get(date).activities.map((row,index)=>{
     const field=key=>`data-batch-date="${date}" data-batch-index="${index}" data-batch-field="${key}"`;
     const locked=editing&&row.activity_id&&!leaves(plan).some(item=>item.id===row.activity_id);
-    const used=resourceOptions(row,date).find(item=>item.id===row.concept_id);
+    const resources=resourceOptions(row,date),used=resources.find(item=>item.id===row.concept_id),companies=locked?'':companyOptions(row,date);
+    const companyField=companies?`<label>Empresa ejecutora<select ${field('contractor_id')}>${companies}</select></label>`:'';
+    const resourceField=!locked&&resources.length?`<label>Recurso utilizado<select ${field('concept_id')}><option value="">Sin recurso indicado</option>${resources.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>`:'';
+
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
-    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
+    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
    }).join('');
    return `<details class="tc-daily-batch-day" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
@@ -217,6 +237,13 @@ function openDailyBatch(){
   renderDays();
   $('dailyBatchDates').querySelector('[data-batch-date-button="'+date+'"]')?.focus();
  };
+ form.addEventListener('change',event=>{
+  const field=event.target;
+  if(!current()||busy||!field.matches('select[data-batch-field]'))return;
+  const {batchDate,batchIndex,batchField}=field.dataset;
+  collectDays();error.textContent='';renderDays();
+  form.querySelector('select[data-batch-date="'+batchDate+'"][data-batch-index="'+batchIndex+'"][data-batch-field="'+batchField+'"]')?.focus({preventScroll:true});
+ });
  form.addEventListener('invalid',event=>{const day=event.target.closest('details');if(day)day.open=true},true);
  form.onsubmit=async event=>{
   event.preventDefault();
@@ -225,7 +252,7 @@ function openDailyBatch(){
   const days=structuredClone([...selected].sort().map(date=>entries.get(date)));
   if(days.some(day=>day.activities.some(row=>typeof row.progress_pct!=='number'))){error.textContent='Revisa el avance de cada jornada.';return}
   busy=followBusy=true;error.textContent='';
-  const controls=[...form.querySelectorAll('button,input,textarea')].filter(el=>!el.disabled);
+  const controls=[...form.querySelectorAll('button,input,textarea,select')].filter(el=>!el.disabled);
   controls.forEach(el=>el.disabled=true);
   try{
    let result=null,recoveredBatch=false;
