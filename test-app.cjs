@@ -92,3 +92,28 @@ assert.equal(run("homeGroup({due_date:'2026-11-19'},'2026-11-20')"),'overdue');
 assert.equal(run("homeGroup({due_date:'2026-11-21'},'2026-11-20')"),'future');
 assert.equal(run("validTaskDate({due_date:'fecha-inválida'})"),null,'Invalid checklist date cannot be rendered as a real date');
 
+
+// A portfolio view never loads contract movements from its other views.
+(async()=>{
+ const ids=Array.from({length:121},(_,i)=>'11111111-1111-4111-8111-'+String(i).padStart(12,'0'));
+ const hidden='22222222-2222-4222-8222-222222222222',calls=[];
+ ctx.portfolioWorkIds=[...ids,ids[0],'invalid id'].map(id=>({id}));
+ ctx.portfolioRead=async(table,query,columns)=>{
+  assert.equal(table,'elite_work_economic_entries');assert.equal(columns,'id,work_id,amount');
+  assert.match(query,/kind=eq\.contract&entry_date=lte\.2026-11-20&work_id=in\./);
+  const scope=query.match(/work_id=in\.\(([^)]+)\)/)[1].split(',');
+  calls.push(scope);
+  const rows=scope.flatMap(id=>[{work_id:id,amount:'12.50'},{work_id:id,amount:'-2.50'}]);
+  return rows.concat({work_id:hidden,amount:'999'});
+ };
+ const totals=await run("readPortfolioPrices(portfolioWorkIds,'2026-11-20',()=>true,portfolioRead)");
+ assert.deepEqual(calls.map(scope=>scope.length),[40,40,40,1]);
+ assert.equal(new Set(calls.flat()).size,121);
+ assert.equal(totals.size,121);assert.equal(totals.get(ids[0]),10);assert.equal(totals.has(hidden),false);
+ calls.length=0;ctx.portfolioContinue=true;const original=ctx.portfolioRead;
+ ctx.portfolioRead=async(...args)=>{ctx.portfolioContinue=false;return original(...args)};
+ const cancelled=await run("readPortfolioPrices(portfolioWorkIds,'2026-11-20',()=>portfolioContinue,portfolioRead)");
+ assert.equal(calls.length,3,'Do not start more batches after leaving the view');
+ assert.equal(cancelled.size,0,'Stale prices never enter the view');
+ console.log('PASS portfolio prices: bounded grouping, scope, same totals and cancelled view guard.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -605,6 +605,25 @@ function controlPanelTabs(advance){
  return `<nav class="tc-panel-tabs" aria-label="Panel de Control"><button type="button" class="${advance?'light':'dark'}" ${advance?'':'aria-current="page"'} onclick="openWorkPortfolio()">Obras</button>
   <button type="button" class="${advance?'dark':'light'}" ${advance?'aria-current="page"':''} id="tcAdvanceTab" onclick="tcOpenEconomy()">Control de Avance</button></nav>`;
 }
+async function readPortfolioPrices(works,cut,guard=()=>true,read=readAll){
+ const ids=[...new Set(works.map(w=>w.id).filter(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))];
+ const prices=new Map();
+ // Keep the request small even when old archived works have years of contract movements.
+ const groups=[];
+ for(let i=0;i<ids.length;i+=40)groups.push(ids.slice(i,i+40));
+ for(let i=0;i<groups.length;i+=3){
+  if(!guard())return prices;
+  const results=await Promise.all(groups.slice(i,i+3).map(async group=>{
+   const scoped=new Set(group);
+   const rows=await read('elite_work_economic_entries','kind=eq.contract&entry_date=lte.'+cut+'&work_id=in.('+group.join(',')+')&order=id.asc','id,work_id,amount');
+   return rows.filter(row=>scoped.has(row.work_id));
+  }));
+  if(!guard())return prices;
+  for(const rows of results)for(const row of rows)
+   if(row.amount!=null&&Number.isFinite(Number(row.amount)))prices.set(row.work_id,(prices.get(row.work_id)||0)+Number(row.amount));
+ }
+ return prices;
+}
 function works(){
  mode='works';selectSection('works');workDetailId=null;$('title').textContent='Panel de Control';
  DATA=nativeBoards(true);
@@ -633,9 +652,9 @@ function works(){
  query.oninput=()=>{if(!live())return;portfolioQuery=query.value;draw()};draw();
  if(owner&&ws.length){
   $('priceState').textContent='Cargando precios…';
-  readAll('elite_work_economic_entries','kind=eq.contract&entry_date=lte.'+planningToday()+'&order=id.asc','id,work_id,amount').then(rows=>{
+  readPortfolioPrices(ws,planningToday(),live).then(totals=>{
    if(!live())return;
-   for(const row of rows)if(row.amount!=null)prices.set(row.work_id,(prices.get(row.work_id)||0)+Number(row.amount));
+   for(const [id,amount] of totals)prices.set(id,amount);
    $('priceState').textContent='';
    const format=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:0});
    for(const cell of host.querySelectorAll('[data-price]'))if(prices.has(cell.dataset.price))cell.textContent=format.format(prices.get(cell.dataset.price));

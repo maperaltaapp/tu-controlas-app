@@ -1234,25 +1234,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   }),manualWork);
   assert.deepEqual(afterLifecycle.work,{...beforeLifecycle.work,updated_at:afterLifecycle.work.updated_at});
   assert.deepEqual(afterLifecycle.ledger,beforeLifecycle.ledger);
-  await page.evaluate(id=>{
+  const legacyWorkId='21112222-1111-4111-8111-333344445555';
+  const scopedPriceRequest=()=>page.waitForRequest(request=>{
+   const url=new URL(request.url());
+   return request.method()==='GET'&&url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('kind')==='eq.contract'&&url.searchParams.get('work_id')?.startsWith('in.(');
+  });
+  const primaryPrices=scopedPriceRequest();
+  await page.evaluate(({id,legacy})=>{
    const original=NATIVE_WORKS.find(row=>row.id===id);
-   NATIVE_WORKS.push({...original,id:'legacy-archive-qa',name:'Archivo anterior QA',archived_at:'2026-10-25T10:00:00Z'});
+   NATIVE_WORKS.push({...original,id:legacy,name:'Archivo anterior QA',archived_at:'2026-10-25T10:00:00Z'});
    works();
-  },manualWork);
+  },{id:manualWork,legacy:legacyWorkId});
+  const primaryScope=new URL((await primaryPrices).url()).searchParams.get('work_id');
+  assert(primaryScope.includes(manualWork));
+  assert(!primaryScope.includes(legacyWorkId),'Do not download prices for old archives in the active portfolio');
   await page.locator('#portfolioQuery').fill('');
   assert.equal(await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).count(),0);
   await page.getByRole('button',{name:'Ajustes',exact:true}).click();
+  const archivedPrices=scopedPriceRequest();
   await page.getByRole('button',{name:'Obras archivadas anteriormente',exact:true}).click();
+  assert.equal(new URL((await archivedPrices).url()).searchParams.get('work_id'),'in.('+legacyWorkId+')','Archived view requests only archived prices');
   await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).waitFor();
   assert.equal(await page.locator('[data-work-state="finished"]:visible').count(),0);
-  await page.evaluate(async id=>{
-   NATIVE_WORKS=NATIVE_WORKS.filter(row=>row.id!=='legacy-archive-qa');
+  await page.evaluate(async ({id,legacyId})=>{
+   NATIVE_WORKS=NATIVE_WORKS.filter(row=>row.id!==legacyId);
    const work=NATIVE_WORKS.find(row=>row.id===id);
    const [legacy]=await eliteRequest('/rest/v1/elite_works?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{
     method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({execution_state:''})
    });
    NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===legacy.id?legacy:row);openWorkPortfolio();
-  },manualWork);
+  },{id:manualWork,legacyId:legacyWorkId});
   await page.locator('#portfolioQuery').fill('VENTA-QA');
   assert.equal(await page.locator('.tc-work-name').count(),0,'The main list does not invent a status or a catch-all group');
   const reviewWork=page.getByRole('button',{name:/Revisar obras sin estado/});
