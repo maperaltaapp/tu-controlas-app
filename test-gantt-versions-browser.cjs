@@ -506,6 +506,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await page.locator('[data-report-id]').count(),1);
   assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
+  await page.setViewportSize({width:390,height:900});
+  const search=page.locator('#reportSearch'),csvButton=page.locator('#reportExportCsv');
+  await search.focus();
+  await page.evaluate(()=>{window.originalHistoryInput=document.querySelector('#reportSearch')});
+  await search.fill('sin coincidencia QA');
+  assert.equal(await page.locator('[data-report-id]').count(),0);
+  assert(await csvButton.isHidden());
+  await search.fill('');
+  await search.pressSequentially('bomba estacionaria');
+  assert(await page.evaluate(()=>document.activeElement===window.originalHistoryInput&&document.querySelector('#reportSearch')===window.originalHistoryInput),'The mobile search field stays focused while results change');
+  assert.equal(await page.locator('[data-report-id]').count(),1);
+  assert(await csvButton.isVisible());
+  await page.evaluate(()=>delete window.originalHistoryInput);
+
   const pendingCsv=page.waitForEvent('download');
   await page.getByRole('button',{name:'Descargar CSV',exact:true}).click();
   const csvDownload=await pendingCsv;
@@ -524,6 +538,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    });
    assert.equal(fit.columns,3);assert(fit.right<=fit.viewport+2);assert(fit.overflow<=2);
   }
+  await search.fill('');
   await page.selectOption('#reportWork',daily.work);
   assert.equal(await page.locator('.tc-report-work').count(),0);
   assert.match(await page.locator('[data-report-id] time').innerText(),/^\d{2}\/\d{2}\/\d{2}$/);
