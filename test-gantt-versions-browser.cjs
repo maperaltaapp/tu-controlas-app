@@ -3627,6 +3627,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(checked.reports[0].activities[0].workers,3);
    assert.deepEqual(checked.plans,fixture.before);
    assert.deepEqual(checked.tasks,fixture.tasks);
+   // The dialog closes before the asynchronous history refresh completes.
+   await optionalPage.locator('#sync').filter({hasText:'Parte guardado y verificado.'}).waitFor();
    await optionalPage.evaluate(id=>editDailyReport(id),reportId);
    assert.equal(await optionalPage.locator('#daPercent0').inputValue(),'');
    await optionalPage.fill('#daPercent0','0');
