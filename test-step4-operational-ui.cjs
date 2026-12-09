@@ -24,7 +24,9 @@ const reportCtx=vm.createContext({
  readAll:async()=>{reportState.reads++;return []},
  eliteRequest:async()=>{reportState.writes++;return {}}
 });
-vm.runInContext(report.slice(start,end),reportCtx,{filename:'saveDailyReport.js'});
+const progressValidation=report.split('\n').find(line=>line.startsWith('const validProgress='));
+assert(progressValidation,'Run this handler with its real progress validation');
+vm.runInContext(progressValidation+'\n'+report.slice(start,end),reportCtx,{filename:'saveDailyReport.js'});
 const reset=()=>{
  reportCtx.sessionEpoch=1;reportCtx.session={user:{id:'owner-A'},access_token:'A'};reportCtx.navigation=0;
  reportCtx.busy=false;reportCtx.followBusy=false;reportCtx.original=null;reportCtx.pendingSave=null;
