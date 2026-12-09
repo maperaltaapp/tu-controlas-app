@@ -15,6 +15,9 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
   const after=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
   if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Los datos cambiaron durante la carga. Vuelve a cargar.');
   const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),busy:false,contractCut:null,contractUndo:new Map()};
+  const initialSeedDate=prepared.initialAvailableFrom;
+  const initialSeed=initialSeedDate?new Map(prepared.input.rows.map(row=>[row.id,row.initial])):new Map();
+  const seededIndirects=prepared.input.includes_indirect.initial;
   const eligibleUnits=a=>a.activity_id&&a.economic_terms?.some(t=>t.mode==='unit');
   const currentBalances=async(asOf,checkAssignments=false)=>{
    const hasUnits=assignments.some(eligibleUnits);
@@ -36,15 +39,23 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
     dirty();
     const row=state.input.rows[+input.dataset.sheetRow],column=input.dataset.sheetColumn;
     if(column==='updated')state.contractUndo.delete(row.id); // A later manual edit owns this cell.
+    if(column==='initial')initialSeed.delete(row.id);
     row[column]=input.value.trim().replace(',','.');recalculate();
    });
    form.querySelectorAll('[data-sheet-name]').forEach(input=>input.oninput=()=>{dirty();state.input.rows[+input.dataset.sheetName].name=input.value});
    form.querySelectorAll('[data-sheet-remove]').forEach(button=>button.onclick=()=>{if(state.busy)return;state.input.rows.splice(+button.dataset.sheetRemove,1);dirty();render()});
    if(find('[data-sheet-add]'))find('[data-sheet-add]').onclick=()=>{if(state.busy||state.input.rows.length>=200)return;state.input.rows.push({id:'custom:'+crypto.randomUUID(),activity_id:null,name:'Nueva partida',offer:null,initial:null,updated:null});dirty();render()};
-   find('[data-sheet-date]').onchange=event=>{dirty();if(state.input.actual_mode==='manual'&&state.date!==event.target.value)state.input.manual_actual=null;state.date=event.target.value;syncActual();recalculate()};
+   find('[data-sheet-date]').onchange=event=>{
+    dirty();if(state.input.actual_mode==='manual'&&state.date!==event.target.value)state.input.manual_actual=null;
+    state.date=event.target.value;syncInitialSeed();syncActual();recalculate();
+   };
    find('[data-sheet-mode]').onchange=event=>{dirty();state.input.actual_mode=event.target.value;state.input.manual_actual=null;syncActual();recalculate()};
    find('[data-sheet-actual]').oninput=event=>{dirty();state.input.manual_actual=event.target.value.trim().replace(',','.');recalculate()};
-   find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){state.input=input;dirty();render()}}})};
+   find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){
+    const previous=new Map(state.input.rows.map(row=>[row.id,row.initial]));
+    for(const row of input.rows)if(String(previous.get(row.id)??'')!==String(row.initial??''))initialSeed.delete(row.id);
+    state.input=input;dirty();render();
+   }}})};
    const contracts=find('[data-sheet-contracts]');
    if(contracts&&state.contractCut){
     const withdraw=document.createElement('button');withdraw.type='button';withdraw.className='light';withdraw.dataset.sheetDropContracts='';
@@ -81,7 +92,17 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
     }catch(error){if(live()&&form.isConnected)status.textContent=error.message}
     finally{button.disabled=false}
    };
-   form.onsubmit=save;syncActual();recalculate();bindHistory(host,records);
+   form.onsubmit=save;syncInitialSeed();syncActual();recalculate();bindHistory(host,records);
+   function syncInitialSeed(){
+    if(!initialSeedDate||!initialSeed.size)return;
+    const eligible=/^\d{4}-\d{2}-\d{2}$/.test(state.date)&&state.date>=initialSeedDate&&state.date<=date;
+    for(const field of form.querySelectorAll('[data-sheet-column="initial"]')){
+     const row=state.input.rows[+field.dataset.sheetRow];
+     if(!initialSeed.has(row.id))continue;
+     row.initial=eligible?initialSeed.get(row.id):null;field.value=row.initial??'';
+    }
+    if(state.input.rows.every(row=>initialSeed.has(row.id)))state.input.includes_indirect.initial=eligible?seededIndirects:null;
+   }
    function syncActual(){const el=find('[data-sheet-actual]');el.readOnly=state.input.actual_mode==='records';el.value=state.input.actual_mode==='manual'?(state.input.manual_actual??''):''}
    function recalculate(){
     if(!live())return;
