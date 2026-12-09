@@ -117,8 +117,8 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
 
 
  const returnCompany=selectedSection==='incidents'?incidentCompany:'';
- dialogForm(`<form id="incForm"><div class="top"><h2>${old?'Editar incidencia':'Nueva incidencia'}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div>
-  <div class="form-pair"><label>Empresa<select id="incCompany">${companyOptions(d.work_id,d.incident_date,initialCompany)}</select></label>
+ const incidentDialog=dialogForm(`<form id="incForm"><div class="top"><h2>${old?'Editar incidencia':'Nueva incidencia'}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div>
+  <div class="form-pair"><div><label>Empresa<select id="incCompany">${companyOptions(d.work_id,d.incident_date,initialCompany)}</select></label><button id="incLinkCompany" class="light" type="button" hidden>Vincular a obra</button></div>
   <label>Obra<select id="incFormWork"><option value="">Sin obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===d.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label></div>
   <div class="form-pair"><label>Fecha<input id="incDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${d.incident_date}"></label>
   <label id="incActivityField">Actividad del Gantt<select id="incActivity"></select></label></div>
@@ -129,6 +129,30 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   ${d.legacy_index?'<p class="small">Procede de un parte anterior. Su registro original se conserva.</p>':''}
   <div id="incError" role="status" class="status err"></div><button id="incSave" class="dark">Guardar incidencia</button></form>`);
  const form=$('incForm'),active=()=>current()&&$('incForm')===form;
+ const linkButton=$('incLinkCompany'),companyField=$('incCompany'),workField=$('incFormWork'),save=$('incSave'),error=$('incError');
+ const canLink=()=>!reportsLoading&&!save.disabled&&
+  works.some(w=>w.id===workField.value&&w.user_id===owner&&!w.archived_at)&&
+  companies.some(c=>c.id===companyField.value&&c.user_id===owner&&!c.archived_at)&&
+  !WORK_CONTRACTORS.some(r=>r.work_id===workField.value&&r.contractor_id===companyField.value&&!r.unlinked_at);
+ const refreshLink=()=>{linkButton.hidden=!canLink()};
+ linkButton.onclick=()=>{
+  if(!active()||!canLink())return;
+  const work=workField.value,company=companyField.value;
+  const guard=()=>current()&&!save.disabled&&workField.value===work&&companyField.value===company;
+  if(!root.tcConfirmGeneralCompanyLink(work,company,{guard,returnLabel:'Volver a la incidencia',onReturn:linked=>{
+   if(!guard()||$('taskDialog'))return;
+   // Restore the original form and selections; linking does not save the incident.
+   document.body.appendChild(incidentDialog);
+   incidentDialog.showModal();
+   if(linked){
+    companyField.innerHTML=companyOptions(work,$('incDate').value,company);
+    companyField.value=company;
+    statusMessage('Empresa vinculada. La incidencia sigue sin guardar.');
+   }
+   refreshLink();
+   companyField.focus();
+  }}))error.textContent='No se pudo abrir la vinculación de la empresa.';
+ };
  function reportOptions(value){
   const work=$('incFormWork').value;
   $('incReportField').hidden=!work;
@@ -141,7 +165,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  async function loadReportOptions(){
   const work=$('incFormWork').value,sequence=++reportSequence;
   const sameWork=()=>active()&&sequence===reportSequence&&$('incFormWork').value===work;
-  reports=[];reportsUnavailable=false;reportsLoading=!!work;reportOptions(null);
+  reports=[];reportsUnavailable=false;reportsLoading=!!work;reportOptions(null);refreshLink();
   if(!work)return;
   try{
    const rows=await reportsFor(work);
@@ -151,6 +175,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   if(sameWork()){
    reportsLoading=false;
    reportOptions(work===old?.work_id?old.report_id:null);
+   refreshLink();
   }
  }
  function activityOptions(selected){
@@ -164,15 +189,17 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  }
  reportOptions(d.report_id);
  activityOptions(old?.activity_id||suggestion?.id);
+ refreshLink();
  let activityChosen=!!activityId&&activityId===suggestion?.id,companyChosen=!!old||!!d.contractor_id;
  function refreshCompanyOptions(activity){
   const field=$('incCompany'),work=$('incFormWork').value,date=$('incDate').value;
   const company=companyChosen?field.value:suggestedCompany(work,date,activity);
   field.innerHTML=companyOptions(work,date,company);
   field.value=company||'';
+  refreshLink();
  }
  const chosenActivity=()=>activities($('incFormWork').value).find(activity=>activity.id===$('incActivity').value);
- $('incCompany').onchange=()=>{companyChosen=true;};
+ $('incCompany').onchange=()=>{companyChosen=true;refreshLink();};
  $('incFormWork').onchange=()=>{
   activityChosen=false;
   void loadReportOptions();
@@ -210,7 +237,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   if(data.report_id&&!reports.some(r=>r.id===data.report_id&&r.work_id===data.work_id)){
    error.textContent='El parte vinculado no pertenece a esta obra. Actualiza la selección.';return;
   }
-  $('incSave').disabled=true;
+  save.disabled=true;refreshLink();
   try{
    if(!old)data.id=incidentId;
    const filter=old?'?id=eq.'+old.id+'&updated_at=eq.'+encodeURIComponent(old.updated_at):'';
@@ -223,7 +250,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
    closeTaskDialog();
    incidentState='all';
    await openIncidents(returnCompany?null:data.work_id,returnCompany);
-  }catch(failure){if(active()){error.textContent=failure.message;$('incSave').disabled=false}}
+  }catch(failure){if(active()){error.textContent=failure.message;save.disabled=false;refreshLink()}}
  };
 };
 async function loadCompanyIncidents(companies){
@@ -408,19 +435,19 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
   return {ok:true,review:result.fingerprint?result:null};
  };
 };
-// A general link selected from a report is its own explicit operation.
+// Creating a general link from another form is a separate, explicit operation.
 async function generalLinkId(owner,work,company,previous){
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['tc-general-link-v1',owner,work,company,previous.slice().sort()]))));
  bytes[6]=(bytes[6]&15)|128;bytes[8]=(bytes[8]&63)|128;
  const hex=[...bytes.slice(0,16)].map(x=>x.toString(16).padStart(2,'0')).join('');
  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
 }
-root.tcConfirmGeneralCompanyLink=function(workId,companyId,{guard=()=>true,onReturn=()=>{}}={}){
+root.tcConfirmGeneralCompanyLink=function(workId,companyId,{guard=()=>true,onReturn=()=>{},returnLabel='Volver al parte'}={}){
  const owner=session?.user?.id,epoch=sessionEpoch;
  const work=NATIVE_WORKS.find(w=>w.id===workId&&w.user_id===owner&&!w.archived_at);
  const company=CONTRACTORS.find(c=>c.id===companyId&&c.user_id===owner&&!c.archived_at);
  if(!owner||!work||!company||!guard())return false;
- const dialog=dialogForm(`<form id="tcGeneralCompanyLink"><div class="top"><h2>Vincular empresa a obra</h2><button id="closeTask" type="button" class="light">Volver al parte</button></div><p>${esc(company.name)} · ${esc(work.name)}</p><label hidden><input type="hidden" id="tcGeneralCompany" value="${esc(company.id)}"></label><p class="status err" role="status" id="tcGeneralLinkError"></p><button class="dark" type="submit" id="tcGeneralLinkSave">Vincular a obra</button></form>`);
+ const dialog=dialogForm(`<form id="tcGeneralCompanyLink"><div class="top"><h2>Vincular empresa a obra</h2><button id="closeTask" type="button" class="light">${esc(returnLabel)}</button></div><p>${esc(company.name)} · ${esc(work.name)}</p><label hidden><input type="hidden" id="tcGeneralCompany" value="${esc(company.id)}"></label><p class="status err" role="status" id="tcGeneralLinkError"></p><button class="dark" type="submit" id="tcGeneralLinkSave">Vincular a obra</button></form>`);
  const form=dialog.querySelector('form'),save=form.querySelector('#tcGeneralLinkSave'),error=form.querySelector('#tcGeneralLinkError');
  const live=()=>guard()&&owner===session?.user?.id&&epoch===sessionEpoch&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
  const leave=()=>{if(live()&&!save.disabled){closeTaskDialog();onReturn()}};
