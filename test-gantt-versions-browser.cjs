@@ -1202,6 +1202,51 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(workSaveResponses,2,'Each lost response was recovered by reads instead of repeating the write');
   await page.unroute(workSaveRoute);
   assert.equal(await page.evaluate(()=>NATIVE_WORKS.filter(w=>w.name==='Obra de precio manual QA').length),1);
+  const beforeLifecycle=await page.evaluate(async id=>{
+   const work=(await readAll('elite_works','id=eq.'+id))[0];
+   return {work,ledger:await readAll('elite_work_economic_entries','work_id=eq.'+id)};
+  },manualWork);
+  await page.locator('#ecEntryToggle').click();
+  const completionRoute=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('id')==='eq.'+manualWork;
+  let completionWrites=0;
+  await page.route(completionRoute,async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   const response=await route.fetch();assert(response.ok());completionWrites++;
+   return route.abort('failed');
+  });
+  await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  const finishedRow=page.locator('[data-work-state="finished"]').getByRole('button',{name:'Obra de precio manual QA',exact:true});
+  await finishedRow.waitFor({state:'visible'});
+  assert.equal(completionWrites,1,'Finalization survives a lost response without writing twice');
+  await page.unroute(completionRoute);
+
+  assert.equal(await page.getByRole('button',{name:'Archivo de obras',exact:true}).count(),0);
+  assert.equal(await page.locator('[data-work-state="planning"]').getByRole('button',{name:'Obra de precio manual QA',exact:true}).count(),0);
+  assert.equal(await page.evaluate(id=>nativeBoards().some(row=>row.id===id),manualWork),false);
+  assert.match(await page.locator('[data-work-state="finished"]').innerText(),/Obras finalizadas/);
+  await finishedRow.click();
+  await page.locator('#ecEntryToggle').click();
+  assert.equal(await page.locator('#ecWorkEdit').count(),0);
+  await page.getByRole('button',{name:'Reactivar obra',exact:true}).click();
+  await page.locator('[data-work-state="planning"]').getByRole('button',{name:'Obra de precio manual QA',exact:true}).waitFor();
+  const afterLifecycle=await page.evaluate(async id=>({
+   work:(await readAll('elite_works','id=eq.'+id))[0],ledger:await readAll('elite_work_economic_entries','work_id=eq.'+id)
+  }),manualWork);
+  assert.deepEqual(afterLifecycle.work,{...beforeLifecycle.work,updated_at:afterLifecycle.work.updated_at});
+  assert.deepEqual(afterLifecycle.ledger,beforeLifecycle.ledger);
+  await page.evaluate(id=>{
+   const original=NATIVE_WORKS.find(row=>row.id===id);
+   NATIVE_WORKS.push({...original,id:'legacy-archive-qa',name:'Archivo anterior QA',archived_at:'2026-10-25T10:00:00Z'});
+   works();
+  },manualWork);
+  await page.locator('#portfolioQuery').fill('');
+  assert.equal(await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).count(),0);
+  await page.getByRole('button',{name:'Ajustes',exact:true}).click();
+  await page.getByRole('button',{name:'Obras archivadas anteriormente',exact:true}).click();
+  await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-work-state="finished"]:visible').count(),0);
+  await page.evaluate(id=>{NATIVE_WORKS=NATIVE_WORKS.filter(row=>row.id!=='legacy-archive-qa');workArchive=false;tcOpenEconomy(id)},manualWork);
+
 
 
   await page.locator('#ecEntryToggle').click();await page.locator('#ecContractValues').click();

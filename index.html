@@ -275,7 +275,7 @@ let OWN_TASKS=[],ownLoadError='',taskSource='all',editingTask=null,refreshPromis
 const PUSH_FN=BASE+'/functions/v1/elite-notifications';
 let sessionEpoch=0,authManager=null,SHARED_HOLIDAYS=null;
 function sessionViewEnded(message='Tu sesión caducó. Vuelve a entrar.'){
- session=null;sessionEpoch++;SHARED_HOLIDAYS=null;DATA=[];OWN_TASKS=[];NATIVE_WORKS=[];WORK_PLANS=[];CONTRACTORS=[];WORK_CONTRACTORS=[];CHECKLIST_ITEMS=[];portfolioQuery='';nativeReady=false;mode='tasks';
+ session=null;sessionEpoch++;SHARED_HOLIDAYS=null;DATA=[];OWN_TASKS=[];NATIVE_WORKS=[];WORK_PLANS=[];CONTRACTORS=[];WORK_CONTRACTORS=[];CHECKLIST_ITEMS=[];portfolioQuery='';workArchive=false;nativeReady=false;mode='tasks';
  if(typeof G2!=='undefined'){G2.work=null;G2.draft=null;G2.undo=[];G2.busy=false;G2.saveToken=null;G2.selected=null;G2.message='';G2.error=false;}closeTaskDialog();$('content').innerHTML='';$('app').classList.add('hidden');$('login').classList.remove('hidden');$('loginStatus').textContent=message;$('tcHead').hidden=true;$('eliteMenu').hidden=true;window.tcClearOperationalState?.();
 }
 function sessionClient(){return authManager??=TCAuth.create({storage:localStorage,fetch:(...args)=>fetch(...args),base:BASE,key:KEY,getSession:()=>session,setSession:value=>{const changed=session?.user?.id&&value?.user?.id&&session.user.id!==value.user.id;if(changed)sessionViewEnded('La cuenta cambió en otra pestaña.');session=value;if(changed){show();load();}},onExpired:()=>sessionViewEnded(),locks:navigator.locks})}
@@ -435,6 +435,11 @@ function fieldOptions(values,selected){return Object.entries(values).map(([v,lab
 function desktopWorkTasks(cards){const pending=cards.filter(c=>!taskDone(c)&&validTaskDate(c)).sort((a,b)=>validTaskDate(a)-validTaskDate(b)||a.name.localeCompare(b.name,'es'));return `<div class="desktop-work-tasks"><span class="work-tasks-heading">Tareas pendientes con fecha</span>${pending.slice(0,3).map(c=>compactTask(c,{name:''},false)).join('')||'<span class="work-no-tasks">Sin tareas pendientes con fecha.</span>'}${pending.length>3?`<span class="work-more-tasks">+${pending.length-3} tareas con fecha · Abrir obra</span>`:''}</div>`;}
 const WORK_STATES={execution:'En ejecución',planning:'Planificación',closing:'Cierre de obra',studies:'Estudios'};
 const DEFAULT_WORK_STATE_ORDER=Object.keys(WORK_STATES);
+function workFinalized(work){
+ const archived=Date.parse(work?.archived_at),finished=Date.parse(work?.workspace_layout?.work_completion?.finalized_at);
+ return Number.isFinite(archived)&&archived===finished;
+}
+const workPortfolioGroup=work=>workFinalized(work)?'finished':workState(work);
 let draggedStateGroup=null;
 function workStateOrderKey(){return session?.user?.id?'tc.workStateOrder.v1.'+session.user.id:null}
 function workStateOrder(){
@@ -444,7 +449,7 @@ function workStateOrder(){
  return [...valid,...DEFAULT_WORK_STATE_ORDER.filter(k=>!valid.includes(k))];
 }
 function visibleWorkStateOrder(){
- return [...document.querySelectorAll('#portfolioRows [data-work-state]:not([hidden])')].map(section=>section.dataset.workState).filter(Boolean);
+ return [...document.querySelectorAll('#portfolioRows [data-work-state]:not([hidden])')].map(section=>section.dataset.workState).filter(state=>Object.hasOwn(WORK_STATES,state));
 }
 function reorderWorkStateGroup(state,target){
  const key=workStateOrderKey(),visible=visibleWorkStateOrder(),from=visible.indexOf(state),to=visible.indexOf(target);
@@ -474,12 +479,12 @@ function workState(w){return Object.hasOwn(WORK_STATES,w.execution_state)?w.exec
 function workStateOptions(w){return fieldOptions({'':'Elige el estado…',...WORK_STATES},workState(w))}
 function renderWorkCard(w){const cards=w.cards.filter(c=>!c.closed),p=measuredWorkProgress(w);return `<article class="work" draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><button class="work-open" onclick="if(Date.now()>workDragClickUntil)detail('${w.id}')"><h3>${esc(w.name)}</h3><div class="small">Inicio: ${workDateLabel(w.start_date)}<br>Fin: ${workDateLabel(w.end_date)}<br>Pendientes con fecha: <b>${cards.filter(c=>!taskDone(c)&&validTaskDate(c)).length}</b></div>${p==null?'<div class="small">Sin mediciones</div>':`<div class="bar"><i style="width:${p}%"></i></div><div class="small">${planningNumber(p)}% avance físico</div>`}</button>${desktopWorkTasks(cards)}</article>`}
 function renderWorkStateGroups(ws,prices=new Map()){
- const order=workStateOrder(),occupied=new Set(ws.map(workState)),visible=order.filter(state=>occupied.has(state));
- return [...order,''].map(state=>{
-  const rows=ws.filter(w=>workState(w)===state),execution=state==='execution',label=WORK_STATES[state]||'Sin clasificar';
-  if(!state&&!rows.length)return '';
+ const order=workStateOrder(),occupied=new Set(ws.map(workPortfolioGroup)),visible=order.filter(state=>occupied.has(state));
+ return [...order,'','finished'].map(state=>{
+  const rows=ws.filter(w=>workPortfolioGroup(w)===state),execution=state==='execution',label=state==='finished'?'Obras finalizadas':WORK_STATES[state]||'Sin clasificar';
+  if(!Object.hasOwn(WORK_STATES,state)&&!rows.length)return '';
   const index=visible.indexOf(state);
-  const moves=state?`<span class="tc-phase-actions"><span class="tc-phase-grip" draggable="true" ondragstart="startStateGroupDrag(event,'${state}')" ondragend="endStateGroupDrag()" title="Arrastrar fase" aria-hidden="true">⠿</span><button type="button" data-state-move="${state}:-1" aria-label="Subir ${esc(label)}" onclick="moveWorkStateGroup('${state}',-1)" ${index<=0?'disabled':''}>↑</button><button type="button" data-state-move="${state}:1" aria-label="Bajar ${esc(label)}" onclick="moveWorkStateGroup('${state}',1)" ${index<0||index===visible.length-1?'disabled':''}>↓</button></span>`:'';
+  const moves=Object.hasOwn(WORK_STATES,state)?`<span class="tc-phase-actions"><span class="tc-phase-grip" draggable="true" ondragstart="startStateGroupDrag(event,'${state}')" ondragend="endStateGroupDrag()" title="Arrastrar fase" aria-hidden="true">⠿</span><button type="button" data-state-move="${state}:-1" aria-label="Subir ${esc(label)}" onclick="moveWorkStateGroup('${state}',-1)" ${index<=0?'disabled':''}>↑</button><button type="button" data-state-move="${state}:1" aria-label="Bajar ${esc(label)}" onclick="moveWorkStateGroup('${state}',1)" ${index<0||index===visible.length-1?'disabled':''}>↓</button></span>`:'';
   const body=rows.map(w=>{
    const rowStart=`<tr draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><td><button class="tc-work-name" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(w.name)}</button>${workDetails(w).location?'<small class="tc-work-location">'+esc(workDetails(w).location)+'</small>':''}<small class="tc-work-price">Precio de venta: <span data-price="${w.id}">${prices.has(w.id)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(prices.get(w.id)):'—'}</span></small></td>`;
    if(!execution)return rowStart+'</tr>';
@@ -595,14 +600,14 @@ async function inspectBackupFile(input){
  finally{input.value='';input.disabled=false}
 }
 function controlPanelTabs(advance){
- return `<nav class="tc-panel-tabs" aria-label="Panel de Control"><button type="button" class="${advance?'light':'dark'}" ${advance?'':'aria-current="page"'} onclick="works()">Obras</button>
+ return `<nav class="tc-panel-tabs" aria-label="Panel de Control"><button type="button" class="${advance?'light':'dark'}" ${advance?'':'aria-current="page"'} onclick="workArchive=false;works()">Obras</button>
   <button type="button" class="${advance?'dark':'light'}" ${advance?'aria-current="page"':''} id="tcAdvanceTab" onclick="tcOpenEconomy()">Control de Avance</button></nav>`;
 }
 function works(){
  mode='works';selectSection('works');workDetailId=null;$('title').textContent='Panel de Control';
- DATA=nativeBoards(true);const ws=DATA.filter(w=>!!w.archived_at===workArchive);
+ DATA=nativeBoards(true);const ws=DATA.filter(w=>workArchive?!!w.archived_at&&!workFinalized(w):!w.archived_at||workFinalized(w));
  $('content').innerHTML=`<div class="tc-portfolio"><div class="tc-tool-sticky">${controlPanelTabs(false)}
- <div class="portfolio-heading"><h2>${workArchive?'Archivo de obras':'Obras activas '+ws.length}</h2><button class="light" onclick="workArchive=!workArchive;works()">${workArchive?'Ver activas':'Archivo de obras'}</button></div>
+ ${workArchive?'<div class="portfolio-heading"><h2>Obras archivadas anteriormente</h2><button class="light" onclick="workArchive=false;works()">Volver a Obras</button></div>':''}
  <div class="task-toolbar portfolio-search"><input type="search" id="portfolioQuery" aria-label="Buscar obra" placeholder="Buscar obra, número o fecha"><button class="dark" onclick="openWorkForm()">+ Obra</button></div>
  </div><div id="portfolioRows"></div><small id="priceState" role="status"></small></div>`;
  const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id;
@@ -893,6 +898,40 @@ function leaveWorkState(event,section){if(!section.contains(event.relatedTarget)
 async function dropWorkState(event,section){event.preventDefault();if(groupDragActive()){const state=draggedStateGroup.state,target=section.dataset.workState;endStateGroupDrag();if(reorderWorkStateGroup(state,target))works();return}const id=draggedWorkId,state=section.dataset.workState;endWorkDrag();const w=NATIVE_WORKS.find(w=>w.id===id);if(workMoveBusy||workArchive||!w||!Object.hasOwn(WORK_STATES,state)||workState(w)===state)return;workMoveBusy=true;try{const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(w.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({execution_state:state})});if(!rows?.length)throw Error('La obra cambió. Actualiza y vuelve a intentarlo.');await load();works();statusMessage('Obra movida a '+WORK_STATES[state]+'.')}catch(e){statusMessage(e.message,true)}finally{workMoveBusy=false}}
 function confirmDeleteWork(id){const w=NATIVE_WORKS.find(w=>w.id===id);if(!w)return;dialogForm(`<form id="deleteWorkForm"><div class="top"><h2>Eliminar obra definitivamente</h2><button type="button" id="closeTask" class="light">Cancelar</button></div><p>Se borrará <b>${esc(w.name)}</b> con todas sus tareas, checklists, planificación, mediciones, fotos, PDF e historial. No se puede recuperar.</p><p>Los contactos del registro de subcontratas se conservan.</p><label>Escribe el nombre de la obra para confirmar<input id="deleteWorkName" required autocomplete="off"></label><div id="deleteWorkStatus" role="status" class="status err"></div><div class="form-actions"><button type="submit" class="danger">Eliminar definitivamente</button></div></form>`);$('deleteWorkForm').onsubmit=async e=>{e.preventDefault();if($('deleteWorkName').value!==w.name){$('deleteWorkStatus').textContent='El nombre no coincide.';return}const button=e.submitter;button.disabled=true;try{await removeWorkFiles(id,w);await eliteRequest('/rest/v1/rpc/elite_delete_work',{method:'POST',body:JSON.stringify({target_work:id,expected_updated_at:w.updated_at})});closeTaskDialog();mode='works';await load();works();statusMessage('Obra eliminada definitivamente.')}catch(err){$('deleteWorkStatus').textContent=err.message;button.disabled=false}}}
 async function archiveWork(id){const w=NATIVE_WORKS.find(w=>w.id===id);if(!w)return;try{await eliteRequest('/rest/v1/elite_works?id=eq.'+id,{method:'PATCH',body:JSON.stringify({archived_at:w.archived_at?null:new Date().toISOString()})});await load();mode='works';works();statusMessage('Obra '+(w.archived_at?'restaurada':'archivada')+'. Sus tareas se conservan.')}catch(e){statusMessage(e.message,true)}}
+async function setWorkFinalized(id,button,guard){
+ const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(row=>row.id===id);
+ const current=()=>owner&&epoch===sessionEpoch&&owner===session?.user?.id&&session?.access_token&&guard();
+ if(!current()||button.disabled||!work?.updated_at||work.user_id!==owner||work.archived_at&&!workFinalized(work))return;
+ const reactivating=workFinalized(work);
+ if(!confirm((reactivating?'¿Reactivar «':'¿Finalizar «')+work.name+'»? Se conservan sus tareas, partes, planificación y costes.'))return;
+ if(!current())return;
+ const layout={...(work.workspace_layout||{})},archivedAt=reactivating?null:new Date().toISOString();
+ if(reactivating)delete layout.work_completion;
+ else layout.work_completion={finalized_at:archivedAt};
+ const same=row=>row?.id===id&&row.user_id===owner&&!!row.updated_at&&row.updated_at!==work.updated_at&&
+  (reactivating?row.archived_at===null&&!row.workspace_layout?.work_completion:workFinalized(row)&&Date.parse(row.archived_at)===Date.parse(archivedAt));
+ button.disabled=true;
+ try{
+  let saved;
+  try{
+   const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+encodeURIComponent(id)+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{
+    method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived_at:archivedAt,workspace_layout:layout})
+   });
+   if(!Array.isArray(rows)||rows.length!==1||!same(rows[0]))throw Error('La obra cambió. Actualiza la lista antes de continuar.');
+   saved=rows[0];
+  }catch(error){
+   if(!current()||!(error instanceof TypeError))throw error;
+   const rows=await readAll('elite_works','id=eq.'+encodeURIComponent(id));
+   if(rows.length!==1||!same(rows[0]))throw Error('No se pudo confirmar el cambio. Actualiza la lista antes de repetir.');
+   saved=rows[0];
+  }
+  if(epoch!==sessionEpoch||owner!==session?.user?.id)return;
+  NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===id&&row.updated_at===work.updated_at?saved:row);
+  DATA=nativeBoards();
+  if(current()){workArchive=false;works();statusMessage(reactivating?'Obra reactivada.':'Obra finalizada.');}
+ }catch(error){if(current())statusMessage(error.message,true);}
+ finally{if(current())button.disabled=false;}
+}
 function tcSearchNormalize(value){return String(value??'').toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
 function tcSearchWords(query){return tcSearchNormalize(query).trim().split(/\s+/).filter(Boolean)}
 function tcSearchIndex(...fields){return {text:tcSearchNormalize(fields.flat(Infinity).join(' ')),tokens:null}}
@@ -1435,7 +1474,7 @@ function toolButton([section,label,path],showLabel){
 $('tcNav').innerHTML=tcTools.slice(0,-1).map(tool=>toolButton(tool,true)).join('');
 $('tcHead').innerHTML=tcTools.slice(-1).map(tool=>toolButton(tool,true)).join('');
 
-function openSettings(){if(!session?.access_token||!nativeReady)return;mode='settings';selectSection('settings');workDetailId=null;$('content').innerHTML=`<section class="panel"><h2>Ajustes</h2><h3>Copias de mis datos</h3><div class="tc-settings-actions"><button class="light" id="exportClientData" onclick="exportOwnData()" title="Descargar JSON de datos estructurados propios">Exportar mis datos</button><button class="light" type="button" onclick="document.getElementById('backupCheckInput').click()">Verificar copia</button><input id="backupCheckInput" type="file" accept=".json,application/json" hidden onchange="inspectBackupFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreSimulateInput').click()" title="Comprobar la copia y la cuenta sin modificar datos">Simular recuperación</button><input id="restoreSimulateInput" type="file" accept=".json,application/json" hidden onchange="simulateRestoreFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreApplyInput').click()" title="Recuperar copias V3 o V4 en una cuenta vacía">Recuperar copia</button><input id="restoreApplyInput" type="file" accept=".json,application/json" hidden onchange="restoreOwnDataFile(this)"></div><div id="tcBackupShare"></div><h3>Avisos</h3><button class="light" onclick="showNotificationSettings()">Configurar recordatorios</button><button class="light" onclick="tcShowCapacity()">Revisar coincidencias de subcontratas</button><section id="tcBetaVersion" class="tc-beta-version"></section></section>`;const betaHost=$('tcBetaVersion'),epoch=sessionEpoch,owner=session?.user?.id;if(typeof TCBetaStatus!=='undefined')TCBetaStatus.mount(betaHost,{guard:()=>betaHost===$('tcBetaVersion')&&epoch===sessionEpoch&&owner===session?.user?.id});else betaHost.textContent='Datos de versión no disponibles.';}
+function openSettings(){if(!session?.access_token||!nativeReady)return;mode='settings';selectSection('settings');workDetailId=null;$('content').innerHTML=`<section class="panel"><h2>Ajustes</h2><h3>Copias de mis datos</h3><div class="tc-settings-actions"><button class="light" id="exportClientData" onclick="exportOwnData()" title="Descargar JSON de datos estructurados propios">Exportar mis datos</button><button class="light" type="button" onclick="document.getElementById('backupCheckInput').click()">Verificar copia</button><input id="backupCheckInput" type="file" accept=".json,application/json" hidden onchange="inspectBackupFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreSimulateInput').click()" title="Comprobar la copia y la cuenta sin modificar datos">Simular recuperación</button><input id="restoreSimulateInput" type="file" accept=".json,application/json" hidden onchange="simulateRestoreFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreApplyInput').click()" title="Recuperar copias V3 o V4 en una cuenta vacía">Recuperar copia</button><input id="restoreApplyInput" type="file" accept=".json,application/json" hidden onchange="restoreOwnDataFile(this)"></div><div id="tcBackupShare"></div>${NATIVE_WORKS.some(w=>w.archived_at&&!workFinalized(w))?'<h3>Historial de obras</h3><button class="light" type="button" onclick="workArchive=true;works()">Obras archivadas anteriormente</button>':''}<h3>Avisos</h3><button class="light" onclick="showNotificationSettings()">Configurar recordatorios</button><button class="light" onclick="tcShowCapacity()">Revisar coincidencias de subcontratas</button><section id="tcBetaVersion" class="tc-beta-version"></section></section>`;const betaHost=$('tcBetaVersion'),epoch=sessionEpoch,owner=session?.user?.id;if(typeof TCBetaStatus!=='undefined')TCBetaStatus.mount(betaHost,{guard:()=>betaHost===$('tcBetaVersion')&&epoch===sessionEpoch&&owner===session?.user?.id});else betaHost.textContent='Datos de versión no disponibles.';}
 $('tcHead').insertAdjacentHTML('beforeend','<button type="button" data-section="settings" aria-label="Ajustes" title="Ajustes" onclick="openSettings()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h10m6 0h2"/><circle cx="10" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg><span>Ajustes</span></button>');
 
 
@@ -1526,7 +1565,7 @@ function bindHoldActions(){
 bindHoldActions();
 
 function toggleEliteMenu(){const menu=$('eliteMenu');menu.hidden=!menu.hidden;$('eliteBrand').setAttribute('aria-expanded',String(!menu.hidden))}
-function eliteNavigate(section){$('eliteMenu').hidden=true;$('eliteBrand').setAttribute('aria-expanded','false');if(section==='tasks'){taskQuery='';taskPriority=taskWork=taskSource='all';tasks('all')}else if(section==='works'){mode='works';works()}else if(section==='calendar'){mode='calendar';calendar()}else if(section==='suppliers')openContractorDirectory();else if(section==='contractors'||section==='checklist')openChecklist(null);else if(section==='followup')openFollowup();else if(section==='ai'){mode='tasks';tasks('all')}else openPlanningWorks()}
+function eliteNavigate(section){$('eliteMenu').hidden=true;$('eliteBrand').setAttribute('aria-expanded','false');if(section==='tasks'){taskQuery='';taskPriority=taskWork=taskSource='all';tasks('all')}else if(section==='works'){workArchive=false;mode='works';works()}else if(section==='calendar'){mode='calendar';calendar()}else if(section==='suppliers')openContractorDirectory();else if(section==='contractors'||section==='checklist')openChecklist(null);else if(section==='followup')openFollowup();else if(section==='ai'){mode='tasks';tasks('all')}else openPlanningWorks()}
 const previousSelectSection=selectSection;
 selectSection=function(name){previousSelectSection(name);const labels={tasks:'Mis tareas',works:'Panel de Control',calendar:'Calendario',contractors:'Checklist',checklist:'Checklist',followup:'Partes',gantts:'Gantt'};$('eliteSection').textContent=labels[name]||'';document.querySelectorAll('#eliteMenu button,#tcNav button,#tcHead button,.global-navigation button').forEach(b=>b.setAttribute('aria-current',b.dataset.section===name?'page':'false'))};
 
@@ -1710,4 +1749,4 @@ $('enter').onclick=login;$('logout').onclick=logoutElite;initAccountRecovery();d
 </script><script src="interaction-refinement.js?v=1973a867a21e"></script><script src="work-dashboard.js?v=f32ae61d295d"></script><script src="gantt-contract-pdf.js"></script><script src="gantt-workbench.js?v=011ffce6a8c8"></script><script src="gantt-calendar.js?v=5797740c0d0d"></script>
 <script src="gantt-dependencies.js?v=20261203b"></script>
 <script src="gantt-print.js?v=f72a68488f76"></script>
-<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=6d19b273f6e0"></script><script src="report-history.js?v=1a457cb6e5c0"></script><script src="daily-report.js?v=146cedd0113f"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=a8be045e9aa6"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=ff1f97188f55"></script><script src="cost-sheet-ui.js?v=0a755009ec15"></script><script src="economic-margin.js?v=933afd888014"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7603048299c0"></script><script src="economic-v1.js?v=5e91e45e685d"></script><script src="final-package.js?v=19764e7bf386"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=fb0d53689404"></script></body></html>
+<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=6d19b273f6e0"></script><script src="report-history.js?v=1a457cb6e5c0"></script><script src="daily-report.js?v=146cedd0113f"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=a8be045e9aa6"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=ff1f97188f55"></script><script src="cost-sheet-ui.js?v=0a755009ec15"></script><script src="economic-margin.js?v=933afd888014"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7603048299c0"></script><script src="economic-v1.js?v=d26fc1f5d882"></script><script src="final-package.js?v=19764e7bf386"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=fb0d53689404"></script></body></html>
