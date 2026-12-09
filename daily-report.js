@@ -4,6 +4,8 @@
 const $=id=>document.getElementById(id);
 let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
+// Hitos señalan una fecha; no son trabajos que ejecutar en un nuevo parte.
+const reportable=p=>leaves(p).filter(a=>!a.milestone);
 function scheduled(p,day,shared=null){
  const calendar=p?.working_calendar,C=root.TCWorkCalendar;
  if(calendar&&C){
@@ -12,13 +14,14 @@ function scheduled(p,day,shared=null){
    if(!C.working(day,effective))return [];
   }catch{/* Old or incomplete calendars keep the previous date-based suggestions. */}
  }
- return leaves(p).filter(a=>a.start<=day&&a.end>=day);
+ return reportable(p).filter(a=>a.start<=day&&a.end>=day);
 }
 const scheduledInWork=(p,day)=>scheduled(p,day,typeof SHARED_HOLIDAYS==='undefined'?null:SHARED_HOLIDAYS);
 const progress=(a,day)=>(a.observations||[]).filter(o=>o.date<=day).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
 function reusable(report,currentPlan,companies){
- return (report.activities||[]).map(row=>{
-  const activity=leaves(currentPlan).find(a=>a.id===row.activity_id);
+ const historic=leaves(currentPlan),milestones=new Set(historic.filter(a=>a.milestone).map(a=>a.id));
+ return (report.activities||[]).filter(row=>!milestones.has(row.activity_id)).map(row=>{
+  const activity=historic.find(a=>a.id===row.activity_id);
   const company=companies.find(c=>c.id===row.contractor_id&&!c.archived_at);
   const resource=company?.catalog?.find(c=>c.id===row.concept_id&&c.active&&c.unit===row.concept_unit);
   return {activity_id:activity?.id||null,activity_name:activity?.name||row.activity_name||'',progress_pct:'',observations:'',workers:0,machines:0,
@@ -358,7 +361,7 @@ function openDailyBatch(){
 }
 renderFollowEditor=function(){
  if(!draft)return;
- const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===draft.work_id),options=leaves(plan).filter(p=>!draft.activities.some(a=>a.activity_id===p.id)),suggestions=scheduledInWork(plan,draft.report_date),suggestedIds=new Set(suggestions.map(p=>p.id));
+ const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===draft.work_id),options=reportable(plan).filter(p=>!draft.activities.some(a=>a.activity_id===p.id)),suggestions=scheduledInWork(plan,draft.report_date),suggestedIds=new Set(suggestions.map(p=>p.id));
  const option=p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`,suggested=options.filter(p=>suggestedIds.has(p.id)),others=options.filter(p=>!suggestedIds.has(p.id));
  const replaceable=draft.activities.map((entry,index)=>({entry,index})).filter(({entry})=>!recovered(entry));
  const previous=!original?DAILY_REPORTS.filter(r=>r.work_id===draft.work_id&&r.report_date<draft.report_date&&r.format_version===2&&r.activities?.length).sort((a,b)=>b.report_date.localeCompare(a.report_date)||a.id.localeCompare(b.id))[0]:null;

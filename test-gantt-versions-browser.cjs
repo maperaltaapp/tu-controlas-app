@@ -2539,6 +2539,30 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await historicalPage.locator('.ec-cost path[data-series="cpi"]').count(),0);
    await wholeCurve.getByText('Fin estimado al 100 %: '+await historicalPage.evaluate(date=>workDateLabel(date),finish),{exact:true}).waitFor();
    console.log('PASS physical projection without Gantt: 75% measured remains separate from estimated finish. No cost or planned series invented.');
+   const dailyDay=await historicalPage.evaluate(()=>planningToday());
+   const targetPlan=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+work;
+   const milestone={id:'hito-qa',name:'Entrega de obra QA',start:dailyDay,end:dailyDay,milestone:true,weight:0};
+   const task={id:'tarea-qa',name:'Instalación QA',start:dailyDay,end:dailyDay,weight:100};
+   let phases=[milestone];
+   await historicalPage.route(targetPlan,route=>route.fulfill({json:[{work_id:work,revision:0,phases}]}));
+   try{
+    await historicalPage.evaluate(id=>editDailyReport(null,id,planningToday()),work);
+    await historicalPage.locator('#dailyForm').waitFor();
+    assert.equal(await historicalPage.locator('.tc-daily-activity').count(),0);
+    assert.equal(await historicalPage.locator('#dailyActivity').count(),0);
+    assert(await historicalPage.locator('#dailySave').isDisabled());
+    await historicalPage.locator('#closeTask').click();
+    phases=[milestone,task];
+    await historicalPage.evaluate(id=>editDailyReport(null,id,planningToday()),work);
+    await historicalPage.locator('#dailyForm').waitFor();
+    assert.deepEqual(await historicalPage.locator('.tc-daily-activity h3').allInnerTexts(),[task.name]);
+    assert.equal(await historicalPage.locator('#dailyActivity').count(),0);
+    assert(await historicalPage.locator('#dailySave').isEnabled());
+    await historicalPage.locator('#closeTask').click();
+    assert.equal((await historicalPage.evaluate(id=>readAll('elite_daily_reports','work_id=eq.'+id),work)).length,3);
+   }finally{await historicalPage.unroute(targetPlan)}
+   console.log('PASS daily reports: a schedule milestone is not work, alone or with a genuine activity, and opening does not record execution.');
+
 
 
    const dateAt=i=>new Date(Date.parse('2026-01-01T00:00:00Z')+i*86400000).toISOString().slice(0,10);
