@@ -1524,7 +1524,7 @@ editWorkContractor=function(id=null,companyId=null,options={}){
   }else statusMessage(message,error);
  };
  const work=WORK_CONTRACTORS.find(row=>row.id===id)?.work_id;
- if(!owner||!work){report('La asignación ya no está disponible. Vuelve a abrir la lista.',true);return}
+ if(!owner||!work||(options.workId&&options.workId!==work)){report('La asignación ya no está disponible. Vuelve a abrir la lista.',true);return}
  report('Comprobando asignación…');
  return readAll('elite_work_contractors','id=eq.'+encodeURIComponent(id)+'&work_id=eq.'+encodeURIComponent(work)+'&user_id=eq.'+encodeURIComponent(owner))
   .then(rows=>{
@@ -1532,6 +1532,9 @@ editWorkContractor=function(id=null,companyId=null,options={}){
    const row=rows[0];
    if(rows.length!==1||row.id!==id||row.user_id!==owner||row.work_id!==work||row.unlinked_at||!row.updated_at){
     report('La asignación ya no está disponible. Vuelve a abrir la lista.',true);return;
+   }
+   if(options.activityId&&row.activity_id&&row.activity_id!==options.activityId){
+    report('La asignación ya está vinculada a otra actividad. Vuelve a abrir la lista.',true);return;
    }
    const proposal=options.entryProposal;
    if(proposal&&String(row.entry_date||'').slice(0,10)!==proposal.original){
@@ -1587,7 +1590,7 @@ function openAssignmentEditor(id=null,companyId=null,{workId=planningWork,activi
   activity.value=choices.some(item=>item.id===selected)?selected:'';
   $('controlActivityLabel').hidden=!choices.length;activity.disabled=!choices.length;
  }
- loadActivities(draft?.activityId??(id?(c.activity_id||''):(activityId||'')));
+ loadActivities(draft?.activityId??(activityId||c.activity_id||''));
  workField?.addEventListener('change',()=>loadActivities());
  loadConcepts(draft?.conceptId??c.concept_id??'');
  $('controlNewCompany').onclick=()=>{
