@@ -2604,9 +2604,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.deepEqual(saved.reports,[]);assert.deepEqual(saved.ledger,[]);
    console.log('PASS optional company link from a report: shared incident review, cancel, one confirmed link after lost response and untouched report draft.');
    // The existing Registro form can be opened from the selector without saving this report.
-   let companyWrites=0;
+   let companyWrites=0,registeredId=null,lostRegistration=false,dropFirstConfirmation=true;
    await contextualPage.route(url=>url.pathname.endsWith('/rest/v1/elite_contractors'),async route=>{
-    if(route.request().method()==='POST')companyWrites++;
+    if(route.request().method()==='POST'){
+     companyWrites++;registeredId=route.request().postDataJSON().id;
+     const response=await route.fetch();assert(response.ok(),await response.text());lostRegistration=true;await route.abort('failed');return;
+    }
+    if(lostRegistration&&dropFirstConfirmation&&new URL(route.request().url()).searchParams.get('id')==='eq.'+registeredId){
+     dropFirstConfirmation=false;await route.abort('failed');return;
+    }
     await route.continue();
    });
    const registry=()=>contextualPage.selectOption('#daCompany0','__company_registry__');
@@ -2619,6 +2625,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await contextualPage.locator('#daNote0').inputValue(),'Nota que no se debe perder QA');
    await registry();
    await contextualPage.locator('#contractorName').fill('Nueva empresa desde parte QA');
+   await contextualPage.locator('#contractorPhone').fill('600123456');
+   await contextualPage.locator('#contractorForm button.dark').click();
+   await contextualPage.locator('#planningError').filter({hasText:'Alta sin confirmar.'}).waitFor();
+   assert.equal(companyWrites,1);
+   await contextualPage.locator('#contractorPhone').fill('600654321');
+   await contextualPage.locator('#contractorForm button.dark').click();
+   await contextualPage.locator('#planningError').filter({hasText:'El alta anterior ya se guardó con otros datos.'}).waitFor();
+   assert.equal(companyWrites,1,'A changed form does not replace or recreate a confirmed registration');
    await contextualPage.locator('#contractorPhone').fill('600123456');
    await contextualPage.locator('#contractorForm button.dark').click();
    await contextualPage.locator('#dailyForm').waitFor();
