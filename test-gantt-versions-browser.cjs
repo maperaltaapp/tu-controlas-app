@@ -904,12 +904,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#controlEnd').press('Tab');
    const notice=page.locator('.tc-assignment-incidents');
    await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
-   const coincident=notice.locator('[data-tc-overlap-dates] time');
+   const calendarDates=notice.locator('[data-tc-overlap-dates][aria-label="Días laborables coincidentes"]');
+   const coincident=calendarDates.locator('time');
+   await coincident.first().waitFor();
    assert.deepEqual(await coincident.evaluateAll(el=>el.map(e=>e.dateTime)),['2026-12-04']);
    await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEnd').press('Tab');
-   await page.waitForFunction(()=>document.querySelector('[data-tc-overlap-dates] time[datetime="2026-12-07"]'));
+   await calendarDates.locator('time[datetime="2026-12-07"]').waitFor({timeout:5000});
    assert.deepEqual(await coincident.evaluateAll(el=>el.map(e=>e.dateTime)),['2026-12-04','2026-12-07']);
-   assert.doesNotMatch(await notice.locator('[data-tc-overlap-dates]').innerText(),/→/,'A closed weekend must not appear inside a continuous warning');
+   assert.doesNotMatch(await calendarDates.innerText(),/→/,'A closed weekend must not appear inside a continuous warning');
    await page.fill('#controlEnd','2026-12-06');await page.locator('#controlEnd').press('Tab');
    await page.fill('#controlEntry','2026-12-05');await page.locator('#controlEntry').press('Tab');
    await page.waitForFunction(()=>!document.querySelector('.tc-assignment-incidents')?.textContent.includes('Posible conflicto de disponibilidad'));
