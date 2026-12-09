@@ -102,10 +102,16 @@ function canLinkCompany(activity){
   CONTRACTORS.some(c=>c.id===id&&c.user_id===owner&&!c.archived_at)&&
   !WORK_CONTRACTORS.some(a=>a.work_id===work&&a.contractor_id===id&&!a.unlinked_at);
 }
+const registryOption='__company_registry__';
+function canOpenRegistry(){
+ const owner=session?.user?.id;
+ return !!owner&&typeof editContractor==='function'&&NATIVE_WORKS.some(w=>w.id===draft.work_id&&w.user_id===owner&&!w.archived_at);
+}
 function companyField(activity,index,locked){
  if(locked)return activity.contractor_name?`<p class="small">Empresa ejecutora: ${esc(activity.contractor_name)}</p>`:'';
  const options=companyOptions(activity,draft.report_date);
- return options?`<label>Empresa ejecutora<select id="daCompany${index}">${options}</select></label>${canLinkCompany(activity)?`<button type="button" class="light" data-link-company="${index}">Vincular a obra</button>`:''}`:'';
+ const registry=canOpenRegistry()?`<option value="${registryOption}">Dar de alta en el Registro…</option>`:'';
+ return options||registry?`<label>Empresa ejecutora<select id="daCompany${index}">${options||'<option value="">Sin empresa indicada</option>'}${registry}</select></label>${canLinkCompany(activity)?`<button type="button" class="light" data-link-company="${index}">Vincular a obra</button>`:''}`:'';
 }
 const storedLabels=new Set(['contractor_name','concept_name','concept_unit']);
 function resourceOptions(row,date=draft.report_date){
@@ -382,7 +388,29 @@ renderFollowEditor=function(){
  };
  if(NATIVE_WORKS.find(w=>w.id===draft.work_id)?.archived_at){form.querySelectorAll('input,select,textarea,button:not(#closeTask):not(#dailyHistory)').forEach(el=>el.disabled=true);$('dailyError').textContent='Obra archivada: parte disponible para consulta.';}
  form.onsubmit=saveDailyReport;
- for(const field of form.querySelectorAll('select[id^=daCompany],select[id^=daConcept]'))field.onchange=()=>{collect();renderFollowEditor();$(field.id)?.focus()};
+ for(const field of form.querySelectorAll('select[id^=daCompany],select[id^=daConcept]'))field.onchange=()=>{
+  if(!current()||busy)return;
+  if(field.id.startsWith('daCompany')&&field.value===registryOption){
+   const index=Number(field.id.slice('daCompany'.length)),context=draft,work=draft.work_id;
+   field.value=draft.activities[index]?.contractor_id||'';
+   if(!canOpenRegistry())return;
+   collect();
+   const row=draft.activities[index];
+   if(!row)return;
+   const restore=company=>{
+    if(session?.user?.id!==owner||!session?.access_token||epoch!==sessionEpoch||nav!==navigation||token!==request||draft!==context||draft.work_id!==work||draft.activities[index]!==row||busy)return;
+    if(company?.user_id===owner&&!company.archived_at){
+     row.contractor_id=company.id;delete row.contractor_name;
+     row.concept_id=null;delete row.concept_name;delete row.concept_unit;delete row.actual_quantity;
+    }
+    renderFollowEditor();$(field.id)?.focus();
+    if(company)statusMessage('Empresa registrada. El parte sigue sin guardar.');
+   };
+   editContractor(null,{onSaved:restore,onCancel:()=>restore(null)});
+   return;
+  }
+  collect();renderFollowEditor();$(field.id)?.focus();
+ };
  form.querySelectorAll('[data-link-company]').forEach(button=>button.onclick=()=>{
   if(!current()||busy)return;
   collect();
