@@ -485,3 +485,18 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  assert.equal(E.reportProgressCurve(measured,'2026-12-01').projection,null,'Do not show a projected completion already in the past');
  console.log('PASS: whole-work advance estimates a finish without Gantt, separately from measured progress.');
 }
+
+// A multi-year baseline must not re-read and revalidate every weight for every chart date.
+{
+ let reads=0;
+ const total=1200,each=100/total,start='2026-01-01',end='2027-12-31',cutoff='2026-11-06';
+ const baseline=Array.from({length:total},(_,i)=>({id:'currency-'+i,start,end,get weight(){reads++;return each}}));
+ const result=E.curve({phases:[],baseline,baseline_at:start},cutoff);
+ assert.equal(reads,total,'The plan verifies every weight only once per curve');
+ assert.equal(result.points[0].planned,0);
+ assert(Math.abs(result.points.at(-1).planned-100)<1e-8);
+ const elapsed=(Date.parse(cutoff)-Date.parse(start))/86400000+1,days=(Date.parse(end)-Date.parse(start))/86400000+1;
+ assert(Math.abs(result.points.find(p=>p.date===cutoff).planned-100*elapsed/days)<1e-8);
+ assert(result.points.every(p=>p.real===null&&!p.partial),'An optimization must not invent real progress');
+}
+console.log('PASS: large planned curve validates each approved weight once, preserving exact dates and original contribution.');
