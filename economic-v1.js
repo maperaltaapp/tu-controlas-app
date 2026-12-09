@@ -511,10 +511,19 @@ function renderSummary(body,data){
   ?'<p class="ec-source" data-ec-cost-comparison>'+escape(new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',signDisplay:'exceptZero',maximumFractionDigits:2}).format(costDelta))+' frente al plan inicial</p>'
   :comparisonResult.reason==='basis'?'<p class="ec-source" data-ec-cost-comparison>Indirectos no comparables entre el plan inicial y el actualizado.</p>'
   :comparisonResult.reason==='unverified'&&scope.initialRelation!=='unknown'?'<p class="ec-source" data-ec-cost-comparison>No se ha podido confirmar la referencia del coste inicial.</p>':'';
+ const changedPlan=marginLib.approvedRevisionComparison(worksheet,versionRows,data.forecasts,data.date,scope,margin);
+ const changeDetail=()=>{
+  if(!changedPlan)return '';
+  const signed=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',signDisplay:'exceptZero',maximumFractionDigits:2});
+  const via='V'+changedPlan.to;
+  return '<div class="ec-stats" data-ec-revision-comparison>'+
+   metric('Cambio del plan aprobado · V0 → '+via,signed.format(changedPlan.revisionDifference))+
+   metric('Desviación prevista frente a '+via,signed.format(changedPlan.executionDifference))+'</div>';
+ };
  const pending='<p>Previsiones pendientes de cargar.</p>';
  const indirects=data.forecastError?pending:marginLib.indirectHTML(inputs,margin);
  const sections=[
-  ['ecForecast','Desglose de la previsión de cierre',()=>data.forecastError?pending:marginLib.forecastDetail(margin.forecast,margin.kPercent)],
+  ['ecForecast','Desglose de la previsión de cierre',()=>data.forecastError?pending:marginLib.forecastDetail(margin.forecast,margin.kPercent)+changeDetail()],
   ['ecParts','Avance, ponderación y costes por partida',()=>partsDetail(data,f)],
   ['ecIndicators','Costes e indicadores de plazo y coste',()=>indicators(data,f,margin)],
   ['ecHistory','Historial de márgenes y previsiones',()=>data.forecastError?pending:marginLib.marginHistory(data.forecasts,data.date,margin)]

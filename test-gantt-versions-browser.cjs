@@ -1604,10 +1604,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.route(scopeRoute,route=>{
    const make=(v,initial,updated,scope,indirect)=>({
     id:'scope-test-sheet-'+v,snapshot_type:'worksheet',as_of:'2026-11-26',created_at:'2026-11-26T1'+v+':00Z',
-    worksheet_meta:{input:{rows:scopeWork.ids.map((id,i)=>({activity_id:id,initial:i?0:initial})),actual_mode:'manual',includes_indirect:{initial:false,updated:indirect}},
+    worksheet_meta:{input:{rows:scopeWork.ids.map((id,i)=>({activity_id:id,initial:i?0:initial,updated:i?0:updated})),actual_mode:'manual',includes_indirect:{initial:false,updated:indirect}},
      actual_cost:40000,remaining_cost:updated-40000,totals:{offer:340000,initial,updated},
      planning:{reference_id:'scope-test-'+v,reference_version:v,reference_scope:scope}}
    });
+   if(scenario==='bridge'||scenario==='bridge-missing'){
+    const exact=(v,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of:'2026-11-02',total_cost:total,cost_includes_indirect:false,
+     activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
+    return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),exact(0,95000),...(scenario==='bridge'?[exact(1,113000)]:[])]});
+   }
    if(scenario==='historical'||scenario==='v0missing'){
     const baseline=(v,as_of,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of,total_cost:total,
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
@@ -1631,6 +1636,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
    assert.equal(await page.getByText(/\+15\.000,00.*frente al plan inicial/).count(),0);
    assert.equal(await page.locator('.compare-bars').count(),2,'Both charts remain visible when scopes differ');
+   scenario='bridge';
+   await page.evaluate(work=>{planOf(work).reference_versions.forEach((v,i)=>{v.economic_id='cut-baseline-'+i})},cutoffWork);
+   await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
+   await page.locator('#ecForecast>summary').click();
+   const bridge=page.locator('[data-ec-revision-comparison]');
+   assert.match(await bridge.getByText('Cambio del plan aprobado · V0 → V1',{exact:true}).locator('..').innerText(),/\+18\.000,00/);
+   assert.match(await bridge.getByText('Desviación prevista frente a V1',{exact:true}).locator('..').innerText(),/\+2000,00|\+2\.000,00/);
+   scenario='bridge-missing';
+   await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
+   await page.locator('#ecForecast>summary').click();
+   assert.equal(await bridge.count(),0,'Without the approved revised costs, neither difference is invented');
    scenario='historical';
    await page.evaluate(work=>{
     const live=planOf(work),observations=[{date:'2026-11-18',percent:50},{date:'2026-12-04',percent:80}];
