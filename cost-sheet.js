@@ -127,7 +127,7 @@ function approvedInitialSeed(versions,activities,records,date){
    amounts.set(row.activity_id,amount);
   }
   if(cents(record.total_cost)!==[...amounts.values()].reduce((a,b)=>a+b,0))return null;
-  return {record,amounts};
+  return {record,amounts,availableFrom:initial.approved_date>record.as_of?initial.approved_date:record.as_of};
  }catch{return null;}
 }
 function seed({plan={},entries=[],records=[],date}){
@@ -162,7 +162,7 @@ function seed({plan={},entries=[],records=[],date}){
    warnings.push(({offer:'Oferta',initial:'Plan inicial',updated:'Plan actualizado'})[k]+': existe un total histórico sin distribución completa compatible. Se conserva en el historial; completa las partidas.');
   }
  }
- return {input,date,saved:null,warnings};
+ return {input,date,saved:null,warnings,initialAvailableFrom:v0?.availableFrom??null};
 }
 function validate(input){
  if(!input||!Array.isArray(input.rows)||!input.rows.length||input.rows.length>200)throw Error('Añade entre una y 200 partidas.');
