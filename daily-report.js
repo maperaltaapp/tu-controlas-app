@@ -67,10 +67,16 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   followDraft=draft;renderFollowEditor();
  }catch(error){if(current()){loading.innerHTML=`<p class="err" role="alert">${esc(error.message)}</p><button id="dailyLoadRetry" class="light">Reintentar</button><button id="closeTask" type="button" class="light">Cerrar</button>`;$('dailyLoadRetry').onclick=()=>editDailyReport(id,workId,day);$('closeTask').onclick=closeTaskDialog;}}
 };
+function activeBooking(row,work,date){
+ return row.work_id===work&&!row.unlinked_at&&(!row.entry_date||String(row.entry_date).slice(0,10)<=date)&&(!row.planned_end||String(row.planned_end).slice(0,10)>=date);
+}
 function newEntry(activity){
- const assigned=activity?.contractor_id;
- const activeCompany=assigned&&typeof CONTRACTORS!=='undefined'&&CONTRACTORS.some(company=>company.id===assigned&&!company.archived_at);
- return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:activity?progress(activity,draft.report_date)??'':'',observations:'',workers:0,machines:0,...(activeCompany?{contractor_id:assigned}:{})};
+ const companies=typeof CONTRACTORS==='undefined'?[]:CONTRACTORS,assignments=typeof WORK_CONTRACTORS==='undefined'?[]:WORK_CONTRACTORS;
+ const linked=activity?assignments.filter(row=>row.activity_id===activity.id&&activeBooking(row,draft.work_id,draft.report_date)):[];
+ const candidates=new Set([activity?.contractor_id,...linked.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
+ const assigned=candidates.size===1?[...candidates][0]:null;
+ // A suggested company does not imply a resource was used or a quantity was executed.
+ return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:activity?progress(activity,draft.report_date)??'':'',observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned}:{})};
 }
 function companyField(activity,index,locked){
  const groups=root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,draft.report_date)||[];
@@ -90,8 +96,13 @@ function resourceOptions(row,date=draft.report_date){
   const known=company?.catalog?.find(item=>item.id===row.concept_id);
   options.push({id:row.concept_id,name:row.concept_name||known?.name||'Recurso histórico',unit:row.concept_unit||known?.unit||''});
  }
- const preferred=new Set(WORK_CONTRACTORS.filter(item=>item.work_id===draft.work_id&&item.contractor_id===row.contractor_id&&(!item.activity_id||item.activity_id===row.activity_id)&&(!item.entry_date||String(item.entry_date).slice(0,10)<=date)&&(!item.planned_end||String(item.planned_end).slice(0,10)>=date)).map(item=>item.concept_id));
- return options.sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id))||a.name.localeCompare(b.name,'es'));
+ const preferred=new Map();
+ for(const item of WORK_CONTRACTORS){
+  if(item.contractor_id!==row.contractor_id||!item.concept_id||item.activity_id&&item.activity_id!==row.activity_id||!activeBooking(item,draft.work_id,date))continue;
+  const rank=item.activity_id?2:1;
+  preferred.set(item.concept_id,Math.max(rank,preferred.get(item.concept_id)||0));
+ }
+ return options.sort((a,b)=>(preferred.get(b.id)||0)-(preferred.get(a.id)||0)||a.name.localeCompare(b.name,'es'));
 }
 function resourceField(row,index,locked){
  const options=resourceOptions(row),selected=options.find(item=>item.id===row.concept_id);
