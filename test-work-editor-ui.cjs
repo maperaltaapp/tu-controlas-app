@@ -38,6 +38,16 @@ function result(body){return {work:{...ctx.fixture,id:body.target_work,user_id:A
  assert.equal(findWork('valencia'),false);
  assert.equal(findWork('castellon'),true);
 
+ reset();
+ run(`WORK_PLANS=[{work_id:'${work}',phases:[{id:'p1',weight:60,observations:[{date:'2026-10-10',percent:57}]},{id:'p2',weight:40,observations:[]}]}];portfolioQuery='';works()`);
+ const progress=()=>document.querySelector('.tc-work-progress');
+ assert.equal(progress().textContent,'34,2 % parcial','The list must show exactly the same confirmed partial value as Control de Avance');
+ assert.equal(Number(progress().querySelector('progress').getAttribute('value')),34.2);
+ run('WORK_PLANS[0].phases[1].observations=[{date:"2026-10-10",percent:20}];works()');
+ assert.equal(progress().textContent,'42,2 %','Complete advances are not marked as partial');
+ run('WORK_PLANS[0].phases.forEach(row=>row.observations=[]);works()');
+ assert.equal(progress().textContent,'Sin mediciones');
+ assert.equal(progress().querySelector('progress'),null);
  reset();ctx.readAll=async()=>[saleRow];ctx.load=async()=>{};run(`openWorkForm('${work}')`);await tick();
  assert.equal(get('workSale').value,'118000');assert.equal(get('workSave').disabled,false);
  for(const field of ['workAddress','workDocumentURL','workStages','workChat','workDescription'])assert.equal(get(field),null);
