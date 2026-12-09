@@ -127,9 +127,9 @@ function workbookSheets(entries,DOM){
 async function xlsxRows(buffer,DOM){
  const entries=await zipEntries(buffer);
  const sheet=[...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
- return rowsFromSheet(entries,sheet,DOM,{typedNumbers:true});
+ return rowsFromSheet(entries,sheet,DOM,{typedNumbers:true,complete:true});
 }
-function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false,typedNumbers=false}={}){
+function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false,typedNumbers=false,complete=false}={}){
  if(!sheet||!entries.has(sheet))throw Error('No se encontraron celdas en la planilla.');
  const parse=source=>parseSheetXML(source,DOM);
  const shared=entries.has('xl/sharedStrings.xml')?[...parse(entries.get('xl/sharedStrings.xml')).getElementsByTagName('si')].map(x=>[...x.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];
@@ -138,13 +138,20 @@ function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false,typedNumbers=false}
   const values=[];for(const c of row.getElementsByTagName('c')){
    if(skipFormulas&&c.getElementsByTagName('f').length)continue;
    const address=c.getAttribute('r')||'',letters=address.match(/^[A-Z]+/)?.[0]||'A';let col=0;for(const ch of letters)col=col*26+ch.charCodeAt(0)-64;col--;
-   if(col>70)continue;
    const kind=c.getAttribute('t'),v=c.getElementsByTagName('v')[0]?.textContent??'',inline=c.getElementsByTagName('is')[0];
+   if(complete&&col>=70){
+    if(clean(v)||clean(inline?.textContent))throw Error('Esta hoja contiene datos después de la columna 70. Reduce sus columnas antes de importar.');
+    continue;
+   }
+   if(col>70)continue;
    const numeric=typedNumbers&&(!kind||kind==='n')&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(v)&&Number.isFinite(Number(v));
    values[col]=numeric?Number(v):kind==='s'?shared[Number(v)]??'':kind==='inlineStr'?inline?.textContent??'':v;
   }
   if(values.some(x=>clean(x)))out.push(Array.from({length:Math.min(values.length,70)},(_,i)=>values[i]??''));
-  if(out.length>MAX_ROWS+25)break;
+  if(out.length>MAX_ROWS+25){
+   if(complete)throw Error('Esta hoja supera '+(MAX_ROWS+25)+' filas con datos. Divídela antes de importar.');
+   break;
+  }
  }
  return out;
 }
@@ -157,7 +164,8 @@ function detect(rows,kind='budget',names=[]){
   if(description>=0&&amount>=0&&description!==amount){header=i;labelCol=description;amountCol=amount;if(/coste real|coste ejecutado/.test(cells[amount]))actualKind='actual';break}
  }
  const start=header>=0?header+1:0;
- for(let i=start;i<Math.min(rows.length,start+MAX_ROWS);i++){
+ if(rows.length-start>MAX_ROWS)throw Error('Divide la tabla para importar como máximo '+MAX_ROWS+' filas después del encabezado.');
+ for(let i=start;i<rows.length;i++){
   const row=rows[i],description=clean(row[labelCol]||row[0]);if(!description||/^(total|subtotal|iva|base imponible|suma)(\s|$)/i.test(key(description)))continue;
   let amount=amountCol>=0?number(row[amountCol]):null;
   if(amountCol>=0&&amount===null&&clean(row[amountCol]))invalidAmounts++;
@@ -260,7 +268,10 @@ async function readTables(file,consent=false){
  if(/\.(csv|tsv|txt)$/.test(filename))return [{label:file.name,rows:costCsvRows(await file.text())}];
  if(filename.endsWith('.xlsx')){
   const entries=await zipEntries(await file.arrayBuffer());
-  return workbookSheets(entries,DOMParser).map(sheet=>({label:sheet.label,rows:rowsFromSheet(entries,sheet.id,DOMParser,{skipFormulas:true,typedNumbers:true})}));
+  return workbookSheets(entries,DOMParser).map(sheet=>{
+   try{return {label:sheet.label,rows:rowsFromSheet(entries,sheet.id,DOMParser,{skipFormulas:true,typedNumbers:true,complete:true})};}
+   catch(error){return {label:sheet.label,rows:[],error:error.message};}
+  });
  }
  if(filename.endsWith('.pdf')){
   if(!consent)throw Error('Autoriza la carga de PDF.js para procesar el archivo en este navegador.');

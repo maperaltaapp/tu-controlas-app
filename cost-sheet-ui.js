@@ -104,7 +104,10 @@ function importDialog(input,{live,allowNew,apply}){
   }catch(e){if(active()&&request===ticket)status.textContent=e.message}
  };
  function selectTable(index){
-  source=tables[index].rows;header=source.findIndex((row,i)=>i<12&&row.some(cell=>/(partida|descripcion|actividad|concepto)/.test(library.key(cell))));
+  const table=tables[index],fields=find('[data-import-mapping]');
+  source=table?.rows??[];candidates=[];preview.innerHTML='';fields.innerHTML='';button.disabled=true;
+  if(!table||table.error){status.textContent=table?.error||'Elige una hoja disponible.';return;}
+  header=source.findIndex((row,i)=>i<12&&row.some(cell=>/(partida|descripcion|actividad|concepto)/.test(library.key(cell))));
   const cells=source[Math.max(0,header)]||[],names=cells.map((cell,i)=>library.key(cell)||'columna '+(i+1));
   mapping={name:names.findIndex(v=>/(partida|descripcion|actividad|concepto)/.test(v)),offer:names.findIndex(v=>/(oferta|contractual)/.test(v)),initial:names.findIndex(v=>/(plan inicial|planificacion inicial|coste planificado|planificado)/.test(v)),updated:names.findIndex(v=>/(actualizado|prevision|previsto actualizado)/.test(v))};
   find('[data-import-mapping]').innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label>'+['name',...model.columns].map(k=>'<label>'+({name:'Partida',...labels})[k]+'<select data-import-col="'+k+'"><option value="-1">Sin columna</option>'+cells.map((c,i)=>'<option value="'+i+'"'+(mapping[k]===i?' selected':'')+'>'+esc(c||'Columna '+(i+1))+'</option>').join('')+'</select></label>').join('');

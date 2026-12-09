@@ -105,6 +105,15 @@ const numericSample=new Map([[sheetPath,`<worksheet><row><c r="A1" t="inlineStr"
  assert.equal(I.number(table.rows[1][1]),1250.5);
  assert.equal(I.csvRows(header+'Excavación;1"25"')[1][1],'125','Unchanged generic reader used by company imports');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+{
+ const data=n=>new Map([[sheetPath,'<worksheet>'+Array.from({length:n},(_,i)=>'<row><c r="A'+(i+1)+'" t="inlineStr"><is><t>Partida</t></is></c><c r="B'+(i+1)+'"><v>100</v></c></row>').join('')+'</worksheet>']]);
+ assert.equal(I.rowsFromSheet(data(275),sheetPath,DOMParser,{complete:true}).length,275);
+ assert.throws(()=>I.rowsFromSheet(data(276),sheetPath,DOMParser,{complete:true}),/275 filas/);
+ const tooWide=new Map([[sheetPath,'<worksheet><row><c r="A1"><v>12</v></c><c r="BS1"><v>100</v></c></row></worksheet>']]);
+ assert.throws(()=>I.rowsFromSheet(tooWide,sheetPath,DOMParser,{complete:true}),/columna 70/);
+ assert.equal(I.rowsFromSheet(tooWide,sheetPath,DOMParser).length,1,'Company parser remains unchanged');
+ assert.throws(()=>I.detect([['Partida','Importe'],...Array.from({length:251},()=>['Prueba','1'])]),/250 filas/);
+}
 const typed=I.rowsFromSheet(numericSample,sheetPath,DOMParser,{skipFormulas:true,typedNumbers:true})[0];
 assert.deepEqual(typed,['Demo',1234.567,1.005,250,'1.234','',0]);
 assert.deepEqual(typed.slice(1).map(I.number),[1234.57,1.01,250,1234,null,0]);

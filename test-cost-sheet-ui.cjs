@@ -33,5 +33,23 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  assert.equal(rejected.querySelector('[data-import-apply]').disabled,true);
  assert.match(rejected.textContent,/importes no interpretables/);
  assert.equal(calls.length,callsBefore,'Malformed values must not modify costs');
+ // Selecting a too-large sheet invalidates the previous preview but does not hide other tabs.
+ find('[data-sheet-import]').onclick();
+ const workbook=document.getElementById('taskDialog'),xlsx=workbook.querySelector('[data-sheet-file]');
+ ctx.TCEconomicImport.readTables=async()=>[
+  {label:'Válida',rows:[['Partida','Oferta','Plan inicial'],['Tierra','12','13']]},
+  {label:'Extensa',rows:[],error:'Esta hoja supera 275 filas con datos.'}
+ ];
+ Object.defineProperty(xlsx,'files',{value:[{name:'varias-hojas.xlsx',size:200}]});
+ await xlsx.onchange({target:xlsx});
+ const choose=workbook.querySelector('[data-import-table]'),apply=workbook.querySelector('[data-import-apply]');
+ assert.equal(apply.disabled,false);
+ choose.value='1';choose.onchange();
+ assert.equal(apply.disabled,true);
+ assert.equal(workbook.querySelector('[data-import-preview]').textContent,'');
+ assert.match(workbook.textContent,/275 filas/);
+ choose.value='0';choose.onchange();
+ assert.equal(apply.disabled,false);
+ assert.equal(calls.length,callsBefore,'Switching preview tabs never writes to the ledger');
  console.log('PASS: worksheet single save, explicit draft import, null totals, lost-response idempotent retry, cut-date/manual reset and stale account/read/write isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
