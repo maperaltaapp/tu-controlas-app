@@ -15,6 +15,54 @@ const knownCompanies=(value,ids)=>{
   knownCompanies(item,ids);
  }
 };
+// Diagnose exact references used by the current valuation and approved Gantt
+// readers. A reference never imports another work, even from the same account.
+function inspectFinancialLinks(tables,workId){
+ const by=(table)=>new Map(tables[table].map(row=>[row.id,row]));
+ const plans=tables.elite_work_plans.filter(row=>row.work_id===workId);
+ const forecasts=by('tc_cost_forecast_snapshots'),entries=by('elite_work_economic_entries');
+ const reports=by('elite_daily_reports'),assignments=by('elite_work_contractors');
+ const counts={};
+ const flag=kind=>{counts[kind]=(counts[kind]||0)+1};
+ for(const plan of plans)for(const v of plan.reference_versions||[]){
+  if(v.economic_id==null||v.economic_id==='')continue;
+  const snapshot=forecasts.get(v.economic_id);
+  if(!snapshot||snapshot.work_id!==workId||
+   !(v.kind==='contractual'&&snapshot.snapshot_type==='offer'||v.kind==='planned'&&['pm_initial','baseline'].includes(snapshot.snapshot_type)))
+   flag('planning-cost-reference');
+ }
+ const links=new Map(),children=new Set();
+ for(const entry of entries.values()){
+  if(entry.work_id!==workId||entry.kind!=='accrual')continue;
+  const input=entry.valuation?.input;
+  if(!input){flag('valuation-context');continue}
+  const report=reports.get(input.report_id),assignment=assignments.get(input.assignment_id);
+  if(!report||report.work_id!==workId)flag('valuation-report');
+  if(!assignment||assignment.work_id!==workId)flag('valuation-assignment');
+  else if(!assignment.economic_terms?.some(term=>term.id===input.terms_id))flag('valuation-rate');
+  if(input.covered_by!=null){
+   const cost=entries.get(input.covered_by);
+   if(!cost||cost.work_id!==workId||cost.kind!=='actual'||cost.valuation)flag('valuation-covered-cost');
+  }else if(input.covered===true&&!input.void)flag('valuation-covered-cost');
+  if(input.previous_id!=null){
+   const parent=entries.get(input.previous_id),past=parent?.valuation?.input;
+   if(!parent||parent.kind!=='accrual'||parent.work_id!==workId||!past||past.report_id!==input.report_id||
+    canonical(past.activity_key)!==canonical(input.activity_key)||children.has(input.previous_id))
+    flag('valuation-revision');
+   else{links.set(entry.id,input.previous_id);children.add(input.previous_id)}
+  }
+ }
+ const done=new Set();
+ for(const id of links.keys()){
+  const path=new Set();let next=id;
+  while(links.has(next)&&!done.has(next)){
+   if(path.has(next)){flag('valuation-revision-cycle');break}
+   path.add(next);next=links.get(next);
+  }
+  for(const node of path)done.add(node);
+ }
+ return counts;
+}
 async function evaluation({source,destination,workId,userId}){
  const asFile=snapshot=>({text:async()=>JSON.stringify(snapshot)});
  if(source?.version!==4||destination?.version!==4)throw Error('Esta prueba requiere dos copias completas V4.');
@@ -49,8 +97,10 @@ async function evaluation({source,destination,workId,userId}){
  if(missingCompanies)reasons.push('company-dependency-missing');
  if(changedCompanies)reasons.push('company-dependency-different');
  if(canonical(source.tables.elite_holiday_calendars)!==canonical(destination.tables.elite_holiday_calendars))reasons.push('shared-calendar-different');
+ const unverifiedFinancialLinks=inspectFinancialLinks(source.tables,workId);
+ if(Object.keys(unverifiedFinancialLinks).length)reasons.push('financial-dependency-unverified');
  if(source.tables.elite_ai_learnings.some(row=>row.work_id===workId)||source.tables.elite_ai_corrections.some(row=>row.work_id===workId))reasons.push('work-ai-dependency-unplanned');
  return {workId,counts,collisions,requiredCompanies:companyIds.size,missingCompanies,changedCompanies,
-  reasons,checkedSubsetConsistent:reasons.length===0,restoreEnabled:false,mode:'draft-local-readonly'};
+  reasons,unverifiedFinancialLinks,checkedSubsetConsistent:reasons.length===0,restoreEnabled:false,mode:'draft-local-readonly'};
 }
-module.exports={evaluation};
+module.exports={evaluation,inspectFinancialLinks};
