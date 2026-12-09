@@ -1212,12 +1212,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    if(workStatus==='unavailable')return route.fulfill({status:503,json:{message:'No se pudieron leer obras QA'}});
    return route.fulfill({json:[{id:sourceWork.id,user_id:sourceWork.user_id,name:sourceWork.name,archived_at:workStatus==='archived'?'2026-12-09T11:00:00Z':null}]});
   });
-  const checkOtherWork=async (mode,shown)=>{
+  const checkOtherWork=async (mode,shown,oneDay=false)=>{
    workStatus=mode;
    await page.evaluate(id=>editWorkContractor(null,id),companyId);
    await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
    await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
-   await page.fill('#controlEntry','2026-12-05');await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEnd').press('Tab');
+   await page.fill('#controlEntry','2026-12-05');if(!oneDay)await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEntry').press('Tab');
    const notice=page.locator('.tc-assignment-incidents');
    if(shown)await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
    else{
@@ -1225,11 +1225,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).count(),0);
    }
    if(mode==='active')assert.match(await notice.innerText(),/Obra de prueba A/);
+   if(oneDay){
+    assert.equal(await page.locator('#controlEnd').inputValue(),'','Do not invent an end date in the form');
+    assert.deepEqual(await notice.locator('[data-tc-overlap-dates] time').evaluateAll(nodes=>nodes.map(node=>node.dateTime)),['2026-12-05']);
+   }
    if(mode==='unavailable')assert.match(await notice.innerText(),/Otra obra/);
    await page.locator('#closeTask').click();
   };
   try{
    await checkOtherWork('active',true);
+   await checkOtherWork('active',true,true);
    await checkOtherWork('archived',false);
    await checkOtherWork('unavailable',true);
    assert(scopedChecks>=3);

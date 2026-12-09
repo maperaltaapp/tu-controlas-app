@@ -372,12 +372,14 @@ function workingOverlap(from,to,a,b){
  }catch{return {from,to};}
 }
 function resourceOverlaps(rows,{id,work,activity,concept,from,to}={},calendarFor=()=>null){
- if(!concept||!from||!to||from>to)return [];
  const date=value=>String(value||'').slice(0,10);
+ from=date(from);to=date(to)||from;
+ if(!concept||!from||from>to)return [];
  const ownCalendar=work&&activity?calendarFor(work,activity):null;
  return rows.flatMap(row=>{
-  const start=date(row.entry_date),end=date(row.planned_end);
-  if(row.id===id||row.concept_id!==concept||!start||!end||start>to||end<from)return [];
+  // An indicated start without an end proves only the date of entry.
+  const start=date(row.entry_date),end=date(row.planned_end)||start;
+  if(row.id===id||row.concept_id!==concept||!start||start>end||start>to||end<from)return [];
   const otherCalendar=ownCalendar&&row.activity_id?calendarFor(row.work_id,row.activity_id):null;
   const overlap=workingOverlap(start>from?start:from,end<to?end:to,ownCalendar,otherCalendar);
   return overlap?[{id:row.id,updated_at:row.updated_at,work_id:row.work_id,activity_name:row.activity_name,...overlap}]:[];
@@ -429,7 +431,7 @@ async function currentResourceWorks(ids,owner,read,current){
  }catch{return new Map()}
 }
 async function assignmentOverlaps(company,resource){
- if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
+ if(!resource?.concept||!resource.from||resource.to&&resource.from>resource.to)return [];
  const owner=session?.user?.id,epoch=sessionEpoch;
  const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_id,activity_name,concept_id,entry_date,planned_end');
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id;
