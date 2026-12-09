@@ -105,6 +105,41 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");await recover(older);
   assert((await db.query('select economic_terms from elite_work_contractors')).rows.every(row=>row.economic_terms===null));
   await db.exec('reset role');assert.deepEqual(await readOwner(B),bBefore);
-  console.log('PASS: V4 restores 23 tables with PM offer/BAC/EAC and historical activities, rolls back unsafe cases, leaves other tenant intact');
+
+  // Now exercise the complete reverse direction with B's own JSON export.
+  // The destination is emptied only in PGlite; the app never deletes any data.
+  const aBefore=await readOwner(A);
+  const exportB=await V4.build({userId:B,read:async()=>({owner_id:B,exported_at:'2026-12-09T00:00:00Z',
+   counts:Object.fromEntries(Object.entries(bBefore).map(([table,rows])=>[table,rows.length])),tables:bBefore})});
+  const file=JSON.parse(exportB.json);
+  assert(await V4.verify(file,B),'B’s serialized export retains its integrity hash');
+  assert.equal(exportB.records,5);
+  for(const [table] of [...V4.sources].reverse())await db.query('delete from public."'+table+'" where user_id=$1',[B]);
+  // Fail after the work, plan and task have been inserted, not just at preflight.
+  await db.exec(`create function public.qa_abort_restore() returns trigger language plpgsql as $$
+   begin
+    if not exists(select 1 from public.elite_works where user_id=new.user_id)
+      or not exists(select 1 from public.elite_work_plans where user_id=new.user_id)
+      or not exists(select 1 from public.elite_tasks where user_id=new.user_id) then
+      raise exception 'QA setup: earlier tables were not yet written';
+    end if;
+    raise exception 'QA interruption after partial writes';
+   end $$;
+   create trigger qa_abort_restore after insert on public.tc_cost_forecast_snapshots
+    for each row execute function public.qa_abort_restore();`);
+  await db.exec("set role authenticated;set request.jwt.claim.sub='"+B+"';");
+  await assert.rejects(recover(file),/QA interruption after partial writes/);
+  await db.exec('reset role');
+  for(const [table,rows] of Object.entries(await readOwner(B)))assert.equal(rows.length,0,'Rollback emptied '+table);
+  for(const [table,rows] of Object.entries(await readOwner(A)))assert.deepEqual(ordered(rows),ordered(aBefore[table]),'A unchanged on failed B restoration: '+table);
+  assert.equal((await db.query('select count(*)::int n from elite_private.tc_restore_context_v3')).rows[0].n,0);
+  await db.exec('drop trigger qa_abort_restore on public.tc_cost_forecast_snapshots;drop function public.qa_abort_restore()');
+  await db.exec("set role authenticated;set request.jwt.claim.sub='"+B+"';");
+  const restoredB=(await recover(file)).rows[0].result;
+  assert.equal(restoredB.restored,true);assert.equal(restoredB.records,5);assert.equal(restoredB.tables,23);
+  await db.exec('reset role');
+  for(const [table,rows] of Object.entries(await readOwner(B)))assert.deepEqual(ordered(rows),ordered(bBefore[table]),'Exact B recovery: '+table);
+  for(const [table,rows] of Object.entries(await readOwner(A)))assert.deepEqual(ordered(rows),ordered(aBefore[table]),'A unchanged on successful B restoration: '+table);
+  console.log('PASS: exact V4 recovery in both directions across 23 tables; late failure reverts all writes and the other account stays intact');
  }finally{await db.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});
