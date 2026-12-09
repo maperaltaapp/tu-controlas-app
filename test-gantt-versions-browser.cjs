@@ -2491,8 +2491,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await incidentPage.goto('http://127.0.0.1:'+port);
    await incidentPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
    const fixture=await incidentPage.evaluate(async()=>{
-    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
     const withoutPlan=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA').id;
+    const planned=NATIVE_WORKS.find(row=>row.id!==withoutPlan&&!row.archived_at&&TCGantt.leaves(planOf(row.id).phases).some(leaf=>!leaf.milestone));
+    if(!planned)throw Error('The incident fixture needs an active work with a Gantt activity');
+    const work=planned.id;
     const company=crypto.randomUUID(),id=crypto.randomUUID(),report=crypto.randomUUID(),date='2021-06-11';
     const activity=TCGantt.leaves(planOf(work).phases).find(row=>!row.milestone).id;
     await eliteRequest('/rest/v1/elite_contractors',{method:'POST',body:JSON.stringify({id:company,name:'Empresa de incidencia QA',kind:'subcontractor',capacity:1})});
