@@ -705,7 +705,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     {work_id:work,activity_id:id,contractor_id:other,entry_date:'2026-10-19',planned_end:'2026-10-19'},
     {work_id:work,activity_id:null,contractor_id:company,concept_id:extra,entry_date:'2026-10-18',planned_end:'2026-10-19'}
    );
-   return {work,preferred};
+   return {work,preferred,activity:id};
   },companyId);
   try{
    await page.evaluate(work=>editDailyReport(null,work,'2026-10-18'),suggestedPart.work);
@@ -716,6 +716,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.evaluate(work=>editDailyReport(null,work,'2026-10-19'),suggestedPart.work);
    assert.equal(await page.locator('#daCompany0').inputValue(),'','Several companies require the user to choose');
    assert.equal(await page.locator('#daConcept0').count(),0);
+   await page.locator('#closeTask').click();
+   await page.evaluate(async work=>{
+    const existing=readAll;
+    readAll=async(table,query,...args)=>{
+     const rows=await existing(table,query,...args);
+     if(table!=='elite_work_plans'||query!=='work_id=eq.'+work)return rows;
+     return rows.map(p=>({...p,working_calendar:{anchor:'2026-10-18',weekdays:[1,2,3,4,5],exceptions:[]}}));
+    };
+    await editDailyReport(null,work,'2026-10-18');
+   },suggestedPart.work);
+   assert.equal(await page.locator('.tc-daily-activity').count(),0,'A Sunday without an exception does not prefill execution');
+   await page.getByText('Elegir actividad',{exact:true}).click();
+   assert.equal(await page.locator('#dailyActivity option[value="'+suggestedPart.activity+'"]').evaluate(el=>el.parentElement.label),'Otras actividades');
+   await page.selectOption('#dailyActivity',suggestedPart.activity);
+   await page.locator('#dailyAdd').click();
+   assert.equal(await page.locator('.tc-daily-activity h3').innerText(),'Montaje según asignaciones QA','Exceptional work can still be selected');
+   await page.evaluate(work=>editDailyReport(null,work,'2026-10-19'),suggestedPart.work);
+   assert.equal(await page.locator('.tc-daily-activity').count(),1,'Monday still prefills its only planned activity');
    await page.locator('#closeTask').click();
   }finally{await page.evaluate(()=>{
    readAll=window.originalPartSources.read;CONTRACTORS=window.originalPartSources.companies;WORK_CONTRACTORS=window.originalPartSources.assignments;delete window.originalPartSources;
