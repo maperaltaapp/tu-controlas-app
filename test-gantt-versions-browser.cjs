@@ -2858,6 +2858,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('details [data-gantt-resource="'+linkPayload.id+'"]').count(),1,'The general link is still available but does not count as a third planned resource');
   assert.deepEqual(await costHistory(),frozenCosts,'A total based on estimates creates no actual cost');
   await page.locator('#closeTask').click();
+  await page.evaluate(async({work,id})=>{
+   const [row]=await readAll('elite_work_contractors','work_id=eq.'+work+'&id=eq.'+id);
+   await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:[...row.economic_terms,{id:crypto.randomUUID(),mode:'fixed',unit:'contrato',price:9000,valid_from:'2026-10-01',reference:'',note:'Contrato fijo QA vinculado a una sola partida'}]})});
+  },{work:fourDayWork,id:secondResource.id});
+  await page.evaluate(id=>tcGanttActivityResources(id),partId);
+  assert.match(await page.locator('[data-gantt-resource-estimate]').innerText({timeout:5000}),/9481,50|9[.\s]481,50/);
+  assert.deepEqual(await costHistory(),frozenCosts,'A fixed planned contract never rewrites accrued costs or the ledger');
+  await page.locator('#closeTask').click();
   console.log('PASS unit-resource activity total: fresh scoped resources and tariffs even with stale cache, no incomplete amount and no ledger writes');
 
   // Use a named calendar from another work without copying its anchor or modifying the source.

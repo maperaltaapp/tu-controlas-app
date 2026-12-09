@@ -57,6 +57,17 @@ function unitPlan(assignment,activity){
  return {unit,quantity:Number(quantity),price:first.price,from,to};
 }
 function plannedCost(assignment,activity){
+ // A contract explicitly linked to one activity has a fixed total, not a unit rate.
+ if(!assignment.unlinked_at&&assignment.concept_id&&activity?.id&&assignment.activity_id===activity.id&&!activity.milestone){
+  const terms=intervalTerms(assignment,activity);
+  if(terms?.[0]?.mode==='fixed'){
+   const amount=term=>term?.mode==='fixed'&&term.unit==='contrato'
+    ?Object.hasOwn(term,'activity_allocations')?term.activity_allocations?.find(row=>row.activity_id===activity.id)?.amount:term.price:null;
+   const total=amount(terms[0]);
+   if(!Number.isFinite(total)||terms.some(term=>amount(term)!==total))return null;
+   try{return cents(total)/100}catch{return null}
+  }
+ }
  const plan=unitPlan(assignment,activity);if(!plan)return null;
  const pricing=typeof module==='object'&&module.exports?require('./execution-costs.js'):root.TCExecutionCosts;
  try{return pricing.amount(plan.quantity,plan.price)}catch{return null}
