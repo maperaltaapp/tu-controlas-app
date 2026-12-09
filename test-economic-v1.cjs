@@ -2,6 +2,35 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const E=require('./economic-v1.js'),I=require('./economic-import.js');
 const marginForCurve=require('./economic-margin.js');
 {
+ const date='2026-12-01',phase={id:'a',start:'2026-11-02',end:'2026-12-20'};
+ const v0={id:'v0',kind:'planned',version:0,status:'approved',scope:'Inicial',approved_date:'2026-11-03',economic_id:'base0',phases:[phase]};
+ const v1={...v0,id:'v1',version:1,scope:'Ampliado',approved_date:'2026-11-18',economic_id:'base1'};
+ const plan={reference_versions:[v0,v1]};
+ const original={id:'base0',snapshot_type:'baseline',as_of:'2026-11-03',forecast_revenue:118000,total_cost:94000,activity_costs:[{activity_id:'a',amount:94000}],cost_includes_indirect:false};
+ const revised={...original,id:'base1',as_of:'2026-11-18',total_cost:113000,forecast_revenue:140000,activity_costs:[{activity_id:'a',amount:113000}]};
+ const table={id:'sheet1',snapshot_type:'worksheet',as_of:date,created_at:'2026-12-01T10:00:00Z',worksheet_meta:{planning:{reference_id:v1.id,reference_version:1,reference_scope:v1.scope},sale_total:140000,totals:{initial:113000,updated:115000},input:{includes_indirect:{initial:false,updated:false}}}};
+ const records=[original,revised,table],margin=marginForCurve.summary({date,records,contract:150000,referenceEconomicId:'base1',planningVersions:plan.reference_versions});
+ const opening=E.initialBarReference(plan,E.costInitialReference(plan,records,date,marginForCurve),margin,marginForCurve);
+ assert.equal(opening.total,94000);
+ assert.equal(opening.percent,24000/118000*100);
+ assert.equal(opening.record.id,'base0');
+ assert.equal(margin.forecast.total_cost,115000);
+ assert.equal(margin.initial.total_cost,113000);
+ assert.equal(margin.baseline.id,'base1','Do not change the active baseline for PMI');
+ const noInitial=E.initialBarReference(plan,E.costInitialReference(plan,[revised,table],date,marginForCurve),margin,marginForCurve);
+ assert.equal(noInitial.total,null);assert.equal(noInitial.percent,null);
+ const noSale=[{...original,forecast_revenue:null},revised,table];
+ const costOnly=E.initialBarReference(plan,E.costInitialReference(plan,noSale,date,marginForCurve),margin,marginForCurve);
+ assert.equal(costOnly.total,94000);assert.equal(costOnly.percent,null);
+ const sheet0={...table,id:'sheet0',as_of:'2026-11-15',created_at:'2026-11-15T10:00:00Z',worksheet_meta:{planning:{reference_id:v0.id,reference_version:0,reference_scope:v0.scope},sale_total:118000,totals:{initial:94000},input:{rows:[{activity_id:'a',initial:94000}]}}};
+ const implicit={reference_versions:[{...v0,economic_id:null},v1]};
+ const linked=E.initialBarReference(implicit,E.costInitialReference(implicit,[sheet0,revised,table],date,marginForCurve),margin,marginForCurve);
+ assert.equal(linked.percent,opening.percent);assert.equal(linked.record.id,'sheet0:initial-v0');
+ const legacy=E.initialBarReference({},null,margin,marginForCurve);
+ assert.equal(legacy.total,113000);
+ console.log('PASS Plan inicial comparisons keep V0 cost and sale, no V1/unknown substitution or change to the active PMI baseline.');
+}
+{
  const phase={id:'a',name:'QA',start:'2026-11-20',end:'2026-12-08'};
  const oldCost={id:'historic',snapshot_type:'baseline',as_of:'2026-11-25',total_cost:94000,activity_costs:[{activity_id:'a',amount:94000}]};
  const costs=[oldCost,{...oldCost,id:'replacement',as_of:'2026-12-02'}];
