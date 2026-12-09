@@ -14,7 +14,7 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
   if(plans.length>1||[...plans,...entries,...records,...assignments].some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('No se pudieron verificar los datos de esta obra.');
   const after=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
   if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Los datos cambiaron durante la carga. Vuelve a cargar.');
-  const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),busy:false,contractCut:null,contractUndo:new Map()};
+  const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),pending:null,busy:false,contractCut:null,contractUndo:new Map()};
   const initialSeedDate=prepared.initialAvailableFrom;
   const initialSeed=initialSeedDate?new Map(prepared.input.rows.map(row=>[row.id,row.initial])):new Map();
   const seededIndirects=prepared.input.includes_indirect.initial;
@@ -117,18 +117,41 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
     }catch(e){find('[data-sheet-status]').textContent=e.message;return}
     state.busy=true;onBusy(true);find('fieldset').disabled=true;find('[data-sheet-status]').textContent='Guardando…';
     try{
+     const unknown='No se pudo confirmar el guardado. Reintenta para comprobarlo; se conserva el borrador.';
+     const readBack=async intent=>{
+      let rows;
+      try{rows=await readAll('tc_cost_forecast_snapshots','id=eq.'+encodeURIComponent(intent.operation)+'&work_id=eq.'+encodeURIComponent(workId));}
+      catch{throw Error(unknown)}
+      if(!live()||!rows.length)return null;
+      const row=rows[0];
+      if(rows.length!==1||row.id!==intent.operation||row.work_id!==workId||row.user_id!==owner||row.as_of!==intent.date||
+       row.snapshot_type!=='worksheet'||!sameInput(row.worksheet_meta?.input,intent.input))throw Error('Lo guardado no coincide con el borrador. Actualiza antes de continuar.');
+      return row;
+     };
+     const pending=state.pending;
+     if(pending){
+      const verified=await readBack(pending);if(!live())return;
+      if(pending.date!==state.date||!sameInput(pending.input,input))
+       throw Error(verified?'La revisión anterior se guardó. Recarga la planilla antes de enviar este nuevo borrador.':'Se conserva el borrador. Comprueba el guardado anterior antes de enviar cambios distintos.');
+      if(verified){state.pending=null;await onSaved(verified);return}
+     }
      if(state.contractBalances&&assignments.some(eligibleUnits)){
       const fresh=await currentBalances(state.date,true);if(!live())return;
       if(JSON.stringify(fresh)!==state.contractBalances)throw Error('Cambiaron los partes o los contratos. Revisa la propuesta antes de guardar.');
      }
-     const saved=await rpc('tc_save_cost_sheet',{operation_id:state.operation,target_work:workId,cutoff:state.date,expected_context:state.context,sheet_input:input});if(!live())return;
-     if(!saved||saved.id!==state.operation||saved.work_id!==workId||saved.user_id!==owner||saved.as_of!==state.date||JSON.stringify(saved.worksheet_meta?.input)!==JSON.stringify(input)){
-      // jsonb key order differs from JavaScript; compare the canonical shape below.
-      if(!saved||saved.id!==state.operation||saved.work_id!==workId||saved.user_id!==owner||saved.as_of!==state.date||!sameInput(saved.worksheet_meta?.input,input))throw Error('No se confirmó el guardado. Reintenta sin cambiar los datos.');
+     const intent=pending||{operation:state.operation,date:state.date,input};
+     state.pending=intent;
+     try{await rpc('tc_save_cost_sheet',{operation_id:intent.operation,target_work:workId,cutoff:intent.date,expected_context:state.context,sheet_input:intent.input});}
+     catch(error){
+      if(!live())return;
+      if(!(error instanceof TypeError)&&error?.status!==408&&!(error?.status>=500)&&error?.message!=='Respuesta no válida del servidor'){
+       state.pending=null;throw error;
+      }
      }
-     const verified=await readAll('tc_cost_forecast_snapshots','id=eq.'+encodeURIComponent(state.operation)+'&work_id=eq.'+encodeURIComponent(workId));if(!live())return;
-     if(verified.length!==1||verified[0].user_id!==owner||verified[0].snapshot_type!=='worksheet'||!sameInput(verified[0].worksheet_meta?.input,input))throw Error('No se verificó la lectura posterior. Reintenta sin cambiar los datos.');
-     await onSaved(verified[0]);
+     if(!live())return;
+     const verified=await readBack(intent);if(!live())return;
+     if(!verified)throw Error(unknown);
+     state.pending=null;await onSaved(verified);
     }catch(e){if(live())find('[data-sheet-status]').textContent=e.message}
     finally{state.busy=false;onBusy(false);if(live())find('fieldset').disabled=false}
    }

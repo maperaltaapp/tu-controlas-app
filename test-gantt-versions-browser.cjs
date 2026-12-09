@@ -1655,7 +1655,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }
    await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
   }
+  const saveWorksheet='**/rest/v1/rpc/tc_save_cost_sheet';
+  let worksheetWrites=0;
+  await page.route(saveWorksheet,async route=>{
+   worksheetWrites++;const response=await route.fetch();
+   if(!response.ok())return route.fulfill({response});
+   return route.abort('failed');
+  });
   await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  await page.unroute(saveWorksheet);
+  assert.equal(worksheetWrites,1,'When the worksheet committed, the lost response is confirmed without a retry write');
   const savedSheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),cutoffWork);
   assert.equal(savedSheet.as_of,'2026-11-26');assert.equal(savedSheet.worksheet_meta.actual_cost,40000);assert.equal(savedSheet.worksheet_meta.totals.updated,105000);assert.equal(savedSheet.worksheet_meta.remaining_cost,65000);assert(savedSheet.created_at);
   const checkGanttCut=async date=>{
