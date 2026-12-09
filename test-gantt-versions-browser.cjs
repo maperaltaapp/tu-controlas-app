@@ -1459,9 +1459,32 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#portfolioQuery').fill('museros 17/12/26');
   await page.locator('.tc-work-name:visible').click();
   assert.equal(await page.locator('#ecWork').inputValue(),editedWork,'One click opens the right Control de Avance directly');
+  const portfolioPriceEndpoint=/\/rest\/v1\/elite_work_economic_entries\?/;
+  let portfolioPriceFailures=0;
+  const failPortfolioPrice=async route=>{
+   const query=new URL(route.request().url()).searchParams;
+   if(route.request().method()==='GET'&&query.get('work_id')?.startsWith('in.')&&query.get('select')==='id,work_id,amount'){
+    portfolioPriceFailures++;
+    return route.fulfill({status:503,contentType:'application/json',body:'{"message":"Fallo temporal de precios QA"}'});
+   }
+   return route.fallback();
+  };
+  await page.route(portfolioPriceEndpoint,failPortfolioPrice);
   await page.locator('.tc-panel-tabs').getByRole('button',{name:'Obras',exact:true}).click();
   assert.equal(await page.locator('#portfolioQuery').inputValue(),'museros 17/12/26','Returning to Obras preserves the search');
   assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('#portfolioPriceRetry').waitFor();
+  assert.equal(portfolioPriceFailures,1);
+  assert.equal(await listedPrice.innerText(),'Precio de venta: Pendiente de cargar','A failed read is not a missing or zero price');
+  await page.locator('#portfolioQuery').fill('sin planificación qa');
+  assert.equal(await listedPrice.innerText(),'Precio de venta: Pendiente de cargar','Filtering while offline preserves the true status');
+  await page.unroute(portfolioPriceEndpoint,failPortfolioPrice);
+  await page.locator('#portfolioPriceRetry').click();
+  await page.locator('#portfolioPriceRetry').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#portfolioQuery').inputValue(),'sin planificación qa');
+  assert.equal(await listedPrice.innerText(),'Precio de venta: —','A confirmed missing price is still not zero');
+  await page.locator('#portfolioQuery').fill('museros 17/12/26');
+  assert.match(await listedPrice.innerText(),/^Precio de venta:\s*118\.000\s*€$/u,'Retry restores the actual contract price without leaving Obras');
   await page.setViewportSize({width:1366,height:900});
   await page.locator('#portfolioQuery').fill('editada desde ingreso');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   const retained=await page.evaluate(async id=>(await readAll('elite_works','id=eq.'+id))[0],editedWork);
