@@ -45,7 +45,7 @@ function scheduleFraction(calendar,rows){
 }
 function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
  if(!plan.baseline_at||!rows.length||Math.abs(rows.reduce((n,r)=>n+r.weight,0)-100)>.01)return null;
- fraction=fraction||scheduleFraction(plan.working_calendar,rows);
+ fraction=fraction||scheduleFraction(plan.baseline_calendar??plan.working_calendar,rows);
  const total=rows.reduce((n,r)=>n+r.weight*fraction(r,date),0);
  return Number.isFinite(total)?total:null;
 }
@@ -59,7 +59,7 @@ function curve(plan,asOf){
   return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
  });
  const from=Math.min(...rows.map(r=>day(r.start)-1),...Array.from(measured,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
- const fraction=scheduleFraction(plan.working_calendar,baseline),points=[];
+ const fraction=scheduleFraction(plan.baseline_calendar??plan.working_calendar,baseline),points=[];
  if(to-from<=3660)for(let n=from;n<=to;n++){
   const date=iso(n);
   let m=null;
@@ -310,7 +310,7 @@ function costInitialReference(original,forecasts,date,margin){
  const rows=leaves(v0?.phases||original.baseline||[]);
  const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):
   margin.worksheetInitialBaseline(v0,forecasts,date)||margin.first(forecasts,'baseline',date);
- return {rows,initial};
+ return {rows,initial,calendar:v0?.calendar??null};
 }
 if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference};
 
@@ -332,7 +332,8 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  const rows=selected?.rows||[],initial=selected?.initial;
  const costs=new Map((initial?.activity_costs||[]).map(c=>[c.activity_id,Number(c.amount)]));
  const hasPlan=!!selected&&rows.length&&costs.size===rows.length&&rows.every(row=>VALID(costs.get(row.id)));
- const fraction=scheduleFraction(plan.working_calendar,rows);
+ // Initial costs follow the saved V0 calendar; projections use the live calendar.
+ const fraction=scheduleFraction(selected?.calendar??plan.working_calendar,rows);
  const actual=new Map();
  for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
  if(data.worksheet?.worksheet_meta.input.actual_mode==='manual'){

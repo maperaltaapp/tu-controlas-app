@@ -1401,7 +1401,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const scopeWork=await page.evaluate(work=>{
    const live=planOf(work),old=live.reference_versions,originalPhases=live.phases,phases=TCCostMargin.leaves(live.phases);
    live.reference_versions=[0,1].map(version=>({id:'scope-test-'+version,kind:'planned',status:'approved',version,scope:'Alcance QA',approved_date:'2026-11-02',phases}));
-   return {old,originalPhases,originalBaselineAt:live.baseline_at,ids:phases.map(p=>p.id)};
+   return {old,originalPhases,originalBaselineAt:live.baseline_at,originalCalendar:live.working_calendar,ids:phases.map(p=>p.id)};
   },cutoffWork);
   const scopeRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
   let scenario='same';
@@ -1452,6 +1452,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await approvedCost.waitFor();
    assert.match(await approvedCost.innerText(),/^100\.000\s*€$/u);
    await page.evaluate(work=>{
+    const live=planOf(work),v0=live.reference_versions[0],calendar={anchor:'2026-11-23',exceptions:[],weekdays:[2,4]};
+    live.working_calendar=calendar;
+    v0.calendar={...calendar,weekdays:[1,2,3,4,5],exceptions:[{date:'2026-11-25',name:'Festivo aprobado QA',working:false}]};
+    v0.phases=v0.phases.map(p=>({...p,start:'2026-11-23',end:'2026-11-27'}));
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const plannedAtCut=page.locator('.ec-cost .ec-lead-values div').filter({hasText:'Plan inicial al corte'}).locator('dd');
+   assert.match(await plannedAtCut.innerText(),/^75\.000\s*€$/u,'Initial curve uses the approved calendar, including its nonworking day');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67','SPI uses the calendar saved with the approved reference');
+   assert.equal(await metric('Coste · CPI').innerText(),'1,25','The work calendar does not change incurred costs');
+   await page.evaluate(work=>{
     const live=planOf(work);
     live.reference_versions[0].approved_date='2026-11-27';
     live.baseline_at='2026-11-26T23:30:00Z';
@@ -1465,7 +1476,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   }finally{
    await page.unroute(scopeRoute);
-   await page.evaluate(({work,old,originalPhases,originalBaselineAt})=>{const live=planOf(work);live.reference_versions=old;live.phases=originalPhases;live.baseline_at=originalBaselineAt},{work:cutoffWork,old:scopeWork.old,originalPhases:scopeWork.originalPhases,originalBaselineAt:scopeWork.originalBaselineAt});
+   await page.evaluate(({work,old,originalPhases,originalBaselineAt,originalCalendar})=>{const live=planOf(work);live.reference_versions=old;live.phases=originalPhases;live.baseline_at=originalBaselineAt;live.working_calendar=originalCalendar},{work:cutoffWork,old:scopeWork.old,originalPhases:scopeWork.originalPhases,originalBaselineAt:scopeWork.originalBaselineAt,originalCalendar:scopeWork.originalCalendar});
   }
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
   assert.equal(await page.locator('#ecMarginK').inputValue(),'8');

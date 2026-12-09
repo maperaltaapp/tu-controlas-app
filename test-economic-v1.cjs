@@ -15,6 +15,29 @@ const marginForCurve=require('./economic-margin.js');
  assert.equal(E.costInitialReference({...legacy,baseline_at:'not a date'},costs,'2026-12-10',marginForCurve),null);
 }
 
+// One nonworking day in the approved reference is unaffected by revisions
+// to the working calendar. The live calendar remains the legacy fallback.
+{
+ const model=require('./gantt-version-model.js');
+ const row={id:'a',name:'QA',start:'2026-11-23',end:'2026-11-27',weight:100,observations:[{date:'2026-11-26',percent:50}]};
+ const live={anchor:'2026-11-23',weekdays:[2,4],exceptions:[]};
+ const approved={anchor:'2026-11-23',weekdays:[1,2,3,4,5],exceptions:[{date:'2026-11-25',name:'No laborable',working:false}]};
+ const version={id:'V0',kind:'planned',version:0,status:'approved',approved_date:'2026-11-22',calendar:approved,economic_id:'cost',phases:[row]};
+ const plan={phases:[row],baseline:[],baseline_at:null,working_calendar:live,reference_versions:[version]};
+ const cost={id:'cost',snapshot_type:'baseline',as_of:'2026-11-22',total_cost:100000,activity_costs:[{activity_id:'a',amount:100000}]};
+ const previous=global.TCWorkCalendar;
+ global.TCWorkCalendar=require('./work-calendar.js');
+ try{
+  const date='2026-11-26',reference=model.activePlan(plan,date);
+  assert.equal(reference.working_calendar,live);
+  assert.equal(E.costInitialReference(plan,[cost],date,marginForCurve).calendar,approved);
+  assert.equal(E.planned(reference,date),75);
+  assert.equal(E.curve(reference,date).points.find(p=>p.date===date).planned,75);
+  assert.equal(marginForCurve.evm(reference,[],date,cost,40000).pv,75000);
+  assert.equal(E.planned({...reference,baseline_calendar:null},date),100);
+ }finally{if(previous===undefined)delete global.TCWorkCalendar;else global.TCWorkCalendar=previous;}
+}
+
 const d=E.example(),m=E.finance(d.plan,d.entries,d.date),chart=E.curve(d.plan,d.date);
 assert.equal(d.work.name,'Prueba');assert.equal(d.demo,true);
 assert.equal(E.physical(d.plan,d.date),57);
