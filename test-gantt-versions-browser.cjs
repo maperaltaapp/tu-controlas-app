@@ -637,6 +637,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   }finally{
    await page.evaluate(id=>{WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!==id)},bookingId);
   }
+  const suggestedPart=await page.evaluate(company=>{
+   const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
+   const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id,chosen=CONTRACTORS.find(row=>row.id===company);
+   const id='parte-company-context-qa',preferred=chosen.catalog.find(row=>row.name==='Bomba estacionaria QA').id,extra='qa-extra-concept';
+   window.originalPartSources={read:readAll,companies:CONTRACTORS,assignments:WORK_CONTRACTORS};
+   CONTRACTORS=CONTRACTORS.map(row=>row.id===company?{...row,catalog:[...row.catalog,{id:extra,name:'A general QA',unit:'h',active:true}]}:row);
+   const workPlan={work_id:work,phases:[{id,name:'Montaje según asignaciones QA',start:'2026-10-18',end:'2026-10-19',weight:100,contractor_id:null,observations:[]}]};
+   readAll=(table,query,...args)=>table==='elite_work_plans'&&query==='work_id=eq.'+work?Promise.resolve([workPlan]):window.originalPartSources.read(table,query,...args);
+   WORK_CONTRACTORS=WORK_CONTRACTORS.concat(
+    {work_id:work,activity_id:id,contractor_id:company,concept_id:preferred,entry_date:'2026-10-18',planned_end:'2026-10-19'},
+    {work_id:work,activity_id:id,contractor_id:other,entry_date:'2026-10-19',planned_end:'2026-10-19'},
+    {work_id:work,activity_id:null,contractor_id:company,concept_id:extra,entry_date:'2026-10-18',planned_end:'2026-10-19'}
+   );
+   return {work,preferred};
+  },companyId);
+  try{
+   await page.evaluate(work=>editDailyReport(null,work,'2026-10-18'),suggestedPart.work);
+   assert.equal(await page.locator('#daCompany0').inputValue(),companyId,'Unique current activity company is suggested even without a legacy primary contractor');
+   assert.equal(await page.locator('#daConcept0').inputValue(),'','Do not imply a machine was used');
+   assert.equal(await page.locator('#daConcept0 option').nth(1).getAttribute('value'),suggestedPart.preferred);
+   assert.equal(await page.locator('#daQuantity0').count(),0);
+   await page.evaluate(work=>editDailyReport(null,work,'2026-10-19'),suggestedPart.work);
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','Several companies require the user to choose');
+   assert.equal(await page.locator('#daConcept0').count(),0);
+   await page.locator('#closeTask').click();
+  }finally{await page.evaluate(()=>{
+   readAll=window.originalPartSources.read;CONTRACTORS=window.originalPartSources.companies;WORK_CONTRACTORS=window.originalPartSources.assignments;delete window.originalPartSources;
+  })}
   await page.evaluate(work=>editDailyReport(null,work,planningToday()),noGanttWork);
   await page.locator('#dailyManual').click();
   await page.fill('#daName0','Trabajo manual en lote QA');
