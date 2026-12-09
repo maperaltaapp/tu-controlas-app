@@ -1555,6 +1555,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(new Date(stages[0].due_at).toISOString(),'2031-12-10T11:00:00.000Z');
    assert.deepEqual(stages[0].extra_remind_at.map(value=>new Date(value).toISOString()),['2031-12-09T11:00:00.000Z']);
    console.log('PASS assignment stage: two lost responses, draft retained, single task with exact due date and reminders.');
+
+   const removable=await stagePage.evaluate(async work=>{
+    const company=crypto.randomUUID(),id=crypto.randomUUID(),name='Proveedor para retirar desde Checklist QA';
+    const insert=(table,data)=>eliteRequest('/rest/v1/'+table,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});
+    await insert('elite_contractors',{id:company,name,kind:'supplier',capacity:1});
+    await insert('elite_work_contractors',{id,work_id:work,name,kind:'supplier',contractor_id:company,notes:'Historial QA conservado'});
+    await tcSheetRefresh();
+    return id;
+   },noGanttWork);
+   refreshRequests.length=0;let removeCalls=0;
+   await stagePage.route(url=>url.pathname.endsWith('/rest/v1/rpc/tc_unlink_work_assignment'),route=>{removeCalls++;return route.continue()});
+   stagePage.once('dialog',dialog=>dialog.accept());
+   const remove=stagePage.locator('[data-sheet-delete="'+removable+'"]');await remove.click();
+   await remove.waitFor({state:'detached'});
+   assert.equal(removeCalls,1);
+   assert.deepEqual(refreshRequests.sort(),[['assignments','eq.'+noGanttWork],['tasks','eq.'+noGanttWork]]);
+   assert.equal(await stagePage.locator('[data-sheet-delete="'+movedAssignment.id+'"]').count(),1);
+   const retained=await stagePage.evaluate(id=>readAll('elite_work_contractors','id=eq.'+id),removable);
+   assert.equal(retained.length,1);assert(retained[0].unlinked_at);assert.equal(retained[0].notes,'Historial QA conservado');
+   console.log('PASS withdrawing a supplier from Checklist reloads only the active work and preserves the historical assignment.');
   }finally{await stagePage.close()}
 
 

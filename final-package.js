@@ -311,7 +311,7 @@ async function removeRow(id){
   if(providers){
    await unlinkWorkAssignment(row);
    if(!live(c))return;
-   await refreshControls();
+   await refreshControls(c.work);
   }else{
    const result=await eliteRequest('/rest/v1/elite_work_checklist_items?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'DELETE',headers:{Prefer:'return=representation'}});
    if(!live(c))return;
