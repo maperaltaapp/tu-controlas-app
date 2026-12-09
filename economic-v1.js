@@ -205,6 +205,53 @@ function approximateSeries(points,kind){
   return [left+(right-left)*t,blend[0]];
  });
 }
+// Accumulate the daily rate using range events and fixed-point sub-cents.
+function futureCostPoints(balance,from,finish,ac,calendar){
+ const span=finish-from;
+ const base=[{date:iso(from),value:ac/100}];
+ const legacy=()=>{
+  const fraction=scheduleFraction(calendar,balance);
+  if(balance.some(row=>!Number.isFinite(fraction(row,row.start))))return [];
+  return base.concat(Array.from({length:span},(_,i)=>{
+   const date=iso(from+i+1),cost=balance.reduce((sum,row)=>sum+row.amount*fraction(row,date),0);
+   return {date,value:(ac+Math.round(cost))/100};
+  }));
+ };
+ const total=balance.reduce((n,row)=>n+row.amount,0);
+ if(!Number.isSafeInteger(total)||!Number.isSafeInteger(ac+total))return legacy();
+ const precision=1000000000n,half=precision/2n;
+ // Floor error is <1 sub-cent unit per active row/day; also cover the original Number summation error.
+ const uncertainty=BigInt(Math.ceil(total*Number.EPSILON*(balance.length+5)*4*Number(precision)))+BigInt(balance.length*span);
+ if(uncertainty>=half)return legacy();
+ const days=Array.from({length:span},(_,i)=>iso(from+i+1));
+ const daysWorked=[0],wins=[];
+ for(const date of days){
+  const working=calendar&&root.TCWorkCalendar?root.TCWorkCalendar.working(date,calendar):true;
+  wins.push(working);daysWorked.push(daysWorked.at(-1)+Number(working));
+ }
+ const deltas=Array(span+1).fill(0n);
+ for(const row of balance){
+  const start=day(row.start)-from-1,end=day(row.end)-from;
+  const duration=daysWorked[end]-daysWorked[start];
+  if(!Number.isFinite(duration)||duration<=0)return [];
+  const rate=BigInt(row.amount)*precision/BigInt(duration);
+  deltas[start]+=rate;deltas[end]-=rate;
+ }
+ let rate=0n,accumulated=0n,direct=null;
+ for(let i=0;i<span;i++){
+  rate+=deltas[i];if(wins[i])accumulated+=rate;
+  const remainder=accumulated%precision;
+  let amount;
+  if(i===span-1)amount=total;
+  else if(remainder>=half-uncertainty&&remainder<=half+uncertainty){
+   // Very near a half-cent use the original order of operations to return the same cent.
+   direct??=scheduleFraction(calendar,balance);
+   amount=Math.round(balance.reduce((sum,row)=>sum+row.amount*direct(row,days[i]),0));
+  }else amount=Number((accumulated+half)/precision);
+  base.push({date:days[i],value:(ac+amount)/100});
+ }
+ return base;
+}
 // Distribute future direct cost only when all remaining cents can be reconciled.
 function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){
  const cents=n=>n===null||n===undefined||n===''||!VALID(Number(n))?null:Math.round(Number(n)*100);
@@ -246,13 +293,7 @@ function costProjection({plan,date,actual,forecast,worksheet,entries=[]}){
   assigned+=amount;
  }
  if(assigned!==remaining)return result;
- const fraction=scheduleFraction(plan.working_calendar,balance);
- if(balance.some(row=>!Number.isFinite(fraction(row,row.start))))return result;
- result.points.push({date,value:ac/100});
- for(let n=from+1;n<=finish;n++){
-  const d=iso(n),cost=balance.reduce((sum,row)=>sum+row.amount*fraction(row,d),0);
-  result.points.push({date:d,value:(ac+Math.round(cost))/100});
- }
+ result.points=futureCostPoints(balance,from,finish,ac,plan.working_calendar);
  return result;
 }
 function rateCostProjection({actual,pmi,physicalAtCut,displayedPhysical,date,sameBaseline}){
