@@ -13,6 +13,15 @@ const p={phases:[{id:'group',name:'Fase',is_group:true},{id:'a',parent_id:'group
  assert.deepEqual(names('2026-11-20'),['a','b']);
  assert.deepEqual(names('2026-11-20',{exceptions:[{date:'2026-11-20',name:'Festivo común QA',working:false}]}),[]);
 }
+{
+ const milestone={id:'h',name:'Entrega QA',milestone:true,start:'2026-11-20',end:'2026-11-20'};
+ assert.deepEqual(Array.from(c.TCDailyActivities.scheduled({phases:[milestone]},'2026-11-20')),[]);
+ assert.deepEqual(Array.from(c.TCDailyActivities.scheduled({phases:[milestone,p.phases[1]]},'2026-11-20'),a=>a.id),['a']);
+ const original={activities:[{activity_id:'h',activity_name:'Entrega anterior',progress_pct:100,workers:5}]};
+ assert.equal(c.TCDailyActivities.reusable(original,{phases:[milestone]},[]).length,0);
+ assert.equal(original.activities[0].progress_pct,100);
+ assert.equal(c.TCDailyActivities.leaves({phases:[milestone]})[0].id,'h','Existing records still resolve their original milestone');
+}
 (async()=>{let resolve;reader=()=>new Promise(r=>resolve=r);let pending=c.editDailyReport(null,'a');c.selectSection('tasks');resolve([]);await pending;assert.equal(rendered,0);
 reader=async table=>table==='elite_daily_reports'?[]:[p];await c.editDailyReport(null,'a');assert.equal(c.followDraft.activities.length,0,'Multiple planned activities require a choice');reader=async table=>table==='elite_daily_reports'?[]:[{...p,phases:p.phases.slice(0,2)}];await c.editDailyReport(null,'a');assert.equal(c.followDraft.activities.length,1);assert.equal(c.followDraft.activities[0].progress_pct,20);
 reader=async()=>[];await c.editDailyReport(null,'a');assert.equal(c.followDraft.activities.length,0,'No invented activity');c.followDraft.activities.push({activity_id:null,activity_name:'Trabajo manual',progress_pct:30,observations:'Manual',workers:2,machines:0});for(const [id,value]of Object.entries({daName0:'Trabajo manual',daPercent0:'30',daNote0:'Manual',daWorkers0:'2',daMachines0:'0'}))node(id).value=value;
