@@ -1,7 +1,7 @@
 /* Compact physical daily report. One server transaction saves report and Gantt. */
 (function(root){
 'use strict';
-const $=id=>document.getElementById(id);
+const $=id=>document.getElementById(id),suggestedUnplannedCompany=Symbol('suggestedUnplannedCompany');
 let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
 // Hitos señalan una fecha; no son trabajos que ejecutar en un nuevo parte.
@@ -90,7 +90,7 @@ function newEntry(activity){
  const candidates=new Set([activity?.contractor_id,...linked.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
  const assigned=candidates.size===1?[...candidates][0]:null;
  // A suggested company does not imply a resource was used or a quantity was executed.
- return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:activity?progress(activity,draft.report_date)??'':'',observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned}:{})};
+ return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:activity?progress(activity,draft.report_date)??'':'',observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned,...(unplanned?{[suggestedUnplannedCompany]:true}:{})}:{})};
 }
 function companyOptions(activity,date){
  const active=(root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,date)||[]).filter(([,companies])=>companies.length);
@@ -146,12 +146,13 @@ function collect(){
   const company=$('daCompany'+i);
   if(company&&typeof company.value==='string'&&(company.value||null)!==(a.contractor_id||null)){
    a.contractor_id=company.value||null;
+   delete a[suggestedUnplannedCompany];
    delete a.contractor_name;
    if(a.concept_id){a.concept_id=null;delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;}
   }else{
    const resource=$('daConcept'+i),quantity=$('daQuantity'+i);
    if(resource&&typeof resource.value==='string'&&(resource.value||null)!==(a.concept_id||null)){
-    a.concept_id=resource.value||null;delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;
+    a.concept_id=resource.value||null;if(a.concept_id)delete a[suggestedUnplannedCompany];delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;
    }else if(quantity&&typeof quantity.value==='string'){
     a.actual_quantity=quantity.value===''?null:Number(quantity.value);
    }
@@ -271,7 +272,7 @@ function openDailyBatch(){
    return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${unavailable?'disabled':''}>${esc(label(date))}${unavailable?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
   }).join('');
   $('dailyBatchDays').innerHTML=[...selected].sort().map(date=>{
-   if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(row=>({...row,progress_pct:'',...(row.concept_id?{actual_quantity:null}:{})}))});
+   if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(({[suggestedUnplannedCompany]:onlySuggested,...row})=>({...row,progress_pct:'',...(onlySuggested?{contractor_id:null}:{}),...(row.concept_id?{actual_quantity:null}:{})}))});
    const fields=entries.get(date).activities.map((row,index)=>{
     const field=key=>`data-batch-date="${date}" data-batch-index="${index}" data-batch-field="${key}"`;
     const locked=editing&&row.activity_id&&!leaves(plan).some(item=>item.id===row.activity_id);
@@ -404,7 +405,7 @@ renderFollowEditor=function(){
    const restore=company=>{
     if(session?.user?.id!==owner||!session?.access_token||epoch!==sessionEpoch||nav!==navigation||token!==request||draft!==context||draft.work_id!==work||draft.activities[index]!==row||busy)return;
     if(company?.user_id===owner&&!company.archived_at){
-     row.contractor_id=company.id;delete row.contractor_name;
+     row.contractor_id=company.id;delete row[suggestedUnplannedCompany];delete row.contractor_name;
      row.concept_id=null;delete row.concept_name;delete row.concept_unit;delete row.actual_quantity;
     }
     renderFollowEditor();$(field.id)?.focus();

@@ -886,6 +886,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await progressByDay.first().fill('15');await progressByDay.last().fill('30');
   const batchCompany=page.locator('select[data-batch-field=contractor_id]');
   assert.equal(await batchCompany.count(),2,'Company can be changed independently for each day');
+  assert.deepEqual(await batchCompany.evaluateAll(fields=>fields.map(field=>field.value)),['',''],'Do not copy an unconfirmed company suggestion into a batch');
   await batchCompany.first().selectOption(companyId);
   assert.equal(await batchCompany.last().inputValue(),'');
   await page.locator('select[data-batch-field=concept_id]').selectOption({label:'Bomba estacionaria QA · h'});
