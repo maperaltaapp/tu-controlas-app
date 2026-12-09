@@ -2768,6 +2768,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await rows.count(),50);
    console.log('PASS report pagination: 125 results, bounded DOM, stable refresh, cross-page search and complete CSV.');
 
+   await historicalPage.unrouteAll();
+   const scopedHistory=await historicalPage.evaluate(async active=>{
+    const [archived]=await eliteRequest('/rest/v1/elite_works',{method:'POST',body:JSON.stringify({name:'Archivo de Partes QA',archived_at:'2026-10-25T10:00:00Z'})});
+    NATIVE_WORKS.push(archived);
+    const id=crypto.randomUUID();
+    await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id,work_id:archived.id,report_date:'2021-06-11',notes:'Parte histórico archivado QA',labor:[],machines:[],incidents:[]})});
+    followWork=active;
+    return {active,archive:archived.id,id};
+   },work);
+   const reportRequests=[];
+   const reportHistoryRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports');
+   await historicalPage.route(reportHistoryRoute,async route=>{
+    const args=new URL(route.request().url()).searchParams;
+    if(route.request().method()==='GET')reportRequests.push([args.get('work_id'),args.get('select')]);
+    await route.continue();
+   });
+   await historicalPage.evaluate(()=>openFollowup());
+   const workChoice=historicalPage.locator('#reportWork');
+   assert.equal(await workChoice.inputValue(),scopedHistory.active);
+   assert.equal(await rows.count(),3);
+   assert.equal(reportRequests[0][0],'eq.'+scopedHistory.active);
+   assert.deepEqual(reportRequests[1],['in.('+scopedHistory.archive+')','work_id']);
+   await workChoice.selectOption(scopedHistory.archive);
+   await rows.filter({hasText:'Parte histórico archivado QA'}).waitFor();
+   assert.equal(await rows.count(),1);
+   assert.equal(await rows.first().getAttribute('data-report-id'),scopedHistory.id);
+   assert.deepEqual(reportRequests.at(-1),['eq.'+scopedHistory.archive,'*']);
+   assert(await workChoice.evaluate(el=>document.activeElement===el),'Control regains focus once results load');
+   await workChoice.selectOption('');
+   await workChoice.waitFor();
+   assert.deepEqual(reportRequests.at(-1),[null,'*']);
+   assert(await rows.count()>3);
+   console.log('PASS history requests selected work only, preserves archive choices, then clears scope on all works.');
+
+
   }finally{await historicalPage.close()}
 
   const contextualPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
@@ -2978,13 +3013,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await incidentPage.evaluate(({work,company})=>openIncidents(work,company),fixture);
    const incidentRows=incidentPage.locator('[data-incident]'),workFilter=incidentPage.locator('#incWork');
    const shownIds=()=>incidentRows.evaluateAll(rows=>rows.map(row=>row.dataset.incident));
-   assert.deepEqual(scopedReads,[['eq.'+fixture.work,'eq.'+fixture.company,'*'],['in.('+extra.archive+')','eq.'+fixture.company,'work_id']]);
+   assert.equal(scopedReads.length,2);
+   assert.deepEqual(scopedReads[0],['eq.'+fixture.work,'eq.'+fixture.company,'*']);
+   assert.deepEqual(scopedReads[1].slice(1),['eq.'+fixture.company,'work_id']);
+   assert(scopedReads[1][0].slice(4,-1).split(',').includes(extra.archive));
    assert.deepEqual(await shownIds(),[fixture.id]);
    assert.equal(await workFilter.locator('option[value="'+extra.archive+'"]').count(),1);
    await workFilter.selectOption(extra.archive);
    await incidentPage.locator('[data-incident="'+extra.history+'"]').waitFor();
    assert.deepEqual(await shownIds(),[extra.history]);
-   assert.deepEqual(scopedReads.at(-1),['eq.'+extra.archive,'eq.'+fixture.company,'*']);
+   assert.deepEqual(scopedReads.filter(([, ,selection])=>selection==='*').at(-1),['eq.'+extra.archive,'eq.'+fixture.company,'*']);
    await workFilter.selectOption('');
    await incidentPage.locator('[data-incident="'+extra.unassigned+'"]').waitFor();
    assert.deepEqual(new Set(await shownIds()),new Set([fixture.id,extra.active,extra.history,extra.unassigned]));
