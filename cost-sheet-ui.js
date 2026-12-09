@@ -108,11 +108,38 @@ function importDialog(input,{live,allowNew,apply}){
   source=table?.rows??[];candidates=[];preview.innerHTML='';fields.innerHTML='';button.disabled=true;
   if(!table||table.error){status.textContent=table?.error||'Elige una hoja disponible.';return;}
   header=source.findIndex((row,i)=>i<12&&row.some(cell=>/(partida|descripcion|actividad|concepto)/.test(library.key(cell))));
-  const cells=source[Math.max(0,header)]||[],names=cells.map((cell,i)=>library.key(cell)||'columna '+(i+1));
-  mapping={name:names.findIndex(v=>/(partida|descripcion|actividad|concepto)/.test(v)),offer:names.findIndex(v=>/(oferta|contractual)/.test(v)),initial:names.findIndex(v=>/(plan inicial|planificacion inicial|coste planificado|planificado)/.test(v)),updated:names.findIndex(v=>/(actualizado|prevision|previsto actualizado)/.test(v))};
-  find('[data-import-mapping]').innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label>'+['name',...model.columns].map(k=>'<label>'+({name:'Partida',...labels})[k]+'<select data-import-col="'+k+'"><option value="-1">Sin columna</option>'+cells.map((c,i)=>'<option value="'+i+'"'+(mapping[k]===i?' selected':'')+'>'+esc(c||'Columna '+(i+1))+'</option>').join('')+'</select></label>').join('');
-  find('[data-import-header]').onchange=()=>{header=+find('[data-import-header]').value-1;buildPreview()};
-  dialog.querySelectorAll('[data-import-col]').forEach(select=>select.onchange=()=>{mapping[select.dataset.importCol]=+select.value;buildPreview()});buildPreview();
+  fields.innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label><div data-import-columns></div>';
+  const headerInput=find('[data-import-header]');
+  headerInput.onchange=()=>{
+   header=String(headerInput.value).trim()===''?NaN:Number(headerInput.value)-1;
+   renderMapping();
+  };
+  renderMapping();
+ }
+ function renderMapping(){
+  const columns=find('[data-import-columns]');
+  if(!Number.isInteger(header)||header< -1||header>=source.length){
+   columns.innerHTML='';preview.innerHTML='';candidates=[];button.disabled=true;status.textContent='Revisa la fila de encabezados.';return;
+  }
+  const headerCells=header>=0?source[header]:[];
+  const cells=Array.from({length:Math.max(...source.map(row=>row.length),0)},(_,i)=>headerCells[i]||'');
+  const role=cell=>{
+   const name=library.key(cell);
+   if(/^(partida|descripcion|actividad|concepto)( |$)/.test(name))return 'name';
+   const offer=/(oferta|contractual)/.test(name),updated=/(actualizad|prevision)/.test(name),initial=/(plan inicial|planificacion inicial|planificad)/.test(name);
+   if(offer)return updated||initial?null:'offer';
+   if(updated)return 'updated';
+   if(initial)return 'initial';
+   return null;
+  };
+  const roles=cells.map(role),keys=['name',...model.columns];
+  mapping=Object.fromEntries(keys.map(key=>{
+   const first=roles.indexOf(key);
+   return [key,first===roles.lastIndexOf(key)?first:-1];
+  }));
+  columns.innerHTML=keys.map(k=>'<label>'+({name:'Partida',...labels})[k]+'<select data-import-col="'+k+'"><option value="-1">Sin columna</option>'+cells.map((c,i)=>'<option value="'+i+'"'+(mapping[k]===i?' selected':'')+'>'+esc(c||'Columna '+(i+1))+'</option>').join('')+'</select></label>').join('');
+  columns.querySelectorAll('[data-import-col]').forEach(select=>select.onchange=()=>{mapping[select.dataset.importCol]=+select.value;buildPreview()});
+  buildPreview();
  }
  function buildPreview(){
   if(!active())return;button.disabled=true;preview.innerHTML='';candidates=[];

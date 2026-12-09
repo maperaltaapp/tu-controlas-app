@@ -71,5 +71,26 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  homonyms.querySelector('[data-import-apply]').onclick();
  assert.deepEqual(Array.from(homonymDraft.rows,row=>[row.offer,row.initial]),[[20,null],[21,100],[null,200],[null,300]]);
  assert.equal(calls.length,callsBefore,'Resolving repetitions changes only the draft.');
+ let reordered;
+ ctx.TCCostSheetUI.importDialog(base,{live:()=>true,allowNew:true,apply:result=>reordered=result});
+ const alternate=document.getElementById('taskDialog'),alternateFile=alternate.querySelector('[data-sheet-file]');
+ ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[
+  ['Partida','Plan inicial','Plan actualizado','Oferta'],
+  ['Concepto','Coste planificado actualizado','Coste planificado','Oferta'],
+  ['Excavación','140','100','90']
+ ]}];
+ Object.defineProperty(alternateFile,'files',{value:[{name:'otra-cabecera.csv',size:200}]});
+ await alternateFile.onchange({target:alternateFile});
+ const headerInput=alternate.querySelector('[data-import-header]'),bind=key=>alternate.querySelector('[data-import-col="'+key+'"]');
+ assert.equal(alternate.querySelector('[data-import-apply]').disabled,true);
+ headerInput.value='0';headerInput.onchange();
+ assert.equal(bind('name').value,'-1');assert.equal(bind('initial').value,'-1');
+ assert.match(bind('name').textContent,/Columna 1/);
+ headerInput.value='2';headerInput.onchange();
+ assert.equal(bind('initial').value,'2');assert.equal(bind('updated').value,'1');assert.equal(bind('offer').value,'3');
+ assert.equal(alternate.querySelector('[data-import-apply]').disabled,false);
+ alternate.querySelector('[data-import-apply]').onclick();
+ assert.deepEqual(Array.from(reordered.rows,row=>[row.offer,row.initial,row.updated]),[[90,100,140]]);
+ assert.equal(calls.length,callsBefore,'Changing headers does not write an amount to the server.');
  console.log('PASS: worksheet single save, explicit draft import, null totals, lost-response idempotent retry, cut-date/manual reset and stale account/read/write isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
