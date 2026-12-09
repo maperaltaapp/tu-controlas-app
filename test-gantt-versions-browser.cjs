@@ -1510,7 +1510,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.route(saleReadback,async route=>{if(interruptRead){interruptRead=false;return route.fulfill({status:503,json:{message:'Interrupción QA'}})}return route.continue()});
   await page.locator('#ecEntryToggle').click();
   await page.locator('#ecContractValues').click();
-  const saleCell=page.getByLabel('Precio de venta (€)',{exact:true});
+  const saleCell=page.getByLabel('Precio de venta · obra',{exact:true});
   await saleCell.fill('52500');await saleCell.press('Tab');
   await page.locator('#ecCellStatus').getByText(/No se pudo confirmar/).waitFor();
   assert.equal(await saleCell.inputValue(),'52500');
