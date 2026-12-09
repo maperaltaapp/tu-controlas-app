@@ -42,16 +42,50 @@ const baseOpen=openPlanning;openPlanning=function(id){if(G2.busy)return;const pr
 function setView(kind,id=null){if(G2.busy)return;if(G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de planificación?'))return;const s=context();G2.draft=null;G2.selected=null;s.kind=kind;s.selected=id||(kind==='updated'?null:M.latest(versions(),kind)?.id||versions().filter(v=>v.kind===kind).at(-1)?.id||null);s.undo=[];s.redo=[];gRender()}
 function versionLabel(v){if(v.status==='legacy-draft')return 'Propuesta anterior · '+v.title;return (v.kind==='contractual'?'Contractual':v.version===0?'Planificación inicial':'Planificación')+' V'+v.version+' · '+(v.status==='approved'?'Aprobada':'Borrador')+(v.approved_date?' · '+v.approved_date:'')}
 function costLabel(v){const c=context().costs.find(c=>c.id===v?.economic_id);return c?(v.kind==='contractual'?'Coste de oferta':'Coste planificado')+' · '+String(c.as_of).slice(0,10):'Sin costes vinculados'}
+const orderedJSON=value=>JSON.stringify(value,(_,part)=>part&&typeof part==='object'&&!Array.isArray(part)?Object.fromEntries(Object.keys(part).sort().map(key=>[key,part[key]])):part);
+function sameApproval(saved,pending){
+ return saved?.id===pending.id&&saved.kind===pending.kind&&saved.status==='approved'&&
+  Object.keys(pending.meta).every(key=>(saved[key]??null)===(pending.meta[key]??null))&&
+  orderedJSON(saved.phases)===pending.phases;
+}
 async function persistReference(rows,meta=null,approve=false,create=false){const s=context(),v=current(),work=G2.work,epoch=sessionEpoch,plan=planOf(work);if(G2.busy||!isUpdated()&&!create&&v?.status!=='draft')throw Error('Crea una nueva revisión para editar la referencia protegida.');if(!s.loaded)throw Error('Espera a que se carguen las referencias.');const kind=s.kind;if(!['planned','contractual'].includes(kind))throw Error('Selecciona el tipo de planificación.');
  if(approve&&meta?.economic_id){
   const cost=s.costs.find(record=>record.id===meta.economic_id);
   if(!cost||!/^\d{4}-\d{2}-\d{2}$/.test(cost.as_of))throw Error('No se pudo verificar la fecha del coste vinculado.');
   if(cost.as_of>meta.approved_date)throw Error('El coste vinculado es posterior a la fecha de aprobación. Cambia la fecha o el coste seleccionado.');
  }
+ const active=()=>sessionEpoch===epoch&&state===s&&G2.work===work&&mode==='gantts';
+ const checkPending=async pending=>{
+  const found=await readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(work));
+  if(!active())return null;
+  const status=found[0],stored=status?.reference_versions?.find(r=>r.id===pending.id);
+  if(found.length===1&&status.work_id===work&&status.user_id===uid()){
+   if(status.revision===pending.revision&&stored?.status==='draft')return null;
+   if(status.revision===pending.revision+1&&sameApproval(stored,pending))return status;
+  }
+  throw Error('La planificación cambió. Actualiza antes de volver a aprobar.');
+ };
+ const intent=approve?{id:v.id,kind,revision:plan.revision,meta,phases:orderedJSON(rows)}:null;
  G2.busy=true;try{
  if(create){const identifiers=new Map(rows.map(p=>[p.id,/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p.id)?p.id:crypto.randomUUID()]));rows=rows.map(p=>({...p,id:identifiers.get(p.id),parent_id:p.parent_id?identifiers.get(p.parent_id)||null:null,depends_on:(p.depends_on||[]).map(id=>identifiers.get(id)),...(p.dependency_links?{dependency_links:p.dependency_links.map(e=>({...e,id:identifiers.get(e.id)}))}:{})}));if(rows.reduce((n,p)=>n+Number(p.weight||0),0)===0)rows=M.durationWeights(rows,TCWorkCalendar,tcCalendarForWork(work));}
- const raw=await eliteRequest('/rest/v1/rpc/tc_save_gantt_reference',{method:'POST',body:JSON.stringify({target_work:work,expected_revision:plan.revision,reference_kind:kind,reference_id:create?null:v?.id,new_phases:rows,reference_meta:meta||{title:v.title,scope:v.scope,reason:v.reason,economic_id:v.economic_id},approve})});
- if(sessionEpoch!==epoch||state!==s||G2.work!==work)return false;
+ let raw=null;
+ if(intent&&s.pendingApproval?.id===intent.id){
+  raw=await checkPending(s.pendingApproval);if(!active())return false;
+  if(raw&&!sameApproval(raw.reference_versions.find(r=>r.id===intent.id),intent))throw Error('La aprobación anterior ya existe con datos distintos. Revisa la versión aprobada.');
+  s.pendingApproval=null;
+ }
+ if(!raw)try{
+  raw=await eliteRequest('/rest/v1/rpc/tc_save_gantt_reference',{method:'POST',body:JSON.stringify({target_work:work,expected_revision:plan.revision,reference_kind:kind,reference_id:create?null:v?.id,new_phases:rows,reference_meta:meta||{title:v.title,scope:v.scope,reason:v.reason,economic_id:v.economic_id},approve})});
+ }catch(error){
+  if(!active())return false;
+  if(!intent||!(error instanceof TypeError))throw error;
+  s.pendingApproval=intent;
+  try{raw=await checkPending(intent)}catch(verification){if(!(verification instanceof TypeError))throw verification;}
+  if(!active())return false;
+  if(!raw)throw Error('Aprobación sin confirmar. Vuelve a pulsar Aprobar para comprobarla.');
+  s.pendingApproval=null;
+ }
+ if(!active())return false;
  const result=Array.isArray(raw)?raw[0]:raw;if(result?.work_id!==work||result.user_id!==uid()||result.revision!==plan.revision+1)throw Error('No se pudo verificar la versión guardada.');
  WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat(result);s.selected=create?result.reference_versions.at(-1).id:v.id;G2.draft=null;s.revision=result.revision;if(approve||create){s.undo=[];s.redo=[]}gMessage(approve?'Versión aprobada y protegida.':'Versión guardada.');return true;
  }finally{if(sessionEpoch===epoch&&state===s){G2.busy=false;gRender()}}}

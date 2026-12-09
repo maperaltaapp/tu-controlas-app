@@ -57,9 +57,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(approvalWrites,0);
   assert.equal(await page.locator('#gvCost').inputValue(),costAtApproval.id,'The invalid attempt keeps the selected record so the user can fix the date');
   await page.fill('#gvDate',costAtApproval.date);
+  let lostApproval=false,failConfirmation=true;
+  await page.unroute(referenceApproval);
+  await page.route(referenceApproval,async route=>{
+   approvalWrites++;
+   const response=await route.fetch();assert(response.ok(),await response.text());
+   lostApproval=true;
+   await route.abort('failed');
+  });
+  const approvalRead=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+costAtApproval.work;
+  await page.route(approvalRead,async route=>{
+   if(lostApproval&&failConfirmation){failConfirmation=false;await route.abort('failed');return;}
+   await route.continue();
+  });
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:'Aprobación sin confirmar.'}).waitFor();
+  assert.equal(approvalWrites,1);
+  await page.fill('#gvCostImpact','Otro impacto no aprobado');
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:'La aprobación anterior ya existe con datos distintos.'}).waitFor();
+  assert.equal(approvalWrites,1,'Changing the draft must not resubmit or adopt another snapshot');
+  await page.fill('#gvCostImpact','Oferta con fecha efectiva');
   await page.click('#gvRevision button.dark');
   await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
   await page.unroute(referenceApproval);
+  await page.unroute(approvalRead);
   assert.equal(approvalWrites,1,'A matching effective date can be approved even if the cost was registered later');
   assert(await page.evaluate(({work,id,date})=>planOf(work).reference_versions.some(v=>v.status==='approved'&&v.economic_id===id&&v.approved_date===date),costAtApproval));
   assert((await page.locator('#gvVersion').innerText()).includes('Aprobada'));await page.screenshot({path:path.join(dir,'gantt-contractual.png')});await page.evaluate(id=>gSelectRow(id),leaf);assert(await page.locator('.g-grid-row[data-row="'+leaf+'"] input[type=date]').evaluateAll(els=>els.every(el=>el.disabled)),'Approved reference dates remain disabled after selection');await page.evaluate(id=>gEdit(id),leaf);assert.equal(await page.locator('#gActivityForm').count(),0,'Approved version is protected');
