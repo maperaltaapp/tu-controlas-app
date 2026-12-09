@@ -234,9 +234,9 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
   if(live(c)&&sequence===loadSequence){checklistSnapshot=null;$('content').innerHTML='<p class="err">'+E(e.message)+'</p><button onclick="tcSheetRefresh()">Reintentar</button>'}
  }
 };
-function cells(row,col,providers){
+function cells(row,col,providers,stages){
  const id=row.id,key=col.id;
- if(providers&&key.startsWith('stage_'))return controlCell(row,key.slice(6));
+ if(providers&&key.startsWith('stage_')){const step=key.slice(6);return controlCell(row,step,stages?.get(id)?.get(step)??null)}
  if(providers&&key==='name')return `<button class="control-name" onclick="editWorkContractor('${id}')">${E(row.name)}${row.concept_name||row.scope||row.activity_name?`<small class="control-activity">${E(row.concept_name||row.scope||'')}${row.planned_quantity!=null?` · ${E(row.planned_quantity)} ${E(row.concept_unit)}`:''}${row.activity_name?' · '+E(row.activity_name):''}</small>`:''}</button>`;
  const custom=key.startsWith('col_'),value=custom?row.cell_values?.[key]:row[key];
  if(key==='completed_at'){
@@ -246,9 +246,10 @@ function cells(row,col,providers){
 }
 function sheetMatrix(rows,cfg,providers){
  const cols=cfg.columns,widths=cols.map(c=>columnWidth(c.id,cfg));
+ const stages=providers?indexControlStages():null;
  const head=cols.map((c,i)=>`<th scope="col"><button type="button" data-column-menu="${c.id}" title="Editar columna · ${E(c.label)}">${E(c.label)}</button><span role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${minWidth}" aria-valuemax="${maxWidth}" aria-valuenow="${widths[i]}" aria-label="Ancho de ${E(c.label)}" data-column-resize="${c.id}"></span></th>`).join('');
  const body=rows.map(row=>{
-  const values=cols.map((col,i)=>i===0?`<th scope="row">${cells(row,col,providers)}</th>`:`<td>${cells(row,col,providers)}</td>`).join('');
+  const values=cols.map((col,i)=>i===0?`<th scope="row">${cells(row,col,providers,stages)}</th>`:`<td>${cells(row,col,providers,stages)}</td>`).join('');
   return `<tr>${values}<td><button type="button" class="tc-row-remove" data-sheet-delete="${row.id}" aria-label="${providers?'Retirar asignación de':'Eliminar fila'} ${E(row.title||row.name)}">×</button></td></tr>`;
  }).join('');
  const width=widths.reduce((sum,w)=>sum+w,actionWidth);

@@ -1554,6 +1554,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(stages.length,1);assert.equal(stages[0].status,'doing');assert.equal(stages[0].remind_minutes,60);
    assert.equal(new Date(stages[0].due_at).toISOString(),'2031-12-10T11:00:00.000Z');
    assert.deepEqual(stages[0].extra_remind_at.map(value=>new Date(value).toISOString()),['2031-12-09T11:00:00.000Z']);
+   const assignedRow=stagePage.locator('.tc-sheet-table tbody tr').filter({has:stagePage.locator('[data-sheet-delete="'+movedAssignment.id+'"]')});
+   const stageCell=assignedRow.getByRole('button',{name:/Documentación.*En gestión/});
+   assert.match(await stageCell.innerText(),/🔔 2/);
+   assert.equal(await assignedRow.getByRole('button',{name:/Mail.*Pendiente/}).count(),1);
+   await stageCell.click();
+   assert.equal(await stagePage.locator('#controlStageNotes').inputValue(),'Documentación de prueba QA');
+   await stagePage.locator('#closeTask').click();
    console.log('PASS assignment stage: two lost responses, draft retained, single task with exact due date and reminders.');
 
    const removable=await stagePage.evaluate(async work=>{
