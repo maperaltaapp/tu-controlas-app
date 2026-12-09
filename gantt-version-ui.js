@@ -18,30 +18,40 @@ function updatedCost(s){
  if(sheet)return sheet.worksheet_meta.totals?.updated==null?null:sheet;
  return s.costs.filter(c=>c.snapshot_type==='forecast'&&c.as_of<=planningToday()).sort((a,b)=>String(b.as_of).localeCompare(String(a.as_of)))[0];
 }
-function updatedCostLabel(s){const cost=updatedCost(s);return cost?'Coste previsto actualizado · '+String(cost.as_of).slice(0,10):'Sin costes actualizados'}
+function updatedCostLabel(s){if(s.economicFailed)return 'Corte económico no verificado';const cost=updatedCost(s);return cost?'Coste previsto actualizado · '+String(cost.as_of).slice(0,10):'Sin costes actualizados'}
 root.tcGanttPrintContext=()=>{const s=context(),v=current(),cost=isUpdated()?updatedCost(s):s.costs.find(c=>c.id===v?.economic_id);return {kind:s.kind,version:v,economicDate:cost?.as_of||null,references:isUpdated()?['contractual','planned'].filter(k=>s[k]).map(k=>reference(k)).filter(Boolean):[],phases:gRows()}};
 function loadReferences(){const s=context();if(s.loading)return s.loading;const epoch=sessionEpoch,work=G2.work,request=++loading;const live=()=>state===s&&sessionEpoch===epoch&&request===loading&&G2.work===work;s.loading=(async()=>{try{const [contracts,costs,proposals]=await Promise.all([readAll('elite_contract_plan_versions','work_id=eq.'+work+'&order=revision.desc'),readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc'),readAll('elite_contract_plan_drafts','work_id=eq.'+work)]);if(!live())return;s.legacy=contracts;s.proposals=proposals.map(proposal=>({id:'proposal-'+proposal.work_id,kind:'contractual',status:'legacy-draft',legacy:true,title:proposal.title,phases:M.durationWeights(proposal.items.map((p,i)=>({...p,id:p.source_activity_id||(p.activity_ids?.length===1?p.activity_ids[0]:crypto.randomUUID()),level:1,parent_id:null,weight:1,depends_on:[]})),TCWorkCalendar,tcCalendarForWork(work))}));s.costs=costs.map(c=>({...c,as_of:String(c.as_of).slice(0,10)}));s.loaded=true;s.loadFailed=false;if(mode==='gantts')gRender()}catch(e){if(live()){s.loaded=true;s.loadFailed=true;if(mode==='gantts')gMessage('No se pudieron cargar las referencias. '+e.message,true)}}finally{if(live())s.loading=null}})();return s.loading}
 function refreshEconomicCosts(){
  const s=context(),work=G2.work,epoch=sessionEpoch;
  if(s.economicRequest)return s.economicRequest;
  const live=()=>state===s&&sessionEpoch===epoch&&G2.work===work;
+ const show=(pending=false)=>{
+  if(!live()||mode!=='gantts')return;
+  const notice=pending?'Comprobando corte económico…':s.economicFailed?'Corte económico no verificado':null;
+  const date=document.querySelector('.gv-cost-date'),linked=document.querySelector('.gv-linked-cost');
+  if(date)date.textContent=notice||updatedCostLabel(s);
+  if(linked)linked.textContent=notice||costLabel(current());
+ };
+ show(true);
  s.economicRequest=(async()=>{try{
   const costs=await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc');
   if(!live())return;
-  s.costs=costs.map(c=>({...c,as_of:String(c.as_of).slice(0,10)}));s.economicFailed=false;
-  if(mode==='gantts'){
-   const date=document.querySelector('.gv-cost-date'),linked=document.querySelector('.gv-linked-cost');
-   if(date)date.textContent=updatedCostLabel(s);
-   if(linked)linked.textContent=costLabel(current());
-  }
- }catch(e){if(live())s.economicFailed=true}finally{if(live())s.economicRequest=null}})();
+  s.costs=costs.map(c=>({...c,as_of:String(c.as_of).slice(0,10)}));s.economicFailed=false;show();
+ }catch(e){if(live()){s.economicFailed=true;show()}}finally{if(live())s.economicRequest=null}})();
  return s.economicRequest;
 }
-root.tcGanttAwaitReferences=async()=>{const s=context();await Promise.all([s.loading,s.economicRequest]);return s===state&&!s.loadFailed&&!s.economicFailed};
+root.tcGanttAwaitReferences=async({forPrint=false}={})=>{
+ const s=context();
+ if(forPrint&&!s.loading&&!s.economicRequest){
+  if(!s.loaded||s.loadFailed)await loadReferences();
+  else await refreshEconomicCosts();
+ }else await Promise.all([s.loading,s.economicRequest]);
+ return s===state&&!s.loadFailed&&!s.economicFailed;
+};
 const baseOpen=openPlanning;openPlanning=function(id){if(G2.busy)return;const previous=G2.work,returning=mode!=='gantts';if(previous!==id&&G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de obra?'))return;if(previous!==id){G2.draft=null;state=null}baseOpen(id);const s=context();if(!s.loaded||s.loadFailed)loadReferences();else if(returning)refreshEconomicCosts()};
 function setView(kind,id=null){if(G2.busy)return;if(G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de planificación?'))return;const s=context();G2.draft=null;G2.selected=null;s.kind=kind;s.selected=id||(kind==='updated'?null:M.latest(versions(),kind)?.id||versions().filter(v=>v.kind===kind).at(-1)?.id||null);s.undo=[];s.redo=[];gRender()}
 function versionLabel(v){if(v.status==='legacy-draft')return 'Propuesta anterior · '+v.title;return (v.kind==='contractual'?'Contractual':v.version===0?'Planificación inicial':'Planificación')+' V'+v.version+' · '+(v.status==='approved'?'Aprobada':'Borrador')+(v.approved_date?' · '+v.approved_date:'')}
-function costLabel(v){const c=context().costs.find(c=>c.id===v?.economic_id);return c?(v.kind==='contractual'?'Coste de oferta':'Coste planificado')+' · '+String(c.as_of).slice(0,10):'Sin costes vinculados'}
+function costLabel(v){const s=context();if(s.economicFailed)return 'Corte económico no verificado';const c=s.costs.find(c=>c.id===v?.economic_id);return c?(v.kind==='contractual'?'Coste de oferta':'Coste planificado')+' · '+String(c.as_of).slice(0,10):'Sin costes vinculados'}
 const orderedJSON=value=>JSON.stringify(value,(_,part)=>part&&typeof part==='object'&&!Array.isArray(part)?Object.fromEntries(Object.keys(part).sort().map(key=>[key,part[key]])):part);
 function sameApproval(saved,pending){
  return saved?.id===pending.id&&saved.kind===pending.kind&&saved.status==='approved'&&

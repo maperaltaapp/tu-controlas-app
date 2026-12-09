@@ -2055,6 +2055,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork),before);
   };
   await checkGanttCut('2026-11-26');
+  const cutRequest='**/rest/v1/tc_cost_forecast_snapshots?*work_id=eq.'+cutoffWork+'*';
+  let cutUnavailable=true,printCutReads=0;
+  await page.route(cutRequest,async route=>{
+   if(route.request().method()!=='GET')return route.continue();
+   printCutReads++;
+   if(cutUnavailable)return route.fulfill({status:503,contentType:'application/json',body:'{"message":"Corte no disponible QA"}'});
+   return route.continue();
+  });
+  await page.evaluate(()=>gPrint());
+  assert.equal(printCutReads,1,'Print must recheck the selected work even while the Gantt stays open');
+  assert.equal(await page.locator('#gpForm').count(),0,'An unavailable economic read never starts a stale PDF');
+  assert.match(await page.locator('.gv-cost-date').textContent(),/Corte económico no verificado/);
+  cutUnavailable=false;
+  await page.evaluate(()=>gPrint());
+  await page.locator('#gpForm').waitFor();
+  assert.equal(printCutReads,2,'A second click retries in the same view');
+  assert.match(await page.locator('.gv-cost-date').textContent(),/2026-11-26/);
+  await page.locator('#closeTask').click();
+  await page.unroute(cutRequest);
+
   await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
   await page.locator('#ecForecast>summary').click();
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
