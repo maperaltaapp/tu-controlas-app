@@ -185,6 +185,17 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert(!document.querySelector('[data-sheet-delete="'+item+'"]'));
  assert.equal(run('WORK_CONTRACTORS.length'),799);assert.equal(run('OWN_TASKS.length'),4000);
  assert.deepEqual(run('OWN_TASKS.find(t=>t.control_id===scopeAssignments[0].id)'),keptTask);
+ // The sheet can show seven stages per assignment. Keep first-match semantics while avoiding a full scan per cell.
+ let controlLookups=0;
+ const largeTasks=Array.from({length:5000},(_,i)=>({id:'big-task-'+i,get control_id(){controlLookups++;return i<4500?null:'supplier-'+((i-4500)%250)},control_step:i<4750?'documents':'mail'}));
+ ctx.largeTasks=largeTasks;
+ run('OWN_TASKS=largeTasks');
+ const baseline=JSON.stringify(run("Array.from({length:250},(_,i)=>Object.keys(CONTROL_STEPS).map(step=>controlTask('supplier-'+i,step)?.id||null))"));
+ const fullReads=controlLookups;controlLookups=0;
+ console.log('QA repeated stage probes: '+fullReads+' task inspections');
+ const optimized=JSON.stringify(run("(()=>{const tasks=indexControlStages();return Array.from({length:250},(_,i)=>Object.keys(CONTROL_STEPS).map(step=>tasks.get('supplier-'+i)?.get(step)?.id||null))})()"));
+ assert.equal(optimized,baseline);assert.equal(controlLookups,5000);assert(fullReads>1000000);
+ console.log('QA indexed stage probes: '+controlLookups+' task inspections, exact output');
  run('OWN_TASKS=[];WORK_CONTRACTORS=[scopeAssignments[0]]');
 
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
