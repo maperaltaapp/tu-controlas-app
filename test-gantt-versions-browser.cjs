@@ -392,8 +392,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(linkedResource.id,reviewed.id);
   assert.equal(linkedResource.activity_id,selectedActivity);
   assert.equal(linkedResource.concept_name,'Bomba estacionaria QA');
+  const activeResourceReads=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('work_id')==='eq.'+linkedResource.work_id;
+  let resourceReads=0;
+  await page.evaluate(id=>{WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!==id)},reviewed.id);
+  await page.route(activeResourceReads,async route=>{
+   resourceReads++;
+   if(resourceReads===1)return route.fulfill({status:503,json:{message:'Sin asignaciones QA'}});
+   return route.continue();
+  });
   await page.getByRole('button',{name:'Recursos',exact:true}).click();
+  await page.getByText('No se pudieron cargar las asignaciones.',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-gantt-resource]').count(),0);
+  await page.locator('#ganttResourceList').getByRole('button',{name:'Reintentar',exact:true}).click();
+  await page.locator('[data-gantt-resource="'+reviewed.id+'"]').waitFor();
   assert.equal(await page.locator('[data-gantt-resource="'+reviewed.id+'"]').count(),1);
+  assert.equal(resourceReads,2);
+  await page.unroute(activeResourceReads);
   await page.locator('#closeTask').click();
 
   const activityPlan=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
@@ -2356,14 +2370,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const [created]=await send('elite_work_contractors',{id,work_id:work,activity_id:activity,contractor_id:company,concept_id:concept,name:'Topografía QA sin tarifa',kind:'supplier',planned_quantity:2});
    return {id,updated_at:created.updated_at};
   },{work:fourDayWork,activity:partId});
-  await page.evaluate(async work=>{openPlanning(work);await tcGanttAwaitReferences();await refreshControls()},fourDayWork);
+  await page.evaluate(async work=>{openPlanning(work);await tcGanttAwaitReferences()},fourDayWork);
   await page.evaluate(id=>tcGanttActivityResources(id),partId);
   await page.locator('[data-gantt-resource="'+secondResource.id+'"]').waitFor();
   assert.equal(await page.locator('[data-gantt-resource-estimate]').count(),0,'An unpriced resource suppresses the incomplete total');
   await page.locator('#closeTask').click();
   await page.evaluate(async row=>{
    await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:[{id:crypto.randomUUID(),mode:'unit',unit:'servicio',price:125,valid_from:'2026-10-01',reference:'',note:'Tarifa de replanteo QA'}]})});
-   await refreshControls();
   },secondResource);
   await page.evaluate(id=>tcGanttActivityResources(id),partId);
   const activityCost=page.locator('[data-gantt-resource-estimate]');
@@ -2372,7 +2385,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('details [data-gantt-resource="'+linkPayload.id+'"]').count(),1,'The general link is still available but does not count as a third planned resource');
   assert.deepEqual(await costHistory(),frozenCosts,'A total based on estimates creates no actual cost');
   await page.locator('#closeTask').click();
-  console.log('PASS unit-resource activity total: hours plus service, no incomplete amount and no ledger writes');
+  console.log('PASS unit-resource activity total: fresh scoped resources and tariffs even with stale cache, no incomplete amount and no ledger writes');
 
   // Use a named calendar from another work without copying its anchor or modifying the source.
   const createCalendarWork=async (name,start)=>{
