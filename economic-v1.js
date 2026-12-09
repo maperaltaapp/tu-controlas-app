@@ -557,10 +557,10 @@ async function openWorkCompanies(view){
   if(!current())return;
   const active=rows.filter(row=>!row.unlinked_at),history=rows.filter(row=>row.unlinked_at);
   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==view.id).concat(active);
-  const groups=new Map();
+  const groups=new Map(),names=new Map(CONTRACTORS.map(company=>[company.id,company.name]));
   for(const row of active){
    const key=row.contractor_id||row.id;
-   if(!groups.has(key))groups.set(key,{name:row.name,rows:[]});
+   if(!groups.has(key))groups.set(key,{name:assignmentDisplayName(row,names),rows:[]});
    groups.get(key).rows.push(row);
   }
   const plannedDate=value=>{const key=String(value||'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(key)&&Number.isFinite(Date.parse(key+'T00:00:00Z'))?workDateLabel(key):''};

@@ -364,6 +364,46 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.click('#gvProgressSwitch');
   assert.equal(await page.locator('.g-grid-row [data-gv-resources]').count(),0);
 
+  // Directory rename propagates once; views must keep the new name and revision
+  // without waiting for a full reload or editing the assignment again.
+  const renameQA='Áridos del registro QA',oldName='Aridos QA';
+  async function renameDirectoryCompany(name){
+   await page.evaluate(id=>editContractor(id),companyId);
+   await page.fill('#contractorName',name);
+   await page.getByRole('button',{name:'Guardar contacto',exact:true}).click();
+   await page.locator('#contractorForm').waitFor({state:'detached'});
+  }
+  await renameDirectoryCompany(renameQA);
+  const renameResult=await page.evaluate(async id=>({
+   cached:WORK_CONTRACTORS.find(row=>row.id===id),stored:(await readAll('elite_work_contractors','id=eq.'+id))[0]
+  }),reviewed.id);
+  assert.notEqual(renameResult.stored.updated_at,fromList.same.updated_at);
+  assert.equal(renameResult.cached.updated_at,renameResult.stored.updated_at,'Future edits use the revision issued by the directory update');
+  assert.deepEqual(renameResult.stored,{...fromList.same,name:renameQA,updated_at:renameResult.stored.updated_at});
+  await page.evaluate(work=>openPlanning(work),linkedResource.work_id);
+  await page.click('#gvProgressSwitch');
+  assert((await companyCell.innerText()).includes(renameQA));
+  await companyCell.click();
+  assert.match(await page.locator('[data-gantt-resource="'+reviewed.id+'"]').innerText(),/^Áridos del registro QA/);
+  await page.locator('#closeTask').click();
+  await page.click('#gvProgressSwitch');
+  await page.evaluate(work=>openContractors(work),linkedResource.work_id);
+  const checklistRow=page.locator('.control-name[onclick*="'+reviewed.id+'"]');
+  assert.match(await checklistRow.innerText(),/^Áridos del registro QA/);
+  await page.fill('#controlSearch',renameQA);await page.locator('#controlSearch').press('Tab');
+  assert.equal(await checklistRow.count(),1,'Checklist finds assignments by the current directory name');
+  await page.fill('#controlSearch','');await page.locator('#controlSearch').press('Tab');
+  await page.evaluate(work=>tcOpenEconomy(work),linkedResource.work_id);
+  await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
+  await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  const assignmentGroup=page.locator('#ecCompanyList section').filter({has:page.locator('[data-ec-assignment="'+reviewed.id+'"]')});
+  await assignmentGroup.locator('h3').waitFor();
+  assert.equal(await assignmentGroup.locator('h3').innerText(),renameQA);
+  await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
+  assert.deepEqual(await page.evaluate(async id=>(await readAll('elite_work_contractors','id=eq.'+id))[0],reviewed.id),renameResult.stored);
+  await renameDirectoryCompany(oldName);
+  await page.evaluate(work=>openPlanning(work),linkedResource.work_id);
+
   await page.setViewportSize({width:390,height:900});
   const daily=await page.evaluate(async()=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
