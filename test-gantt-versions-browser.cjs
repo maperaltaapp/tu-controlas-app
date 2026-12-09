@@ -1245,7 +1245,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('button',{name:'Obras archivadas anteriormente',exact:true}).click();
   await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).waitFor();
   assert.equal(await page.locator('[data-work-state="finished"]:visible').count(),0);
-  await page.evaluate(id=>{NATIVE_WORKS=NATIVE_WORKS.filter(row=>row.id!=='legacy-archive-qa');workArchive=false;tcOpenEconomy(id)},manualWork);
+  await page.evaluate(async id=>{
+   NATIVE_WORKS=NATIVE_WORKS.filter(row=>row.id!=='legacy-archive-qa');
+   const work=NATIVE_WORKS.find(row=>row.id===id);
+   const [legacy]=await eliteRequest('/rest/v1/elite_works?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{
+    method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({execution_state:''})
+   });
+   NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===legacy.id?legacy:row);openWorkPortfolio();
+  },manualWork);
+  await page.locator('#portfolioQuery').fill('VENTA-QA');
+  assert.equal(await page.locator('.tc-work-name').count(),0,'The main list does not invent a status or a catch-all group');
+  const reviewWork=page.getByRole('button',{name:/Revisar obras sin estado/});
+  await reviewWork.click();
+  assert.equal(await page.locator('#portfolioQuery').inputValue(),'VENTA-QA','Search survives entry to the review list');
+  await page.getByRole('button',{name:'Obra de precio manual QA',exact:true}).click();
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecWorkEdit').click();
+  await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workState').inputValue(),'','No state is chosen on the user’s behalf');
+  await page.selectOption('#workState','planning');
+  await page.locator('#workSave').click();
+  await page.locator('#workForm').waitFor({state:'detached'});
+  await page.locator('[data-work-state="planning"]').getByRole('button',{name:'Obra de precio manual QA',exact:true}).waitFor();
+  assert.equal(await reviewWork.count(),0,'The review entry is hidden when no pending works remain');
+  assert.deepEqual(await page.evaluate(id=>readAll('elite_work_economic_entries','work_id=eq.'+id),manualWork),beforeLifecycle.ledger);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
 
 
 
