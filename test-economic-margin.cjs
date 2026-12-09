@@ -253,3 +253,23 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.deepEqual(bridge(reducedSheet,[old,reduced],[r0,cheaper],{...s,forecast:{...forecast,total_cost:82000}}),{from:0,to:1,revisionDifference:-10000,executionDifference:-3000});
  console.log('PASS: approved scope revisions split plan change from expected execution variance only on fully matching, comparable evidence.');
 }
+
+{
+ const date='2026-11-26',base={id:'v0',snapshot_type:'offer',as_of:'2026-11-02',total_cost:85000,forecast_revenue:100000,cost_includes_indirect:false},review={...base,id:'v1',as_of:'2026-11-19',total_cost:102000,forecast_revenue:120000};
+ const later={...review,id:'v2',as_of:'2026-12-01',total_cost:100000,forecast_revenue:150000};
+ const sheet={id:'worksheet',snapshot_type:'worksheet',as_of:date,worksheet_meta:{input:{rows:[],includes_indirect:{offer:false,initial:false,updated:false}},totals:{offer:90000,initial:92000,updated:105000}}};
+ const sources=[base,review,later,sheet],old=JSON.stringify(sources),input={records:sources,date,contract:130000,offerEconomicId:'v1',offerReferenceLabel:'Contractual V1 · Aprobada'};
+ const result=M.summary(input);
+ assert.equal(result.offer.id,'v1');assert.equal(result.offerRevenue,120000);assert.equal(result.offerCost,102000);assert.equal(result.offerMargin,15);
+ assert.equal(result.currentSale,130000);assert.equal(result.forecast.total_cost,105000);
+ assert.match(M.indirectHTML(input,result),/Contractual V1 · Aprobada · 19\/11\/2026/);
+ assert.equal(M.summary({...input,offerEconomicId:'v0'}).offerMargin,15);
+ for(const id of [null,'unlinked','v2']){
+  const missing={...input,offerEconomicId:id},now=M.summary(missing);
+  assert.equal(now.offer,null);assert.equal(now.offerMargin,null);
+  assert.match(M.indirectHTML(missing,now),/Contractual V1 · Aprobada.*Sin oferta vinculada/);
+ }
+ assert.equal(M.summary({...input,offerEconomicId:undefined}).offer.total_cost,90000,'Unversioned worksheets keep their existing behavior');
+ assert.equal(JSON.stringify(sources),old);
+ console.log('PASS: approved offer uses its own sale, cost and date alongside a worksheet; an unlinked revision does not borrow an old offer.');
+}
