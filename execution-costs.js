@@ -40,7 +40,8 @@ function historicLink(report,group,prior,assignments){
  const assignment=assignments.find(row=>row.id===input.assignment_id);
  if(!assignment?.activity_id||!assignmentActiveOn(assignment,report.report_date))return false;
  const term=rateFor(assignment.economic_terms,report.report_date);
- if(!term||term.id!==input.terms_id||term.mode!==snapshot.mode||Number(term.price)!==Number(snapshot.price))return false;
+ // Existing unit valuations omit mode; fixed-price snapshots mark it explicitly.
+ if(!term||term.id!==input.terms_id||term.mode!==(snapshot.mode??'unit')||Number(term.price)!==Number(snapshot.price))return false;
  if(term.mode==='unit')return group.quantity===Number(snapshot.quantity)&&group.unit===term.unit&&term.unit===snapshot.unit;
  if(term.mode==='fixed')return !Object.hasOwn(term,'activity_allocations')&&Number.isFinite(Date.parse(input.expected_report))&&Date.parse(report.updated_at)===Date.parse(input.expected_report);
  return false;

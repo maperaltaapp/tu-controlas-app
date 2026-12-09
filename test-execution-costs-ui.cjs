@@ -38,7 +38,7 @@ async function reset(){run("sessionEpoch++;session={access_token:'A',user:{id:'"
   {id:'future',mode:'unit',unit:'h',price:90,valid_from:'2026-12-01'}];
  const historic={id:'old-valuation',kind:'accrual',amount:100.31,entry_date:report.report_date,valuation:{
   input:{report_id:R,activity_key:['m','Bomba',CO,CON],assignment_id:AS,terms_id:T,void:false,covered:false},
-  snapshot:{mode:'unit',unit:'h',quantity:2.5,price:40.125}}};
+  snapshot:{unit:'h',quantity:2.5,price:40.125}}};
  const retained=JSON.stringify(historic);
  ctx.readAll=async table=>table==='elite_daily_reports'?[report]:table==='elite_work_contractors'?[assignment]:[historic];
  const assess=()=>run("TCExecutionCosts.open('"+W+"',{onSaved:after})");
