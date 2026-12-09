@@ -31,22 +31,23 @@ function scheduleFraction(calendar,rows){
  }
  const index=n=>counts.length>1?counts[n-start]:n,bounds=new Map(),datesIndex=new Map();
  return (row,date)=>{
-  if(date<row.start)return 0;
   if(!bounds.has(row)){
    const first=index(day(row.start));
    bounds.set(row,{first,duration:index(day(row.end)+1)-first});
   }
   const {first,duration}=bounds.get(row);
-  if(!duration)return NaN;
+  if(!Number.isFinite(duration)||duration<=0)return NaN;
+  if(date<row.start)return 0;
   if(date>=row.end)return 1;
   if(!datesIndex.has(date))datesIndex.set(date,index(day(date)+1));
   return (datesIndex.get(date)-first)/duration;
  };
 }
 function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
- if(!plan.baseline_at||!rows.length||Math.abs(rows.reduce((n,r)=>n+r.weight,0)-100)>.01)return null;
- fraction=fraction||scheduleFraction(plan.baseline_calendar??plan.working_calendar,rows);
- const total=rows.reduce((n,r)=>n+r.weight*fraction(r,date),0);
+ if(!plan.baseline_at||!rows.length||!rows.every(r=>VALID(r.weight))||Math.abs(rows.reduce((n,r)=>n+r.weight,0)-100)>.01)return null;
+ const contributing=rows.filter(r=>r.weight>0);
+ fraction=fraction||scheduleFraction(plan.baseline_calendar??plan.working_calendar,contributing);
+ const total=contributing.reduce((n,r)=>n+r.weight*fraction(r,date),0);
  return Number.isFinite(total)?total:null;
 }
 function curve(plan,asOf){
@@ -59,7 +60,7 @@ function curve(plan,asOf){
   return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
  });
  const from=Math.min(...rows.map(r=>day(r.start)-1),...Array.from(measured,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
- const fraction=scheduleFraction(plan.baseline_calendar??plan.working_calendar,baseline),points=[];
+ const fraction=scheduleFraction(plan.baseline_calendar??plan.working_calendar,baseline.filter(r=>r.weight>0)),points=[];
  if(to-from<=3660)for(let n=from;n<=to;n++){
   const date=iso(n);
   let m=null;
@@ -355,7 +356,8 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  const costs=selected?.costs??new Map();
  const hasPlan=!!initial;
  // Initial costs follow the saved V0 calendar; projections use the live calendar.
- const fraction=scheduleFraction(selected?.calendar??plan.working_calendar,rows);
+ const contributing=rows.filter(row=>costs.get(row.id)>0);
+ const fraction=scheduleFraction(selected?.calendar??plan.working_calendar,contributing);
  const actual=new Map();
  for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
  if(data.worksheet?.worksheet_meta.input.actual_mode==='manual'){
@@ -383,7 +385,7 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  let sum=0;
  const points=[...dates].sort().map(d=>{
   sum+=actual.get(d)||0;
-  return {date:d,planned:hasPlan?rows.reduce((n,row)=>n+costs.get(row.id)*fraction(row,d),0):null,
+  return {date:d,planned:hasPlan?contributing.reduce((n,row)=>n+costs.get(row.id)*fraction(row,d),0):null,
    real:actual.has(d)||d===date&&actual.size?sum:null,forecast:d===end?final:null};
  });
  const max=costAxisLimit(Math.max(1,estimate?.total??0,initialTotal??0,...points.flatMap(p=>[p.planned,p.real,p.forecast]).filter(Number.isFinite)));
