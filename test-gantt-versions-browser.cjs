@@ -71,7 +71,32 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   assert((await page.locator('#gvVersion').innerText()).includes('Borrador'));
   const leaf=await page.evaluate(()=>gRows().find(p=>!TCGantt.isGroup(gRows(),p)).id);
-  await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');await page.click('#gActivityForm button.dark');await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
+  await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');
+  let editWrites=0,editReads=0,editCommitted=false;
+  await page.route(draftWrite,async route=>{
+   editWrites++;
+   const response=await route.fetch();assert(response.ok(),await response.text());
+   editCommitted=true;await route.abort('failed');
+  });
+  await page.route(draftRead,async route=>{
+   if(editCommitted&&++editReads===1)return route.abort('failed');
+   return route.continue();
+  });
+  await page.click('#gActivityForm button.dark');
+  await page.locator('#gaError').filter({hasText:/./}).waitFor();
+  assert.match(await page.locator('#gaError').textContent(),/Borrador sin confirmar/);
+  assert.equal(editReads,1);
+  await page.fill('#gaName','Nombre distinto sin confirmar');
+  await page.click('#gActivityForm button.dark');
+  await page.locator('#gaError').filter({hasText:'El borrador anterior ya existe con datos distintos.'}).waitFor();
+  assert.equal(editWrites,1);
+  await page.fill('#gaName','Nombre contractual independiente');
+  await page.click('#gActivityForm button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
+  await page.unroute(draftWrite);await page.unroute(draftRead);
+  assert.equal(editWrites,1,'An existing contractual draft edit reads the matching save rather than resubmitting');
+  assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).name,leaf),'Nombre contractual independiente');
+
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).phases)),operational,'Reference edit never writes operational phases');
   await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Oferta con fecha efectiva');
   await page.selectOption('#gvCost',costAtApproval.id);
