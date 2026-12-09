@@ -65,13 +65,13 @@ assert(!perActivity.some(row=>row.text.includes('4 operarios')));
 (async()=>{
 let pending=context.openFollowup();context.selectSection('tasks');context.mode='tasks';node('content').innerHTML='Tareas';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Tareas');assert.equal(context.DAILY_REPORTS.length,0);
 pending=context.openFollowup();const obsolete=resolveRead;let latest=context.openFollowup();resolveRead(records);await latest;obsolete([]);await pending;assert.equal(context.DAILY_REPORTS.length,4);
-node('reportDateKind').onchange({target:{value:'day'}});node('reportDay').onchange({target:{value:'2026-11-19'}});node('reportWork').onchange({target:{value:'a'}});context.tcNewDailyReport();assert.deepEqual(edits.pop(),[null,'a','2026-11-19']);assert(node('content').innerHTML.includes('Intermedia'));assert(!node('content').innerHTML.includes('Actual'));assert(node('content').innerHTML.includes('19/11/26'));assert(!node('content').innerHTML.includes('tc-report-work'));assert(!node('content').innerHTML.includes('Totales de recursos'));
+node('reportDateKind').onchange({target:{value:'day'}});node('reportDay').onchange({target:{value:'2026-11-19'}});node('reportWork').onchange({target:{value:'a'}});context.tcNewDailyReport();assert.deepEqual(edits.pop(),[null,'a','2026-11-19']);assert(node('reportResults').innerHTML.includes('Intermedia'));assert(!node('reportResults').innerHTML.includes('Actual'));assert(node('reportResults').innerHTML.includes('19/11/26'));assert(!node('reportResults').innerHTML.includes('tc-report-work'));assert(!node('reportResults').innerHTML.includes('Totales de recursos'));
 node('reportWork').onchange({target:{value:'b'}});context.tcNewDailyReport();assert.deepEqual(edits.pop(),[null,'','2026-11-19']);
 node('reportWork').onchange({target:{value:'a'}});
 
-assert(!node('content').innerHTML.includes('id="reportHistory"'));assert(!node('content').innerHTML.includes('id="reportNew"'));await (async()=>{pending=context.openFollowup();resolveRead(records);await pending})();assert.equal(node('reportWork').value,'a');assert(!node('content').innerHTML.includes('tc-report-work'));assert(node('content').innerHTML.includes('Intermedia'));assert(!node('content').innerHTML.includes('Actual'));
-node('reportWork').onchange({target:{value:''}});node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('content').innerHTML.includes('Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});node('reportDateKind').onchange({target:{value:'all'}});assert(node('content').innerHTML.includes('Actual'));
-node('reportCompany').onchange({target:{value:'b-id'}});assert(node('content').innerHTML.includes('Hormigón · Archivada'));assert(!node('content').innerHTML.includes('Intermedia'));
+assert(!node('content').innerHTML.includes('id="reportHistory"'));assert(!node('content').innerHTML.includes('id="reportNew"'));await (async()=>{pending=context.openFollowup();resolveRead(records);await pending})();assert.equal(node('reportWork').value,'a');assert(!node('reportResults').innerHTML.includes('tc-report-work'));assert(node('reportResults').innerHTML.includes('Intermedia'));assert(!node('reportResults').innerHTML.includes('Actual'));
+node('reportWork').onchange({target:{value:''}});node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('reportResults').innerHTML.includes('Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('reportResults').innerHTML.includes('Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});node('reportDateKind').onchange({target:{value:'all'}});assert(node('reportResults').innerHTML.includes('Actual'));
+node('reportCompany').onchange({target:{value:'b-id'}});assert(node('reportResults').innerHTML.includes('Hormigón · Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));
 // The search and the displayed/exported activities honor the same company scope.
 records[1].activities[0].activity_name='Extendido';
 records[1].activities[0].observations='Compactación verificada';
@@ -79,26 +79,26 @@ records[1].activities.push({contractor_id:'b-id',contractor_name:'Hormigón',act
 const typeSearch=value=>node('reportSearch').oninput({target:{value,selectionStart:value.length}});
 node('reportCompany').onchange({target:{value:'a-id'}});
 for(const term of ['bombeo','bomba movil','manguera','hormigon','extendido manguera']){
- typeSearch(term);assert(!node('content').innerHTML.includes('data-report-id="2"'),'Incorrect result for company A / '+term);
- assert(!node('content').innerHTML.includes('id="reportExportCsv"'));
+ typeSearch(term);assert(!node('reportResults').innerHTML.includes('data-report-id="2"'),'Incorrect result for company A / '+term);
+ assert.equal(node('reportExportCsv').hidden,true);
 }
-typeSearch('aridos compactacion');assert(node('content').innerHTML.includes('data-report-id="2"'));
-assert(node('content').innerHTML.includes('Extendido'),'The work description must include the recorded activity in addition to general notes');
-assert(!node('content').innerHTML.includes('Bombeo auxiliar'),'Do not show another company’s activity');
-assert(node('content').innerHTML.includes('Actual'),'General report note is preserved');
+typeSearch('aridos compactacion');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));assert.equal(node('reportExportCsv').hidden,false);
+assert(node('reportResults').innerHTML.includes('Extendido'),'The work description must include the recorded activity in addition to general notes');
+assert(!node('reportResults').innerHTML.includes('Bombeo auxiliar'),'Do not show another company’s activity');
+assert(node('reportResults').innerHTML.includes('Actual'),'General report note is preserved');
 
-typeSearch('obra a actual');assert(node('content').innerHTML.includes('data-report-id="2"'));
+typeSearch('obra a actual');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
 node('reportCompany').onchange({target:{value:'b-id'}});
-typeSearch('manguera');assert(node('content').innerHTML.includes('data-report-id="2"'));
+typeSearch('manguera');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
 node('reportCompany').onchange({target:{value:''}});
-typeSearch('bomba movil');assert(node('content').innerHTML.includes('data-report-id="2"'));
-typeSearch('');assert(node('content').innerHTML.includes('Intermedia'));
+typeSearch('bomba movil');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
+typeSearch('');assert(node('reportResults').innerHTML.includes('Intermedia'));
 context.followWork='work-no-longer-available';
 pending=context.openFollowup();resolveRead(records);await pending;assert.equal(node('reportWork').value,'');
 context.followWork='b';pending=context.openFollowup();rejectRead(Error('Sin red'));await pending;
 assert.equal(context.followWork,'b');
 pending=node('reportRetry').onclick();resolveRead(records);await pending;
-assert.equal(node('reportWork').value,'b');assert(!node('content').innerHTML.includes('Intermedia'));
+assert.equal(node('reportWork').value,'b');assert(!node('reportResults').innerHTML.includes('Intermedia'));
 pending=context.openFollowup();context.sessionViewEnded();assert.equal(context.followWork,'');node('content').innerHTML='Acceso';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Acceso');assert.equal(context.DAILY_REPORTS.length,0);
 context.session={access_token:'new',user:{id:'a'}};pending=context.openFollowup();rejectRead(Error('Fallo de red'));await pending;assert(node('content').innerHTML.includes('Reintentar'));
 console.log('PASS: combined date/work filters, inclusive/open intervals, archived reports, stable newest-first order, no record mutation, existing daily report reuse, filter persistence, retry and stale navigation/session/request protection.');
