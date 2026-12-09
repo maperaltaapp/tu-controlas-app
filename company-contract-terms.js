@@ -45,16 +45,21 @@ function intervalTerms(assignment,activity){
  const dates=[from,...new Set(terms.map(term=>term.valid_from).filter(date=>date>from&&date<=to))];
  return dates.map(date=>forDate(terms,date));
 }
-function plannedCost(assignment,activity){
+function unitPlan(assignment,activity){
  // Quantities have no day-by-day split. A change of rate or unit inside the interval cannot be priced safely.
  const unit=assignment.concept_unit,quantity=assignment.planned_quantity;
  if(assignment.unlinked_at||!assignment.concept_id||!UNITS.includes(unit)||quantity==null||String(quantity).trim()===''||Number(quantity)<=0||Number(quantity)>999999999.999)return null;
  const phase=assignment.activity_id&&assignment.activity_id===activity?.id?activity:null;
+ const from=civilDay(assignment.entry_date||phase?.start),to=civilDay(assignment.planned_end||phase?.end);
  const effective=intervalTerms(assignment,phase),first=effective?.[0];
  if(first?.mode!=='unit'||first.unit!==unit||!Number.isFinite(first.price))return null;
  if(effective.some(rate=>rate?.mode!=='unit'||rate.unit!==unit||rate.price!==first.price))return null;
+ return {unit,quantity:Number(quantity),price:first.price,from,to};
+}
+function plannedCost(assignment,activity){
+ const plan=unitPlan(assignment,activity);if(!plan)return null;
  const pricing=typeof module==='object'&&module.exports?require('./execution-costs.js'):root.TCExecutionCosts;
- try{return pricing.amount(quantity,first.price)}catch{return null}
+ try{return pricing.amount(plan.quantity,plan.price)}catch{return null}
 }
 function plannedActivityCost(assignments,workId,activity){
  if(!workId||!activity?.id||activity.milestone)return null;
@@ -163,5 +168,5 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
   }catch(error){if(current())field('tcTermsError').textContent=error instanceof TypeError&&pending?'Guardado sin confirmar. Vuelve a guardar para comprobar la revisión.':error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
  };
 }
-return {UNITS,validate,forDate,plannedCost,plannedActivityCost,allocationTotals,open};
+return {UNITS,validate,forDate,unitPlan,plannedCost,plannedActivityCost,allocationTotals,open};
 });
