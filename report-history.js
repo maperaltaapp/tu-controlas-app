@@ -2,7 +2,8 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id);
-let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0;
+const PAGE_SIZE=50;
+let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0,historyPage=0,pageKey='';
 function bounds(f){
  const start=f.kind==='day'?f.day:f.kind==='range'?f.from:'',end=f.kind==='day'?f.day:f.kind==='range'?f.to:'';
  if(start&&end&&start>end)return {error:'La fecha Desde debe ser anterior o igual a Hasta.'};
@@ -113,7 +114,7 @@ function reportTable(rows,works,workId,company){
 
 root.TCReportHistory={bounds,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
-const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
+const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';historyPage=0;pageKey='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
 openFollowup=async function(){
  if(!session?.access_token||!nativeReady)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,request=++generation;
@@ -137,8 +138,9 @@ renderFollowup=function(){
  if(followWork&&!workById.has(followWork))followWork='';
  const work=followWork,candidates=filterReports(DAILY_REPORTS,work,filters),error=bounds(filters).error,company=filters.company;
  let index=null,shown=candidates,rendered=null;
- $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row"><button id="reportExportCsv" type="button" class="light" hidden>Descargar CSV</button><div id="followError" role="status" class="status ${error?'err':''}"></div></div></div><div class="tc-report-history" id="reportResults"></div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
+ $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row"><button id="reportExportCsv" type="button" class="light" hidden>Descargar CSV</button><div id="followError" role="status" class="status ${error?'err':''}"></div></div></div><nav id="reportPages" aria-label="Páginas del historial" hidden><div class="form-actions"><button type="button" class="light" id="reportPrevious">Anteriores</button><button type="button" class="light" id="reportNext">Siguientes</button></div></nav><div class="tc-report-history" id="reportResults"></div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
  const results=$('reportResults'),exportButton=$('reportExportCsv'),status=$('followError'),search=$('reportSearch');
+ const pager=$('reportPages'),previous=$('reportPrevious'),next=$('reportNext');
  const owner=session?.user?.id,epoch=sessionEpoch;
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&$('reportResults')===results;
  function draw(){
@@ -149,11 +151,25 @@ renderFollowup=function(){
    index??=candidates.map(row=>({row,entry:tcSearchIndex(workById.get(row.work_id)?.name,row.notes,row.progress_note,historicalResources(row,company).map(a=>a.name),reportActivities(row,company).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))}));
    shown=index.filter(({entry})=>tcSearchIndexMatches(entry,words)).map(({row})=>row);
   }else shown=candidates;
+  const key=JSON.stringify([work,filters.kind,filters.day,filters.from,filters.to,company,words]);
+  if(key!==pageKey){pageKey=key;historyPage=0}
+  const last=Math.max(0,Math.ceil(shown.length/PAGE_SIZE)-1);
+  historyPage=Math.min(historyPage,last);
+  const start=historyPage*PAGE_SIZE,visible=shown.slice(start,start+PAGE_SIZE);
+  pager.hidden=last===0;previous.disabled=historyPage===0;next.disabled=historyPage>=last;
   exportButton.hidden=!shown.length;
-  status.textContent=error||shown.length+' '+(shown.length===1?'parte':'partes');
-  if(rendered&&rendered.length===shown.length&&shown.every((row,i)=>row===rendered[i]))return;
-  results.innerHTML=reportTable(shown,works,work,company);rendered=shown;
+  status.textContent=error||(last?((start+1)+'–'+(start+visible.length)+' de '+shown.length+' partes'):(shown.length+' '+(shown.length===1?'parte':'partes')));
+  if(rendered&&rendered.length===visible.length&&visible.every((row,i)=>row===rendered[i]))return;
+  results.innerHTML=reportTable(visible,works,work,company);rendered=visible;
  }
+ function move(step){
+  if(!current()||pager.hidden||(step<0?previous.disabled:next.disabled))return;
+  historyPage+=step;draw();
+  const control=step<0?previous:next;
+  if(control.disabled)results.querySelector?.('[data-report-id]')?.focus();else control.focus();
+ }
+ previous.onclick=()=>move(-1);
+ next.onclick=()=>move(1);
  draw();
  $('reportWork').value=followWork;
  $('reportWork').onchange=e=>{followWork=e.target.value;renderFollowup()};
