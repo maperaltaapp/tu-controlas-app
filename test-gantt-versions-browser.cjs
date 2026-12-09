@@ -1050,8 +1050,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const A={...planOf(a),work_id:a,working_calendar:cal};
    const row={id:'availability-calendar-fixture',name:'Actividad calendario QA',start:'2026-12-04',end:'2026-12-07'};
    const B={...planOf(b),work_id:b,working_calendar:cal,phases:[row]};
-   WORK_PLANS=WORK_PLANS.filter(plan=>plan.work_id!==a&&plan.work_id!==b).concat(A,B);
-   return {work:b,activity:row.id,originals};
+   // Leave a stale, seven-day calendar in the local state. The saved weekdays come from the scoped read.
+   WORK_PLANS=WORK_PLANS.filter(plan=>plan.work_id!==a&&plan.work_id!==b).concat([A,B].map(plan=>({...plan,working_calendar:{...cal,weekdays:[0,1,2,3,4,5,6]}})));
+   return {work:b,activity:row.id,originals,saved:[A,B]};
+  });
+  const overlapCalendars=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')?.startsWith('in.(')&&url.searchParams.get('select')?.includes('working_calendar,phases');
+  let calendarsUnavailable=false,calendarReads=0;
+  await page.route(overlapCalendars,route=>{
+   calendarReads++;
+   const scope=new URL(route.request().url()).searchParams.get('work_id');
+   assert.deepEqual(new Set(scope.slice(4,-1).split(',')),new Set(resourceCalendarFixture.saved.map(plan=>plan.work_id)));
+   return calendarsUnavailable?route.fulfill({status:503,json:{message:'Sin calendarios QA'}}):route.fulfill({json:resourceCalendarFixture.saved});
   });
   const overlapRows=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('contractor_id')==='eq.'+companyId&&url.searchParams.get('select')?.includes('activity_name,concept_id,entry_date,planned_end');
   await page.route(overlapRows,async route=>{
@@ -1078,8 +1087,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.fill('#controlEntry','2026-12-05');await page.locator('#controlEntry').press('Tab');
    await page.waitForFunction(()=>!document.querySelector('.tc-assignment-incidents')?.textContent.includes('Posible conflicto de disponibilidad'));
    assert.equal(await notice.getByText(/^Incidencias detectadas/).count(),1,'Incidents remain visible when the only overlap is on closed days');
+   assert(calendarReads>0);
+   calendarsUnavailable=true;
+   await page.fill('#controlEnd','2026-12-05');await page.locator('#controlEnd').press('Tab');
+   await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+   assert.equal(await notice.locator('[aria-label="Coincidencia por fechas"] time').getAttribute('datetime'),'2026-12-05');
    await page.locator('#closeTask').click();
-  }finally{await page.unroute(overlapRows);await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
+   console.log('PASS assignment availability uses current scoped calendars, not stale cache, and falls back conservatively if unavailable.');
+  }finally{await page.unroute(overlapRows);await page.unroute(overlapCalendars);await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
   await page.evaluate(id=>editWorkContractor(null,id),companyId);
   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
