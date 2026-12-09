@@ -33,13 +33,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   await page.evaluate(async()=>{const rows=gHydrate(gRows());for(const row of rows)row.contractor_id=null;await gCommit(rows,{reschedule:false,reason:'QA: prueba aislada sin asignaciones'})});
   const operational=await page.evaluate(()=>JSON.stringify(planOf(G2.work).phases));
+  const costAtApproval=await page.evaluate(async()=>{
+   const day=offset=>TCWorkCalendar.date(TCWorkCalendar.day(planningToday())+offset);
+   const date=day(-1);
+   const [offer]=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:G2.work,snapshot_type:'offer',as_of:date,total_cost:45000,forecast_revenue:50000,cost_includes_indirect:false})});
+   const work=G2.work;eliteNavigate('tasks');openPlanning(work);await tcGanttAwaitReferences();
+   return {id:offer.id,date,earlier:day(-2),work};
+  });
   async function approve(){await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Sin costes vinculados');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));}
   await page.selectOption('#gvKind','contractual');await page.click('#gvNew');await page.fill('#gvTitle','Contrato QA V0');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Original cliente QA');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
   assert((await page.locator('#gvVersion').innerText()).includes('Borrador'));
   const leaf=await page.evaluate(()=>gRows().find(p=>!TCGantt.isGroup(gRows(),p)).id);
   await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');await page.click('#gActivityForm button.dark');await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).phases)),operational,'Reference edit never writes operational phases');
-  await approve();assert((await page.locator('#gvVersion').innerText()).includes('Aprobada'));await page.screenshot({path:path.join(dir,'gantt-contractual.png')});await page.evaluate(id=>gSelectRow(id),leaf);assert(await page.locator('.g-grid-row[data-row="'+leaf+'"] input[type=date]').evaluateAll(els=>els.every(el=>el.disabled)),'Approved reference dates remain disabled after selection');await page.evaluate(id=>gEdit(id),leaf);assert.equal(await page.locator('#gActivityForm').count(),0,'Approved version is protected');
+  await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Oferta con fecha efectiva');
+  await page.selectOption('#gvCost',costAtApproval.id);
+  await page.fill('#gvDate',costAtApproval.earlier);
+  const referenceApproval=url=>url.pathname.endsWith('/rpc/tc_save_gantt_reference');
+  let approvalWrites=0;
+  await page.route(referenceApproval,route=>{approvalWrites++;return route.continue()});
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:'El coste vinculado es posterior a la fecha de aprobación.'}).waitFor({timeout:5000});
+  assert.equal(approvalWrites,0);
+  assert.equal(await page.locator('#gvCost').inputValue(),costAtApproval.id,'The invalid attempt keeps the selected record so the user can fix the date');
+  await page.fill('#gvDate',costAtApproval.date);
+  await page.click('#gvRevision button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
+  await page.unroute(referenceApproval);
+  assert.equal(approvalWrites,1,'A matching effective date can be approved even if the cost was registered later');
+  assert(await page.evaluate(({work,id,date})=>planOf(work).reference_versions.some(v=>v.status==='approved'&&v.economic_id===id&&v.approved_date===date),costAtApproval));
+  assert((await page.locator('#gvVersion').innerText()).includes('Aprobada'));await page.screenshot({path:path.join(dir,'gantt-contractual.png')});await page.evaluate(id=>gSelectRow(id),leaf);assert(await page.locator('.g-grid-row[data-row="'+leaf+'"] input[type=date]').evaluateAll(els=>els.every(el=>el.disabled)),'Approved reference dates remain disabled after selection');await page.evaluate(id=>gEdit(id),leaf);assert.equal(await page.locator('#gActivityForm').count(),0,'Approved version is protected');
   await page.selectOption('#gvKind','planned');await page.click('#gvNew');await page.fill('#gvTitle','Planificación QA V1');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Revisión planificada QA');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));await approve();assert((await page.locator('#gvVersion').innerText()).includes('V1'));
   await page.selectOption('#gvKind','updated');assert(await page.locator('.gv-contractual').count()>0);assert(await page.locator('.gv-planned').count()>0);
   await page.locator('.gv-reference-menu summary').click();
