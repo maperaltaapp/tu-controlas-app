@@ -79,11 +79,16 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   };
   const bookings=async()=>{
    if(saved||!target||typeof readActiveAssignments!=='function')return undefined;
+   let timeout;
    try{
-    const records=await readActiveAssignments(byWork(target)+'&user_id=eq.'+encodeURIComponent(owner),'id,user_id,work_id,contractor_id,activity_id,concept_id,entry_date,planned_end,unlinked_at');
+    // Suggestions are optional. A late read cannot replace a manually started draft.
+    const records=await Promise.race([
+     readActiveAssignments(byWork(target)+'&user_id=eq.'+encodeURIComponent(owner),'id,user_id,work_id,contractor_id,activity_id,concept_id,entry_date,planned_end,unlinked_at'),
+     new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),2500)})
+    ]);
     if(!Array.isArray(records)||records.some(row=>row.user_id!==owner||row.work_id!==target))return null;
     return records.filter(row=>!row.unlinked_at);
-   }catch{return null;}
+   }catch{return null;}finally{clearTimeout(timeout);}
   };
   const [rows,plans,previous,recentBookings]=await Promise.all([
    batch?readAll(reportsTable,byWork(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder):Promise.resolve(dayRows),

@@ -888,6 +888,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.locator('#daCompany0').inputValue(),'','A failed read cannot auto-select the stale company');
    assert.equal(await page.locator('#daCompany0 option').filter({hasText:/Aridos QA/}).count(),1,'Manual choice is still available');
    await page.locator('#closeTask').click();
+   await page.evaluate(({work,company})=>{
+    const previous=readAll;
+    readAll=(table,query,...args)=>table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?new Promise(resolve=>{
+     window.releasePartBookings=()=>resolve([{id:'late-company-qa',user_id:session.user.id,work_id:work,contractor_id:company,activity_id:null}]);
+    }):previous(table,query,...args);
+    window.pendingPartOpen=editDailyReport(null,work,'2026-11-19');
+   },{work:noGanttWork,company:companyId});
+   try{
+    await page.locator('#dailyManual').waitFor({timeout:5000});
+    await page.locator('#dailyManual').click();
+    await page.locator('#daName0').fill('Trabajo mientras responde la red QA');
+    await page.locator('#daNote0').fill('No reemplazar mi borrador QA');
+   }finally{await page.evaluate(async()=>{window.releasePartBookings?.();await window.pendingPartOpen;delete window.pendingPartOpen;delete window.releasePartBookings})}
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','A late suggestion must not overwrite manual entry');
+   assert.equal(await page.locator('#daName0').inputValue(),'Trabajo mientras responde la red QA');
+   assert.equal(await page.locator('#daNote0').inputValue(),'No reemplazar mi borrador QA');
+   await page.locator('#closeTask').click();
   }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved;readAll=window.qaUnplannedRead;delete window.qaUnplannedRead},unplannedAssignments)}
   console.log('PASS unplanned daily reports: suggest only one active company, count it once across resources, no quantity or automatic work, owner can clear.');
   // The same known supplier remains selectable but is only highlighted within its booking dates.
