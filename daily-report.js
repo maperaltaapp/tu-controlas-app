@@ -165,7 +165,7 @@ function openDailyBatch(){
  if(editing&&batchReports.length<2){$('dailyError').textContent='El lote tiene una sola jornada disponible. Puedes editarla en este parte.';return}
  collect();
  if(draft.activities.some(entry=>!entry.activity_name.trim())){$('dailyError').textContent='Escribe el nombre de cada actividad antes de repetir el parte.';return}
- const owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,work=draft.work_id,initialDate=draft.report_date;
+ const owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,token=request,batchDraft=draft,work=draft.work_id,initialDate=draft.report_date;
  const start=new Date(Math.max(dateMs('2000-01-01'),dateMs(initialDate)-6*86400000)).toISOString().slice(0,10);
  const occupied=new Set(DAILY_REPORTS.filter(report=>report.work_id===work).map(report=>report.report_date));
  const selected=new Set(!editing&&occupied.has(initialDate)?[]:[initialDate]),batchId=original?.batch_id||crypto.randomUUID();
@@ -173,9 +173,9 @@ function openDailyBatch(){
  const calendar=root.tcCalendarForWork?.(work);
  const dialog=dialogForm(`<form id="dailyBatchForm"><div class="top"><h2>${editing?'Editar jornadas del lote':'Partes para varios días'}</h2><button id="closeTask" aria-label="Volver al parte" class="light" type="button">✕</button></div>
  ${editing?'':`<div class="form-pair"><label>Desde<input id="dailyBatchFrom" type="date" min="2000-01-01" max="${planningToday()}" value="${start}" required></label><label>Hasta<input id="dailyBatchTo" type="date" min="2000-01-01" max="${planningToday()}" value="${initialDate}" required></label></div>`}
- <div id="dailyBatchDates" class="tc-daily-batch-dates" aria-label="Días del lote"></div><div id="dailyBatchDays"></div><div id="dailyBatchError" class="status err" role="status"></div>
+ <div id="dailyBatchDates" class="tc-daily-batch-dates" aria-label="Días del lote"></div><div id="dailyBatchDays"></div><div id="dailyBatchLinks" hidden></div><div id="dailyBatchError" class="status err" role="status"></div>
  <button id="dailyBatchSave" type="submit" class="dark">${editing?'Guardar jornadas elegidas':'Guardar lote'}</button></form>`);
- const form=$('dailyBatchForm'),save=$('dailyBatchSave'),error=$('dailyBatchError'),close=$('closeTask');
+ const form=$('dailyBatchForm'),save=$('dailyBatchSave'),error=$('dailyBatchError'),close=$('closeTask'),linkPanel=$('dailyBatchLinks');
  const previousReports=new Map(batchReports.map(row=>[row.id,row]));
  let pendingBatch=null;
  const sameActivities=(submitted,saved,exact=true)=>Array.isArray(saved)&&submitted.length===saved.length&&submitted.every((activity,i)=>{
@@ -185,7 +185,8 @@ function openDailyBatch(){
  const belongs=(row,day)=>row?.id===day.id&&row.batch_id===batchId&&row.work_id===work&&row.report_date===day.date&&row.format_version===2;
  const readDays=days=>Promise.all(days.map(day=>readAll('elite_daily_reports','id=eq.'+day.id)));
  const retryConflict='El lote guardado no coincide con este borrador. Consulta el historial antes de volver a guardar.';
- const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&$('dailyBatchForm')===form;
+ const sameDraft=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&draft===batchDraft&&draft.work_id===work;
+ const current=()=>sameDraft()&&$('dailyBatchForm')===form;
  const batchSignature=()=>JSON.stringify([$('dailyBatchFrom')?.value??null,$('dailyBatchTo')?.value??null,
   [...selected].sort().map(date=>[date,draftSignature(entries.get(date)?.activities||[])])]);
  let initialBatch;
@@ -218,6 +219,38 @@ function openDailyBatch(){
    delete row.concept_name;delete row.concept_unit;row.actual_quantity=null;
   }
  }
+ function linkCandidates(){
+  const found=new Map();
+  for(const field of form.querySelectorAll('select[data-batch-field="contractor_id"]:enabled')){
+   const row=entries.get(field.dataset.batchDate)?.activities[Number(field.dataset.batchIndex)];
+   if(row&&selected.has(field.dataset.batchDate)&&row.contractor_id===field.value&&canLinkCompany(row))found.set(field.value,CONTRACTORS.find(c=>c.id===field.value));
+  }
+  return found;
+ }
+ function refreshLinks(){
+  const found=pendingBatch?new Map():linkCandidates();
+  linkPanel.hidden=!found.size;
+  linkPanel.innerHTML=[...found.values()].map(company=>`<button type="button" class="light" data-batch-link-company="${esc(company.id)}">Vincular a obra: ${esc(company.name)}</button>`).join('');
+ }
+ linkPanel.onclick=event=>{
+  const company=event.target.closest('[data-batch-link-company]')?.dataset.batchLinkCompany;
+  if(!company||!current()||busy||pendingBatch||!linkCandidates().has(company))return;
+  const guard=()=>sameDraft()&&!busy&&!pendingBatch;
+  const scroll=dialog.scrollTop;
+  if(!root.tcConfirmGeneralCompanyLink(work,company,{guard,returnLabel:'Volver al lote',onReturn:linked=>{
+   if(!guard()||$('taskDialog'))return;
+   document.body.appendChild(dialog);dialog.showModal();
+   if(linked)for(const field of form.querySelectorAll('select[data-batch-field="contractor_id"]:enabled')){
+    if(field.value!==company)continue;
+    const row=entries.get(field.dataset.batchDate).activities[Number(field.dataset.batchIndex)];
+    field.innerHTML=companyOptions(row,field.dataset.batchDate);field.value=company;
+   }
+   refreshLinks();
+   const target=linked?save:linkPanel.querySelector('[data-batch-link-company="'+CSS.escape(company)+'"]');
+   target?.focus({preventScroll:true});dialog.scrollTop=scroll;
+   if(linked)statusMessage('Empresa vinculada. El lote sigue sin guardar.');
+  }}))error.textContent='No se pudo abrir la vinculación de la empresa.';
+ };
  function renderDays(){
   const dates=editing?[...entries.keys()].sort():weekDates($('dailyBatchFrom').value,$('dailyBatchTo').value).filter(date=>date<=planningToday());
   for(const date of selected)if(!dates.includes(date))selected.delete(date);
@@ -242,6 +275,7 @@ function openDailyBatch(){
    return `<details class="tc-daily-batch-day" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
   save.disabled=selected.size<2;
+  refreshLinks();
   if(!dates.length)error.textContent='Elige un intervalo de hasta siete días.';
  }
  function pickDates(){collectDays();error.textContent='';renderDays()}
@@ -312,7 +346,7 @@ function openDailyBatch(){
    followWork=work;closeTaskDialog();await openFollowup();
    if(epoch===sessionEpoch&&session?.user?.id===owner)statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
   }catch(failure){if(current())error.textContent=failure instanceof TypeError&&pendingBatch?'Guardado sin confirmar. Cuando vuelva la conexión, vuelve a guardar para comprobar el lote.':failure.message}
-  finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current())controls.forEach(el=>el.disabled=false)}}
+  finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current()){controls.forEach(el=>el.disabled=false);refreshLinks()}}}
  };
  renderDays();initialBatch=batchSignature();
 }
