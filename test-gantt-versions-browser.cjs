@@ -1971,6 +1971,91 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#closeTask').click();
   console.log('PASS contract continuity: Checklist resource is linked once to Gantt, retaining the original tariff and historic valuation');
 
+  // Use a named calendar from another work without copying its anchor or modifying the source.
+  const createCalendarWork=async (name,start)=>{
+   await page.evaluate(()=>openWorkForm());
+   await page.locator('#workName').fill(name);
+   await page.locator('#workStart').fill(start);
+   await page.locator('#workSave').click();
+   await page.locator('#workForm').waitFor({state:'detached'});
+   await page.waitForFunction(n=>NATIVE_WORKS.some(w=>w.name===n),name);
+   const id=await page.evaluate(n=>NATIVE_WORKS.find(w=>w.name===n).id,name);
+   await page.evaluate(work=>openPlanning(work),id);
+   await page.evaluate(()=>tcGanttAwaitReferences());
+   return id;
+  };
+  const createCalendarTask=async (work,name)=>{
+   await page.locator('button[onclick="gNew()"]').first().click();
+   await page.locator('#gvName').fill(name);
+   await page.locator('#gvNewActivity button.dark').click();
+   try{await page.locator('#gvNewActivity').waitFor({state:'detached',timeout:8000})}
+   catch(error){throw Error('Actividad para comprobar el calendario: '+await page.locator('#gvNewError').textContent(),{cause:error})}
+   return page.evaluate(({work,name})=>planOf(work).phases.find(p=>p.name===name),{work,name});
+  };
+  const planFromDB=id=>page.evaluate(async work=>(await readAll('elite_work_plans','work_id=eq.'+work))[0],id);
+  const applyCalendar=async()=>{
+   await page.locator('#wcPreview').click();
+   assert(await page.locator('#wcSave').isEnabled(),await page.locator('#wcError').textContent());
+   await page.locator('#wcSave').click();
+   try{await page.locator('#wcForm').waitFor({state:'detached',timeout:8000})}
+   catch(error){throw Error('Calendario no confirmado: '+await page.locator('#wcError').textContent(),{cause:error})}
+  };
+  const calendarSource=await createCalendarWork('Obra fuente de calendario QA','2026-11-02');
+  await createCalendarTask(calendarSource,'Inicio de la obra fuente QA');
+  const initialSourceCalendarPlan=await planFromDB(calendarSource);
+  await page.locator('#gWorkCalendar').click();
+  const reuseCalendarName='Jornada con sábado excepcional QA';
+  await page.locator('#wcCalendarName').fill(reuseCalendarName);
+  await page.locator('#wcSaveName').click();
+  await page.getByText('Nombre del calendario guardado. Las fechas no han cambiado.',{exact:true}).waitFor();
+  assert.deepEqual(await planFromDB(calendarSource),initialSourceCalendarPlan,'Naming a calendar never reschedules its plan');
+  const exceptionsForReuse=[['2026-11-07','Sábado de montaje QA',true],['2026-11-09','Cierre local QA',false]];
+  for(const [date,name,isWorking] of exceptionsForReuse){
+   await page.locator('[data-wc-day="'+date+'"]').click();
+   await page.locator('#wcName').fill(name);
+   await page.locator('#wcWorking').selectOption(String(isWorking));
+   await page.locator('#wcAdd').click();
+   assert.equal(await page.locator('[data-wc-day="'+date+'"]').getAttribute('data-working'),String(isWorking));
+  }
+  await applyCalendar();
+  const sourceForReuse=await planFromDB(calendarSource);
+  assert.equal(sourceForReuse.working_calendar.anchor,'2026-11-02');
+  assert.deepEqual(sourceForReuse.working_calendar.local_exceptions.map(e=>[e.date,e.name,e.working]),exceptionsForReuse);
+  const calendarTarget=await createCalendarWork('Obra que reutiliza calendario QA','2026-11-06');
+  const targetFirst=await createCalendarTask(calendarTarget,'Trabajo del viernes QA');
+  await page.locator('#gWorkCalendar').click();
+  assert.equal(await page.locator('#wcAnchor').inputValue(),'2026-11-06');
+  await applyCalendar();
+  const targetSecond=await createCalendarTask(calendarTarget,'Trabajo sucesor QA');
+  assert.equal(targetFirst.start,'2026-11-06');assert.equal(targetSecond.start,'2026-11-09');
+  assert.deepEqual(targetSecond.depends_on,[targetFirst.id]);
+  const beforeReuse=await planFromDB(calendarTarget);
+  const chooseCalendar=async()=>{
+   await page.locator('#gWorkCalendar').click();
+   await page.locator('#wcReuse').selectOption({label:reuseCalendarName});
+   assert.equal(await page.locator('#wcAnchor').inputValue(),'2026-11-06','Reusing working days does not copy the other work’s anchor');
+   assert(await page.locator('#wcSave').isDisabled(),'A copied calendar must be reviewed before saving');
+  };
+  await chooseCalendar();
+  await page.locator('#wcPreview').click();
+  assert.match(await page.locator('#wcImpact').innerText(),/2026-11-09[\s\S]*2026-11-07/);
+  assert.deepEqual(await planFromDB(calendarTarget),beforeReuse);
+  await page.locator('#closeTask').click();
+  assert.deepEqual(await planFromDB(calendarTarget),beforeReuse,'Opening and cancelling the preview never writes');
+  await chooseCalendar();
+  await applyCalendar();
+  const reused=await planFromDB(calendarTarget),updatedSecond=reused.phases.find(p=>p.id===targetSecond.id);
+  assert.equal(reused.working_calendar.anchor,'2026-11-06');
+  assert.deepEqual(reused.working_calendar.local_exceptions,sourceForReuse.working_calendar.local_exceptions);
+  assert.equal(reused.revision,beforeReuse.revision+1);
+  assert.deepEqual(updatedSecond.depends_on,[targetFirst.id]);
+  assert.equal(updatedSecond.start,'2026-11-07');
+  assert.equal(updatedSecond.task_id,targetSecond.task_id);
+  const syncedCalendarTask=await page.evaluate(async task=>(await readAll('elite_tasks','id=eq.'+task))[0],updatedSecond.task_id);
+  assert.equal(await page.evaluate(task=>madridDay(task.start_at),syncedCalendarTask),'2026-11-07');
+  assert.deepEqual(await planFromDB(calendarSource),sourceForReuse,'The named source calendar and its Gantt remain identical');
+  console.log('PASS named calendar reuse: preview/cancel, local exceptions, target anchor, successor and linked task, source untouched');
+
   // The contextual delete leaves files alone and runs on a disposable test work.
   const deleteName='Obra desechable de prueba QA';
   await page.evaluate(()=>openWorkForm());
