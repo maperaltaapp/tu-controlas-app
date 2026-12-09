@@ -2086,6 +2086,70 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(await planFromDB(calendarSource),sourceForReuse,'The named source calendar and its Gantt remain identical');
   console.log('PASS named calendar reuse: preview/cancel, local exceptions, target anchor, successor and linked task, source untouched');
 
+  // The Gantt compares approved versions by stable activity ID, not name or latest draft.
+  const views=await page.locator('#gvKind option').evaluateAll(options=>options.map(o=>o.value));
+  assert.deepEqual(views,['updated','contractual','planned']);
+  const comparisonRevision=async(title,renamed)=>{
+   await page.locator('#gvNew').click();
+   await page.selectOption('#gvSource','updated');
+   await page.fill('#gvTitle',title);
+   await page.fill('#gvScope','Alcance de prueba de versiones');
+   await page.fill('#gvReason','Caso de prueba de comparación');
+   await page.locator('#gvRevision button.dark').click();
+   await page.locator('#gvRevision').waitFor({state:'detached'});
+   if(renamed){
+    await page.evaluate(id=>gEdit(id),targetFirst.id);
+    await page.fill('#gaName',renamed);
+    await page.locator('#gActivityForm button.dark').click();
+    await page.locator('#gActivityForm').waitFor({state:'detached'});
+   }
+  };
+  await page.selectOption('#gvKind','contractual');
+  await comparisonRevision('Contrato original QA');await approve();
+  await comparisonRevision('Contrato primera revisión QA');await approve();
+  await comparisonRevision('Contrato vigente QA','Nombre revisado en contrato QA');await approve();
+  await comparisonRevision('Contrato aún pendiente QA');
+  await page.selectOption('#gvKind','planned');
+  await comparisonRevision('Plan interno inicial QA');await approve();
+  await comparisonRevision('Plan interno aprobado QA');await approve();
+  const protectedRevisions=(await planFromDB(calendarTarget)).reference_versions;
+  const approved=(kind,version)=>protectedRevisions.find(r=>r.kind===kind&&r.version===version&&r.status==='approved');
+  const contractV0=approved('contractual',0),contractV2=approved('contractual',2),internalV1=approved('planned',1);
+  const contractDraft=protectedRevisions.find(r=>r.kind==='contractual'&&r.version===3&&r.status==='draft');
+  assert(contractV0&&contractV2&&internalV1&&contractDraft,'All expected revision identities exist');
+  assert.equal(contractV2.phases.find(p=>p.id===targetFirst.id).name,'Nombre revisado en contrato QA');
+  await page.selectOption('#gvKind','updated');
+  await createCalendarTask(calendarTarget,'Trabajo del viernes QA');
+  const currentVersions=await planFromDB(calendarTarget),newNamesake=currentVersions.phases.find(p=>p.name===targetFirst.name&&p.id!==targetFirst.id);
+  assert(newNamesake,'A new activity deliberately shares the original display name');
+  const rowOf=id=>page.locator('.g-grid-row[data-row="'+id+'"]');
+  const originalWithReferences=rowOf(targetFirst.id);
+  const labelOf=kind=>originalWithReferences.locator('.gv-'+kind).getAttribute('title');
+  assert.match(await labelOf('contractual'),/Contractual V2 · Aprobada/);
+  assert.match(await labelOf('planned'),/Planificación V1 · Aprobada/);
+  assert.equal(await rowOf(newNamesake.id).locator('.gv-reference').count(),0,'Do not invent a correspondence from the name alone');
+  await page.locator('.gv-reference-menu summary').click();
+  const contractChoice=page.locator('[data-gv-reference="contractual"]');
+  await contractChoice.selectOption(contractV0.id);
+  assert.match(await labelOf('contractual'),/Contractual V0 · Aprobada/);
+  await contractChoice.selectOption(contractDraft.id);
+  assert.match(await labelOf('contractual'),/Contractual V3 · Borrador/);
+  await page.locator('[data-gv-toggle="planned"]').click();
+  assert.equal(await originalWithReferences.locator('.gv-planned').count(),0);
+  await page.locator('#gvCloseCompare').click();
+  assert.match(await labelOf('contractual'),/Contractual V2 · Aprobada/);
+  assert.match(await labelOf('planned'),/Planificación V1 · Aprobada/);
+  await page.locator('#gPrintButton').click();
+  await page.locator('#gpForm > button.light').click();
+  const [referencePrint]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);
+  const comparisonPDF=fs.readFileSync(await referencePrint.path(),'latin1');
+  assert(comparisonPDF.includes('/Count 1')&&comparisonPDF.includes('contractual V2')&&comparisonPDF.includes('planificada V1'));
+  assert(!comparisonPDF.includes('contractual V3'));
+  await page.locator('#closeTask').click();
+  assert.deepEqual(await planFromDB(calendarTarget),currentVersions,'Comparison and PDF never rewrite saved versions or activities');
+  assert.deepEqual(currentVersions.reference_versions,protectedRevisions,'New operational activity does not modify any version');
+  console.log('PASS three Gantt planning views: V2/V1, explicit draft, same-name activity with no reference and A3 export');
+
   // The contextual delete leaves files alone and runs on a disposable test work.
   const deleteName='Obra desechable de prueba QA';
   await page.evaluate(()=>openWorkForm());
