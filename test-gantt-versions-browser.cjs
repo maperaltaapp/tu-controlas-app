@@ -2603,6 +2603,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.deepEqual(saved.links.map(r=>r.id),[proposed.id]);
    assert.deepEqual(saved.reports,[]);assert.deepEqual(saved.ledger,[]);
    console.log('PASS optional company link from a report: shared incident review, cancel, one confirmed link after lost response and untouched report draft.');
+   // The existing Registro form can be opened from the selector without saving this report.
+   let companyWrites=0;
+   await contextualPage.route(url=>url.pathname.endsWith('/rest/v1/elite_contractors'),async route=>{
+    if(route.request().method()==='POST')companyWrites++;
+    await route.continue();
+   });
+   const registry=()=>contextualPage.selectOption('#daCompany0','__company_registry__');
+   await registry();
+   await contextualPage.locator('#contractorForm').waitFor();
+   await contextualPage.locator('#contractorName').fill('Alta cancelada desde parte QA');
+   await contextualPage.keyboard.press('Escape');
+   assert.equal(companyWrites,0);
+   assert.equal(await contextualPage.locator('#daCompany0').inputValue(),item.company,'Cancel restores the previous company as well as the draft');
+   assert.equal(await contextualPage.locator('#daNote0').inputValue(),'Nota que no se debe perder QA');
+   await registry();
+   await contextualPage.locator('#contractorName').fill('Nueva empresa desde parte QA');
+   await contextualPage.locator('#contractorPhone').fill('600123456');
+   await contextualPage.locator('#contractorForm button.dark').click();
+   await contextualPage.locator('#dailyForm').waitFor();
+   const directory=await contextualPage.evaluate(async()=>await readAll('elite_contractors'));
+   const created=directory.filter(row=>row.name==='Nueva empresa desde parte QA');
+   assert.equal(companyWrites,1);assert.equal(created.length,1);assert.equal(created[0].phone,'600123456');
+   assert.equal(await contextualPage.locator('#daCompany0').inputValue(),created[0].id);
+   assert.equal(await contextualPage.locator('#daName0').inputValue(),'Trabajo conservado QA');
+   assert.equal(await contextualPage.locator('#daPercent0').inputValue(),'18');
+   assert.equal(await contextualPage.locator('#daNote0').inputValue(),'Nota que no se debe perder QA');
+   assert(await contextualPage.locator('#dailyForm [data-link-company]').isVisible(),'Link to work remains a separate explicit choice');
+   assert.equal(writes,1,'Company registration must not add another assignment');
+   assert.deepEqual(await contextualPage.evaluate(async item=>(await readAll('elite_daily_reports','work_id=eq.'+item.work)).filter(r=>r.report_date===item.day),item),[]);
+   console.log('PASS company registration from a report opens the canonical Registro, preserves the draft and creates no work link.');
   }finally{await contextualPage.close()}
 
   const incidentPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
