@@ -1269,6 +1269,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
   await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
   console.log('PASS assignment dates: Checklist reviews overlaps before writing; cancellation preserved; same row in both tools.');
+  const termButton=()=>page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true});
+  const termsEndpoint=/\/rest\/v1\/elite_work_contractors\?/;
+  let termReads=0,termWrites=0;
+  const termsRoute=async route=>{
+   const request=route.request(),query=new URL(request.url()).searchParams;
+   if(request.method()==='PATCH'){termWrites++;return route.fallback()}
+   if(request.method()!=='GET'||query.get('id')!=='eq.'+fromProgress.id)return route.fallback();
+   assert.equal(query.get('work_id'),'eq.'+noGanttWork);
+   assert.equal(query.get('user_id'),'eq.'+fromProgress.user_id);
+   if(++termReads===1)return route.fulfill({status:503,json:{message:'Interrupción QA'}});
+   return route.fulfill({status:200,json:[{...fromProgress,unlinked_at:'2026-12-05T00:00:00Z',economic_terms:[{id:'revision-qa',mode:'unit',unit:'h',price:73.15,valid_from:'2026-12-04',note:'Revisión posterior QA',reference:''}]}]});
+  };
+  await page.route(termsEndpoint,termsRoute);
+  await termButton().click();
+  await page.getByText('No se pudieron cargar las condiciones vigentes.',{exact:false}).waitFor();
+  assert.equal(await page.locator('#tcTermsForm').count(),0,'An unavailable response must not open a stale editor');
+  await termButton().click();
+  await page.getByText('Revisiones (1)',{exact:true}).waitFor();
+  assert.match(await page.locator('[data-terms-rate=current]').innerText(),/73,15/);
+  assert.equal(await page.locator('#tcTermsForm').count(),0,'A recently retired assignment opens as history');
+  assert.equal(termReads,2);assert.equal(termWrites,0);
+  await page.unroute(termsEndpoint,termsRoute);
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await termButton().waitFor();
+  console.log('PASS contract terms retry: fresh exact assignment and owner/work scope, history if retired, no stale editor or write.');
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
   await page.fill('#tcTermsPrice','40.125');
   await page.fill('#tcTermsDate','2026-11-01');

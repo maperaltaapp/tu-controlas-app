@@ -774,13 +774,34 @@ async function openWorkCompanies(view){
    list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape([summary(row).title,summary(row).details].filter(Boolean).join(' · '))} · ${date.format(new Date(row.unlinked_at))} <button type="button" class="light" data-ec-terms="${escape(row.id)}">Contrato y tarifas</button></li>`).join('')}</ul></details>`);
   }
   list.querySelectorAll('[data-ec-assignment]').forEach(button=>button.onclick=()=>edit(button.dataset.ecAssignment));
-  list.querySelectorAll('[data-ec-terms]').forEach(button=>button.onclick=async()=>{
-   if(!current())return;button.disabled=true;
-   let splitReady=false;
-   try{const ctx=await eliteRequest('/rest/v1/rpc/tc_cost_sheet_context',{method:'POST',body:JSON.stringify({target_work:view.id})});splitReady=typeof ctx?.contracts==='string';}
-   catch{}finally{if(current())button.disabled=false}
-   if(current())root.TCCompanyTerms.open(rows.find(row=>row.id===button.dataset.ecTerms),{guard:()=>validView(view),onBack:reopen,splitReady});
-  });
+  const termsStatus=document.createElement('p');
+  termsStatus.className='status err';termsStatus.setAttribute('role','status');
+  list.append(termsStatus);
+  const buttons=[...list.querySelectorAll('[data-ec-terms]')];
+  let openingTerms=false;
+  for(const button of buttons)button.onclick=async()=>{
+   if(!current()||openingTerms)return;
+   openingTerms=true;buttons.forEach(b=>b.disabled=true);termsStatus.textContent='';
+   const id=button.dataset.ecTerms,workId=view.id,owner=view.owner;
+   try{
+    const query='work_id=eq.'+encodeURIComponent(workId)+'&id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner);
+    const [fresh,context]=await Promise.all([
+     readAll('elite_work_contractors',query),
+     eliteRequest('/rest/v1/rpc/tc_cost_sheet_context',{method:'POST',body:JSON.stringify({target_work:workId})}).catch(()=>null)
+    ]);
+    if(!current())return;
+    if(fresh.length!==1||fresh[0].id!==id||fresh[0].work_id!==workId||fresh[0].user_id!==owner){
+     termsStatus.textContent='La asignación ya no está disponible. Volvé a abrir Empresas asignadas.';
+     return;
+    }
+    // A row retired in the meantime must open as history, never as an editable rate.
+    root.TCCompanyTerms.open(fresh[0],{guard:()=>validView(view),onBack:reopen,splitReady:typeof context?.contracts==='string'});
+   }catch{
+    if(current())termsStatus.textContent='No se pudieron cargar las condiciones vigentes. Volvé a tocar Contrato y tarifas.';
+   }finally{
+    openingTerms=false;if(current())buttons.forEach(b=>b.disabled=false);
+   }
+  };
   if(add){add.disabled=false;add.onclick=()=>edit(null)}
  }catch(error){if(current()){list.textContent='No se pudieron cargar las empresas de la obra. '+error.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(current())reopen()};list.append(retry)}}
 }
