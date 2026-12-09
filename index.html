@@ -1491,7 +1491,67 @@ function editControlStage(id,key){
  const hint=key==='training'?'Enviar la acción formativa con 2 semanas de antelación al inicio.':key==='magda'?'Avisar a Magda al confirmar la entrada, al menos 1 semana antes, indicando equipos y vehículos.':'';
  dialogForm(`<form id="controlStageForm"><div class="top"><h2>${esc(CONTROL_STEPS[key])} · ${esc(c.name)}</h2><button id="closeTask" type="button" class="light">✕</button></div>${hint?`<p class="small">${hint}</p>`:''}<label>Estado<select id="controlState">${fieldOptions(CONTROL_STATES,controlState(t))}</select></label><label>Fecha límite y hora<input id="ownDue" type="datetime-local" value="${esc(localDateTime(t?.due_at))}"></label><details class="task-reminders" id="reminderSettings"><summary id="reminderSummary">🔔 Recordatorios</summary><div class="reminder-panel"><label>Primer aviso<select id="ownReminder">${fieldOptions({'':'Sin aviso','0':'Al vencimiento','60':'1 hora antes','1440':'1 día antes',custom:'Elegir fecha y hora'},t?(t.remind_at?'custom':String(t.remind_minutes??'')):'0')}</select></label><label id="customReminderRow">Fecha y hora del primer aviso<input id="ownReminderAt" type="datetime-local" value="${esc(localDateTime(t?.remind_at))}"></label><div class="reminder-extras"><label>Segundo aviso<input id="ownReminderAt2" type="datetime-local" value="${esc(localDateTime(t?.extra_remind_at?.[0]))}"></label><label>Tercer aviso<input id="ownReminderAt3" type="datetime-local" value="${esc(localDateTime(t?.extra_remind_at?.[1]))}"></label></div><p class="small">Hora del dispositivo. Requiere notificaciones activadas. Completado y No aplica detienen los avisos.</p></div></details><label>Observaciones<textarea id="controlStageNotes" maxlength="5000">${esc(t?.description||'')}</textarea></label><div id="controlFormError" class="status err" role="status"></div><button class="dark" id="controlSave">Guardar etapa</button></form>`);
  $('ownReminder').onchange=()=>{if($('ownReminder').value!=='custom')$('ownReminderAt').value='';refreshReminderSummary()};for(const field of ['ownDue','ownReminderAt','ownReminderAt2','ownReminderAt3'])$(field).oninput=refreshReminderSummary;refreshReminderSummary();
- $('controlStageForm').onsubmit=async e=>{e.preventDefault();if($('controlSave').disabled)return;$('controlSave').disabled=true;try{const state=$('controlState').value,due=$('ownDue').value,reminders=collectTaskReminders(),data={title:t?.title||prefix+c.name,category:'work',work_id:c.work_id,control_id:c.id,control_step:key,control_na:state==='na',status:state==='na'?'done':state,deleted_at:null,description:$('controlStageNotes').value,due_at:due?new Date(due).toISOString():null,stage:'Subcontratas',...reminders};if(!t)data.id=newId;const rows=await eliteRequest('/rest/v1/elite_tasks'+(t?'?id=eq.'+t.id+'&updated_at=eq.'+encodeURIComponent(t.updated_at):''),{method:t?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});if(rows?.length!==1)throw Error('La etapa cambió. Vuelve a abrirla antes de guardar.');planningWork=c.work_id;closeTaskDialog();await refreshControls();statusMessage('Etapa y recordatorios guardados.')}catch(err){if($('controlFormError'))$('controlFormError').textContent=err.message;else statusMessage(err.message,true)}finally{if($('controlSave'))$('controlSave').disabled=false}};
+ const form=$('controlStageForm'),button=$('controlSave'),owner=session?.user?.id,epoch=sessionEpoch;
+ const sameSession=()=>!!owner&&session?.user?.id===owner&&sessionEpoch===epoch;
+ const current=()=>sameSession()&&$('controlStageForm')===form;
+ const stageId=t?.id||newId;
+ const readPath=new URLSearchParams({id:'eq.'+stageId,work_id:'eq.'+c.work_id,user_id:'eq.'+owner,control_id:'eq.'+c.id,control_step:'eq.'+key}).toString();
+ const identity=row=>row?.id===stageId&&row.work_id===c.work_id&&row.user_id===owner&&row.control_id===c.id&&row.control_step===key;
+ const date=value=>value==null?null:Date.parse(value);
+ const plain=['title','category','work_id','control_id','control_step','control_na','status','description','stage','remind_minutes','deleted_at'];
+ const matches=(a,b)=>plain.every(k=>(a[k]??null)===(b[k]??null))&&
+  ['due_at','remind_at'].every(k=>date(a[k])===date(b[k]))&&
+  JSON.stringify((a.extra_remind_at||[]).map(date))===JSON.stringify((b.extra_remind_at||[]).map(date));
+ const changed=()=>Error('La etapa cambió. Vuelve a abrirla antes de guardar.');
+ let pending=null;
+ async function check(requested){
+  let rows;
+  try{rows=await readAll('elite_tasks',readPath)}
+  catch{throw Error('No se pudo confirmar la etapa. Reintenta para comprobarla antes de guardar.')}
+  if(!current())return false;
+  if(!Array.isArray(rows))throw Error('No se pudo confirmar la etapa. Reintenta.');
+  if(!rows.length&&!t)return null;
+  if(rows.length!==1||!identity(rows[0])||!rows[0].updated_at)throw changed();
+  const row=rows[0];
+  if(t&&row.updated_at===t.updated_at)return null;
+  if(!matches(row,requested))throw changed();
+  return row;
+ }
+ form.onsubmit=async e=>{
+  e.preventDefault();if(!current()||button.disabled)return;
+  button.disabled=true;
+  const fields=[...form.querySelectorAll('input,select,textarea')].filter(field=>!field.disabled);
+  for(const field of fields)field.disabled=true;
+  try{
+   const state=$('controlState').value,due=$('ownDue').value,reminders=collectTaskReminders();
+   const data={title:t?.title||prefix+c.name,category:'work',work_id:c.work_id,control_id:c.id,control_step:key,control_na:state==='na',status:state==='na'?'done':state,deleted_at:null,description:$('controlStageNotes').value,due_at:due?new Date(due).toISOString():null,stage:'Subcontratas',...reminders};
+   if(!t)data.id=newId;
+   let saved=pending?await check(pending):null;
+   if(!current())return;
+   if(saved&&!matches(data,pending))throw Error('Se guardó el cambio anterior. Vuelve a abrir la etapa antes de guardar otros cambios.');
+   if(!saved){
+    pending=data;
+    try{
+     const rows=await eliteRequest('/rest/v1/elite_tasks'+(t?'?id=eq.'+stageId+'&updated_at=eq.'+encodeURIComponent(t.updated_at):''),{method:t?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});
+     if(!current())return;
+     if(rows?.length!==1||!identity(rows[0])||!matches(rows[0],data))throw changed();
+     saved=rows[0];
+    }catch(error){
+     if(!current())return;
+     if(error?.status!=null&&error.status<500&&error.status!==408&&error.status!==409){pending=null;throw error}
+     saved=await check(data);
+     if(!current())return;
+     if(!saved)throw error;
+    }
+   }
+   OWN_TASKS=OWN_TASKS.filter(row=>row.id!==saved.id).concat(saved);
+   planningWork=c.work_id;closeTaskDialog();
+   try{await refreshControls()}
+   catch{if(sameSession())statusMessage('Etapa guardada. No se pudo actualizar la lista.',true);return}
+   if(sameSession())statusMessage('Etapa y recordatorios guardados.');
+  }catch(err){if(current())form.querySelector('#controlFormError').textContent=err.message}
+  finally{if(current()){button.disabled=false;for(const field of fields)field.disabled=false}}
+ };
 }
 
 let DAILY_REPORTS=[],followWork='',followRange='30',followHistory=false,followDraft=null,followBusy=false;

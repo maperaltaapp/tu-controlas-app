@@ -101,6 +101,40 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  await assert.rejects(ctx.unlinkWorkAssignment(provider),/asignación cambió/);
  assert.equal(withdrawalWrites,3);
 
+ // The server can save a new checklist stage before the client loses its reply.
+ let savedStage,stageWrites=0,stageReads=0;
+ const originalRefresh=ctx.refreshControls;
+ ctx.refreshControls=async()=>{};
+ ctx.eliteRequest=async (path,options)=>{
+  assert.equal(path,'/rest/v1/elite_tasks');assert.equal(options.method,'POST');stageWrites++;
+  if(savedStage)throw Error('Esta etapa ya se guardó QA');
+  savedStage={...JSON.parse(options.body),user_id:'A',updated_at:'stage-r1'};
+  throw Error('Se perdió la respuesta de etapa QA');
+ };
+ ctx.readAll=async (table,query)=>{
+  assert.equal(table,'elite_tasks');stageReads++;
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(query)),{id:'eq.'+savedStage.id,work_id:'eq.'+id,user_id:'eq.A',control_id:'eq.'+item,control_step:'eq.documents'});
+  if(stageReads===1)throw Error('No se pudo leer la etapa QA');
+  return [savedStage];
+ };
+ run(`editControlStage('${item}','documents')`);
+ get('controlState').value='doing';get('controlStageNotes').value='Contrato recibido QA';
+ get('ownDue').value='2031-12-10T12:00';get('ownReminder').value='60';
+ get('ownReminderAt2').value='2031-12-09T12:00';
+ await get('controlStageForm').onsubmit({preventDefault(){}});
+ assert.equal(stageWrites,1);assert.equal(get('controlStageNotes').value,'Contrato recibido QA');
+ get('controlStageNotes').value='Este cambio todavía no se guardó';
+ await get('controlStageForm').onsubmit({preventDefault(){}});
+ assert.equal(stageWrites,1);assert.match(get('controlFormError').textContent,/Se guardó el cambio anterior/);
+ assert.equal(get('controlStageNotes').value,'Este cambio todavía no se guardó');
+ get('controlStageNotes').value='Contrato recibido QA';
+ await get('controlStageForm').onsubmit({preventDefault(){}});
+ assert.equal(stageWrites,1,'The confirmed task should not be posted twice');
+ assert.equal(stageReads,3);assert.equal(savedStage.status,'doing');
+ assert.equal(savedStage.remind_minutes,60);assert.equal(savedStage.extra_remind_at.length,1);
+ assert.equal(get('controlStageForm'),null);
+ ctx.refreshControls=originalRefresh;
+
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
