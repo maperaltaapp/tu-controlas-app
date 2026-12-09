@@ -1008,11 +1008,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
   assert.equal(await progressByDay.first().inputValue(),'15');
   assert.equal(await progressByDay.last().inputValue(),'30');
+  let releaseLotHistory,lotHistoryStarted,lotHistoryContinued;
+  const lotHistoryGate=new Promise(resolve=>{releaseLotHistory=resolve});
+  const waitLotHistory=new Promise(resolve=>{lotHistoryStarted=resolve});
+  const continuedLotHistory=new Promise(resolve=>{lotHistoryContinued=resolve});
+  const lotHistoryRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+noGanttWork&&url.searchParams.get('order')==='report_date.desc,id.asc';
+  await page.route(lotHistoryRoute,async route=>{lotHistoryStarted();await lotHistoryGate;try{await route.continue()}finally{lotHistoryContinued()}},{times:1});
   await page.locator('#dailyBatchSave').click();
   try{await page.locator('#dailyBatchForm').waitFor({state:'detached',timeout:4500});}
   catch(error){throw Error('Lote confirmado sin respuesta: '+await page.locator('#dailyBatchError').textContent(),{cause:error})}
   assert.equal(batchCreates,1,'Confirmed create never sends a second write');
-  await page.unroute(batchCreateRoute);
   const lot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
   assert.equal(lot.length,2);
   assert.equal(new Set(lot.map(row=>row.batch_id)).size,1);
@@ -1025,7 +1030,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(withMachine.activities[0].actual_quantity,2.5);
   assert.equal(lot.find(row=>row.id!==withMachine.id).activities[0].contractor_id,undefined);
 
-  await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
+  try{
+   await waitLotHistory;
+   await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
+   await page.locator('#dailyForm').waitFor({timeout:3000});
+   assert.equal(await page.locator('#daPercent0').inputValue(),String(lot[0].activities[0].progress_pct));
+  }finally{releaseLotHistory();await continuedLotHistory;await page.unroute(batchCreateRoute);}
+  await page.locator('#reportResults').waitFor({state:'attached'});
   await page.getByRole('button',{name:'Editar jornadas del lote',exact:true}).click();
   await page.locator('[data-batch-date-button][aria-pressed=false]').click();
   const workersByDay=page.locator('[data-batch-field=workers]');
