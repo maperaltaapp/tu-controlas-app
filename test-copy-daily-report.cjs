@@ -15,11 +15,19 @@ const company={id:'company',name:'Empresa actual',catalog:[{id:'pump',name:'Bomb
 const source={id:'source',work_id:W,report_date:'2026-11-09',format_version:2,activities:[{activity_id:'leaf',activity_name:'Nombre antiguo',progress_pct:80,workers:4,machines:2,observations:'Observación vieja',contractor_id:'company',contractor_name:'Nombre viejo',concept_id:'pump',concept_name:'Recurso viejo',concept_unit:'h',actual_quantity:8},{activity_id:'removed',activity_name:'Actividad retirada',progress_pct:20,contractor_id:'archived',concept_id:'old'}]};
 const plan={work_id:W,phases:[{id:'leaf',name:'Actividad actual',start:'2026-11-01',end:'2026-11-12',observations:[{date:'2026-11-09',percent:80}]}]};
 let reports=[source,{...source,id:'foreign',work_id:'other',report_date:'2026-11-10'},{...source,id:'future',report_date:'2026-11-12'},{...source,id:'legacy',report_date:'2026-11-10',format_version:1}],calls=0;
-ctx.readAll=async table=>table==='elite_daily_reports'?reports:[plan];ctx.eliteRequest=async()=>{calls++;throw Error('No debe escribir')};
+ctx.readAll=async table=>table==='elite_daily_reports'?reports:[plan];
+const priorReads=[];
+ctx.eliteRequest=async(url,options)=>{
+ if(options?.method==='POST'){calls++;throw Error('No debe escribir')}
+ const q=new URL(url,'http://qa.invalid').searchParams;priorReads.push(q);
+ const day=q.get('report_date').slice(3);
+ return reports.filter(r=>r.work_id===W&&r.report_date<day&&r.format_version===2&&r.activities.length).sort((a,b)=>b.report_date.localeCompare(a.report_date)).slice(0,1);
+};
 run(`session={access_token:'A',user:{id:'${A}'}};sessionEpoch++;nativeReady=true;NATIVE_WORKS=[{id:'${W}',name:'Obra QA'}];CONTRACTORS=[];WORK_CONTRACTORS=[];`);ctx.CONTRACTORS_INPUT=[company];run('CONTRACTORS=CONTRACTORS_INPUT');
 const click=()=>get('dailyCopyLast').onclick();
 (async()=>{
  await run(`editDailyReport(null,'${W}','2026-11-11')`);
+ assert.equal(priorReads[0].get('limit'),'1');assert.equal(priorReads[0].get('report_date'),'lt.2026-11-11');
  const first=run('followDraft.id');assert(get('dailyCopyLast').textContent.includes('09/11/2026'),'Only the last earlier structured report of this work is offered');
  click();const rows=JSON.parse(run('JSON.stringify(followDraft.activities)'));
  assert.equal(run('followDraft.id'),first);assert.equal(rows[0].activity_name,'Actividad actual');assert.equal(rows[0].progress_pct,'');assert.equal(rows[0].workers,0);assert.equal(rows[0].machines,0);assert.equal(rows[0].observations,'');assert.equal(rows[0].actual_quantity,null);assert.equal(rows[0].concept_name,'Bomba actual');assert.equal(rows[1].activity_id,null);assert.equal(rows[1].contractor_id,undefined);assert.equal(source.activities[0].actual_quantity,8);assert.equal(calls,0);
