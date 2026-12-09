@@ -95,10 +95,17 @@ function companyOptions(activity,date){
  const known=active.some(([,companies])=>companies.some(company=>company.id===selected));
  return `<option value="">Sin empresa indicada</option>${active.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.id===selected&&activity.contractor_name?activity.contractor_name:company.name)}</option>`).join('')}</optgroup>`).join('')}${selected&&!known?`<option value="${esc(selected)}" selected>${esc(activity.contractor_name||'Empresa histórica')}</option>`:''}`;
 }
+function canLinkCompany(activity){
+ const id=activity.contractor_id,work=draft.work_id,owner=session?.user?.id;
+ if(!id||!work||!owner||typeof CONTRACTORS==='undefined'||typeof WORK_CONTRACTORS==='undefined'||!root.tcConfirmGeneralCompanyLink)return false;
+ return NATIVE_WORKS.some(w=>w.id===work&&w.user_id===owner&&!w.archived_at)&&
+  CONTRACTORS.some(c=>c.id===id&&c.user_id===owner&&!c.archived_at)&&
+  !WORK_CONTRACTORS.some(a=>a.work_id===work&&a.contractor_id===id&&!a.unlinked_at);
+}
 function companyField(activity,index,locked){
  if(locked)return activity.contractor_name?`<p class="small">Empresa ejecutora: ${esc(activity.contractor_name)}</p>`:'';
  const options=companyOptions(activity,draft.report_date);
- return options?`<label>Empresa ejecutora<select id="daCompany${index}">${options}</select></label>`:'';
+ return options?`<label>Empresa ejecutora<select id="daCompany${index}">${options}</select></label>${canLinkCompany(activity)?`<button type="button" class="light" data-link-company="${index}">Vincular a obra</button>`:''}`:'';
 }
 const storedLabels=new Set(['contractor_name','concept_name','concept_unit']);
 function resourceOptions(row,date=draft.report_date){
@@ -342,6 +349,20 @@ renderFollowEditor=function(){
  if(NATIVE_WORKS.find(w=>w.id===draft.work_id)?.archived_at){form.querySelectorAll('input,select,textarea,button:not(#closeTask):not(#dailyHistory)').forEach(el=>el.disabled=true);$('dailyError').textContent='Obra archivada: parte disponible para consulta.';}
  form.onsubmit=saveDailyReport;
  for(const field of form.querySelectorAll('select[id^=daCompany],select[id^=daConcept]'))field.onchange=()=>{collect();renderFollowEditor();$(field.id)?.focus()};
+ form.querySelectorAll('[data-link-company]').forEach(button=>button.onclick=()=>{
+  if(!current()||busy)return;
+  collect();
+  const index=Number(button.dataset.linkCompany),row=draft.activities[index];
+  if(!row||!canLinkCompany(row)){renderFollowEditor();return}
+  const originalDraft=draft,work=draft.work_id,company=row.contractor_id;
+  const guard=()=>session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&draft===originalDraft&&draft.work_id===work&&!busy;
+  if(!root.tcConfirmGeneralCompanyLink(work,company,{guard,onReturn:linked=>{
+   if(!guard())return;
+   renderFollowEditor();
+   $('daCompany'+index)?.focus();
+   if(linked)statusMessage('Empresa vinculada. El parte sigue sin guardar.');
+  }}))$('dailyError').textContent='No se pudo abrir la vinculación de la empresa.';
+ });
  if($('dailyBatch'))$('dailyBatch').onclick=openDailyBatch;
  const add=$('dailyAdd'),activity=$('dailyActivity'),action=$('dailyActivityAction');
  if(add&&activity){
