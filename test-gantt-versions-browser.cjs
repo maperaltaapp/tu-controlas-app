@@ -2304,6 +2304,40 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(csv.trim().split('\r\n').length,4,'General row and separate resource rows');
    assert.deepEqual(await historicalPage.evaluate(async id=>(await readAll('elite_daily_reports','id=eq.'+id))[0],historical.id),historical);
    console.log('PASS previous-format reports: legacy labor, equipment, units and duration visible and exported, unchanged in PostgreSQL.');
+   const dateAt=i=>new Date(Date.parse('2026-01-01T00:00:00Z')+i*86400000).toISOString().slice(0,10);
+   const archive=Array.from({length:124},(_,i)=>({id:'synthetic-'+(i+1),work_id:historical.work_id,user_id:historical.user_id,report_date:dateAt(i),notes:'Jornada ficticia '+(i+1),activities:[]}));
+   archive.push(historical);
+   await historicalPage.route(url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&!url.searchParams.has('id'),route=>route.fulfill({json:archive}));
+   await historicalPage.evaluate(()=>openFollowup());
+   const search=historicalPage.locator('#reportSearch'),rows=historicalPage.locator('[data-report-id]'),info=historicalPage.locator('#followError'),pager=historicalPage.locator('#reportPages');
+   await search.fill('');
+   assert.equal(await rows.count(),50);
+   assert.equal(await info.innerText(),'1–50 de 125 partes');
+   await pager.getByRole('button',{name:'Siguientes'}).click();
+   assert.equal(await rows.count(),50);
+   assert.equal(await info.innerText(),'51–100 de 125 partes');
+   await pager.getByRole('button',{name:'Siguientes'}).click();
+   assert.equal(await rows.count(),25);
+   assert.equal(await info.innerText(),'101–125 de 125 partes');
+   assert.equal(await rows.last().getAttribute('data-report-id'),historical.id);
+   assert(await pager.getByRole('button',{name:'Siguientes'}).isDisabled());
+   await historicalPage.evaluate(()=>openFollowup());
+   assert.equal(await info.innerText(),'101–125 de 125 partes','Refresh retains the same active page');
+   const full=historicalPage.waitForEvent('download');await historicalPage.getByRole('button',{name:'Descargar CSV',exact:true}).click();
+   const all=fs.readFileSync(await (await full).path(),'utf8');
+   assert(all.includes('Jornada ficticia 124')&&all.includes('Cimentación antigua QA'));
+   assert.equal(all.trim().split('\r\n').length,128,'CSV includes all filtered rows, not just page');
+   await pager.getByRole('button',{name:'Anteriores'}).click();
+   assert.equal(await info.innerText(),'51–100 de 125 partes');
+   await search.fill('ferrallistas anteriores');
+   assert.equal(await rows.count(),1);
+   assert.equal(await rows.first().getAttribute('data-report-id'),historical.id);
+   assert(await pager.isHidden());
+   await search.fill('');
+   assert.equal(await info.innerText(),'1–50 de 125 partes','Changing text resets the page');
+   assert.equal(await rows.count(),50);
+   console.log('PASS report pagination: 125 results, bounded DOM, stable refresh, cross-page search and complete CSV.');
+
   }finally{await historicalPage.close()}
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
