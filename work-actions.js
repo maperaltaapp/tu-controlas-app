@@ -408,6 +408,65 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
   return {ok:true,review:result.fingerprint?result:null};
  };
 };
+// A general link selected from a report is its own explicit operation.
+async function generalLinkId(owner,work,company,previous){
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['tc-general-link-v1',owner,work,company,previous.slice().sort()]))));
+ bytes[6]=(bytes[6]&15)|128;bytes[8]=(bytes[8]&63)|128;
+ const hex=[...bytes.slice(0,16)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+root.tcConfirmGeneralCompanyLink=function(workId,companyId,{guard=()=>true,onReturn=()=>{}}={}){
+ const owner=session?.user?.id,epoch=sessionEpoch;
+ const work=NATIVE_WORKS.find(w=>w.id===workId&&w.user_id===owner&&!w.archived_at);
+ const company=CONTRACTORS.find(c=>c.id===companyId&&c.user_id===owner&&!c.archived_at);
+ if(!owner||!work||!company||!guard())return false;
+ const dialog=dialogForm(`<form id="tcGeneralCompanyLink"><div class="top"><h2>Vincular empresa a obra</h2><button id="closeTask" type="button" class="light">Volver al parte</button></div><p>${esc(company.name)} · ${esc(work.name)}</p><label hidden><input type="hidden" id="tcGeneralCompany" value="${esc(company.id)}"></label><p class="status err" role="status" id="tcGeneralLinkError"></p><button class="dark" type="submit" id="tcGeneralLinkSave">Vincular a obra</button></form>`);
+ const form=dialog.querySelector('form'),save=form.querySelector('#tcGeneralLinkSave'),error=form.querySelector('#tcGeneralLinkError');
+ const live=()=>guard()&&owner===session?.user?.id&&epoch===sessionEpoch&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
+ const leave=()=>{if(live()&&!save.disabled){closeTaskDialog();onReturn()}};
+ dialog.querySelector('#closeTask').onclick=leave;
+ dialog.addEventListener('cancel',e=>{e.preventDefault();e.stopImmediatePropagation();leave()},true);
+ const key='work_id=eq.'+encodeURIComponent(work.id)+'&contractor_id=eq.'+encodeURIComponent(company.id);
+ const scopeRow=r=>r?.user_id===owner&&r.work_id===work.id&&r.contractor_id===company.id;
+ const remember=row=>{
+  if(live()&&scopeRow(row)&&!row.unlinked_at)
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(r=>r.id!==row.id).concat(row);
+ };
+ const review=root.tcCompanyAssignmentNotice(form.querySelector('#tcGeneralCompany'),null,{target:()=>JSON.stringify([work.id,null,null,null,null,null]),resource:()=>({work:work.id})});
+ const saver=root.tcNewAssignmentSaver({
+  current:live,onConfirmed:remember,
+  read:async data=>{
+   const rows=await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(data.id)+'&'+key);
+   if(rows.some(r=>!scopeRow(r)))throw Error('No se pudo confirmar la empresa vinculada.');
+   return rows;
+  },
+  write:async data=>{
+   const checked=await review();
+   if(!checked.ok||!live())return false;
+   const rows=await eliteRequest('/rest/v1/elite_work_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...data,incident_review:checked.review})});
+   if(!Array.isArray(rows)||rows.length!==1||!scopeRow(rows[0])||rows[0].unlinked_at)throw Error('No se pudo confirmar la empresa vinculada.');
+   return rows;
+  }
+ });
+ form.onsubmit=async e=>{
+  e.preventDefault();if(!live()||save.disabled)return;
+  save.disabled=true;error.textContent='';
+  try{
+   const rows=await readAll('elite_work_contractors',key);
+   if(!live())return;
+   if(rows.some(r=>!scopeRow(r)))throw Error('No se pudo comprobar el vínculo de esta empresa.');
+   const existing=rows.find(r=>!r.unlinked_at);
+   if(existing)remember(existing);
+   else{
+    const id=await generalLinkId(owner,work.id,company.id,rows.map(r=>r.id));
+    if(!live()||!await saver({id,work_id:work.id,contractor_id:company.id,name:company.name,scope:company.trade||'',kind:company.kind,notes:'',entry_date:null,planned_end:null,activity_id:null,concept_id:null,planned_quantity:null}))return;
+   }
+   if(live()){closeTaskDialog();onReturn(true)}
+  }catch(e){if(live())error.textContent=e.message}
+  finally{if(live())save.disabled=false}
+ };
+ return true;
+};
 root.tcCreateCompany=function(workId){openContractorDirectory(workId);editContractor()};
 const oldCollect=collectFollowRows;collectFollowRows=function(kind,...args){return kind==='incidents'?structuredClone(followDraft.incidents||[]):oldCollect(kind,...args)};
 const oldEditor=renderFollowEditor;renderFollowEditor=function(...args){oldEditor(...args);const form=$('dailyForm');if(!form)return;const section=[...form.querySelectorAll('.task-form-section')].find(s=>s.querySelector('h3')?.textContent==='Incidencias');section?.remove()};

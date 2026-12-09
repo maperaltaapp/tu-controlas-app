@@ -2435,6 +2435,57 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   }finally{await historicalPage.close()}
 
+  const contextualPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await contextualPage.goto('http://127.0.0.1:'+port);
+   await contextualPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const item=await contextualPage.evaluate(async()=>{
+    const work=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA'),company='22222222-3333-4444-8555-666666666602';
+    await eliteRequest('/rest/v1/elite_contractors',{method:'POST',body:JSON.stringify({id:company,name:'Empresa de parte QA',kind:'subcontractor',capacity:1})});
+    CONTRACTORS=CONTRACTORS.concat(await readAll('elite_contractors','id=eq.'+company));
+    await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({id:crypto.randomUUID(),contractor_id:company,incident_date:'2021-06-08',severity:'warning',status:'open',description:'Revisar condiciones QA',followup:''})});
+    const day='2021-06-09';await editDailyReport(null,work.id,day);
+    return {work:work.id,company,day};
+   });
+   await contextualPage.locator('#dailyManual').click();
+   await contextualPage.locator('#daName0').fill('Trabajo conservado QA');
+   await contextualPage.locator('#daPercent0').fill('18');
+   await contextualPage.locator('#daNote0').fill('Nota que no se debe perder QA');
+   await contextualPage.selectOption('#daCompany0',item.company);
+   const open=()=>contextualPage.locator('#dailyForm [data-link-company]').click();
+   const form=contextualPage.locator('#tcGeneralCompanyLink');
+   const linkRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+   let writes=0,proposed;
+   await contextualPage.route(linkRoute,async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    writes++;proposed=route.request().postDataJSON();
+    const response=await route.fetch();assert(response.ok(),await response.text());await route.abort('failed');
+   });
+   await open();await form.waitFor();
+   await form.getByText('Revisar condiciones QA',{exact:false}).waitFor();
+   await contextualPage.keyboard.press('Escape');
+   assert.equal(await contextualPage.locator('#daNote0').inputValue(),'Nota que no se debe perder QA');
+   assert.equal(writes,0,'Cancel does not create a link');
+   await open();await form.getByText('Incidencias detectadas',{exact:false}).waitFor();
+   await form.getByRole('button',{name:'Vincular a obra',exact:true}).click();
+   await contextualPage.locator('#dailyForm').waitFor();
+   assert.equal(writes,1);
+   assert.equal(proposed.activity_id,null);assert.equal(proposed.concept_id,null);assert.equal(proposed.entry_date,null);
+   assert(proposed.incident_review?.fingerprint);
+   assert.equal(await contextualPage.locator('#daName0').inputValue(),'Trabajo conservado QA');
+   assert.equal(await contextualPage.locator('#daNote0').inputValue(),'Nota que no se debe perder QA');
+   assert.equal(await contextualPage.locator('#daCompany0').inputValue(),item.company);
+   assert.equal(await contextualPage.locator('#daPercent0').inputValue(),'18');
+   assert.equal(await contextualPage.locator('#dailyForm [data-link-company]').count(),0);
+   const saved=await contextualPage.evaluate(async item=>{
+    const [links,reports,ledger]=await Promise.all([readAll('elite_work_contractors','work_id=eq.'+item.work+'&contractor_id=eq.'+item.company),readAll('elite_daily_reports','work_id=eq.'+item.work),readAll('elite_work_economic_entries','work_id=eq.'+item.work)]);
+    return {links,reports:reports.filter(r=>r.report_date===item.day),ledger:ledger.filter(r=>r.entry_date===item.day)};
+   },item);
+   assert.deepEqual(saved.links.map(r=>r.id),[proposed.id]);
+   assert.deepEqual(saved.reports,[]);assert.deepEqual(saved.ledger,[]);
+   console.log('PASS optional company link from a report: shared incident review, cancel, one confirmed link after lost response and untouched report draft.');
+  }finally{await contextualPage.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
