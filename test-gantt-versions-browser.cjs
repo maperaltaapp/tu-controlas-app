@@ -970,6 +970,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(editedLot[1].activities[0].contractor_id,undefined);
 
   console.log('PASS batch retry: original draft preserved, known create and edit verified without a repeated write, changed draft protected.');
+  const dayReads=[],dayReadRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+noGanttWork;
+  await page.route(dayReadRoute,async route=>{
+   const url=new URL(route.request().url()),response=await route.fetch();
+   dayReads.push([url.searchParams.get('report_date'),url.searchParams.get('batch_id'),(await response.json()).length]);
+   await route.fulfill({response});
+  });
+  try{
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:editedLot[0].report_date});
+   await page.locator('#dailyForm').waitFor();
+   assert.equal(await page.locator('#daWorkers0').inputValue(),'4');
+   await page.locator('#dailyBatch').click();
+   await page.locator('#dailyBatchForm').waitFor();
+   assert.deepEqual(await page.locator('[data-batch-date-button]').evaluateAll(nodes=>nodes.map(el=>el.dataset.batchDateButton)),editedLot.map(row=>row.report_date));
+   assert.deepEqual(dayReads,[['eq.'+editedLot[0].report_date,null,1],[null,'eq.'+editedLot[0].batch_id,2]]);
+   await page.locator('#closeTask').click();await page.locator('#closeTask').click();
+  }finally{await page.unroute(dayReadRoute)}
+  assert.deepEqual(await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork),editedLot);
+  console.log('PASS opening a saved work day retrieves one report and just its own batch, with editing and previous dates intact.');
+
   const copyDay=new Date(Date.parse(editedLot[0].report_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:copyDay});
   await page.locator('#dailyCopyLast').click();

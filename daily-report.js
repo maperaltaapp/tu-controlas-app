@@ -49,27 +49,33 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
  const loading=$('dailyLoading'),current=()=>!!owner&&!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&nav===navigation&&token===request&&$('dailyLoading')===loading;
  try{
   const chosen=workId??followWork??'';
-  const baseOrder='order=report_date.desc,id.asc';
-  let reports=id?await readAll('elite_daily_reports','id=eq.'+encodeURIComponent(id)):chosen?await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(chosen)+'&'+baseOrder):[];
+  const baseOrder='order=report_date.desc,id.asc',reportsTable='elite_daily_reports';
+  const byWork=work=>'work_id=eq.'+encodeURIComponent(work);
+  const readPlan=work=>work?readAll('elite_work_plans',byWork(work)):Promise.resolve([]);
+  // When entering by work/date, a saved part needs no download of the work history.
+  // Read its plan in parallel; the full history is still used for new batches and Copy last.
+  const [dayRows,knownPlans]=id?[await readAll(reportsTable,'id=eq.'+encodeURIComponent(id)),null]:
+   chosen?await Promise.all([readAll(reportsTable,byWork(chosen)+'&report_date=eq.'+encodeURIComponent(day)),readPlan(chosen)]):[[],[]];
   if(!current())return;
-  let saved=id?reports.find(r=>r.id===id):reports.find(r=>r.work_id===chosen&&r.report_date===day);
+  let saved=id?dayRows.find(r=>r.id===id):dayRows.find(r=>r.work_id===chosen&&r.report_date===day);
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
-  const target=saved?.work_id??chosen;
-  if(id&&saved.batch_id){
-   const batch=saved.batch_id;
-   const linked=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder);
-   if(!current())return;
-   reports=linked.filter(row=>row.work_id===target&&row.batch_id===batch);
-   saved=reports.find(row=>row.id===id);
-   if(!saved)throw Error('El lote cambió. Vuelve a abrir el parte.');
-  }
-  const plans=target?await readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(target)):[];if(!current())return;
-  if(id&&saved.batch_id){
-   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==id&&(row.work_id!==target||row.batch_id!==saved.batch_id)).concat(reports);
-  }else if(id){
-   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==id).concat(saved);
+  const target=saved?.work_id??chosen,batch=saved?.batch_id,reportId=saved?.id;
+  const [rows,plans]=await Promise.all([
+   batch?readAll(reportsTable,byWork(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder):
+    !saved&&target?readAll(reportsTable,byWork(target)+'&'+baseOrder):Promise.resolve(dayRows),
+   knownPlans??readPlan(target)
+  ]);
+  if(!current())return;
+  const reports=batch?rows.filter(row=>row.work_id===target&&row.batch_id===batch):rows.filter(row=>row.work_id===target);
+  if(batch){saved=reports.find(row=>row.id===reportId);if(!saved)throw Error('El lote cambió. Vuelve a abrir el parte.');}
+  // A part may have been published while the new-day history was being retrieved.
+  if(!saved)saved=reports.find(row=>row.report_date===day);
+  if(batch){
+   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==reportId&&(row.work_id!==target||row.batch_id!==batch)).concat(reports);
+  }else if(saved&&dayRows.some(row=>row.id===saved.id)){
+   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==saved.id).concat(saved);
   }else if(target){
-   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.work_id!==target).concat(reports.filter(row=>row.work_id===target));
+   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.work_id!==target).concat(reports);
   }
   original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
