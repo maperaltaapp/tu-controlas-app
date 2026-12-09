@@ -14,14 +14,27 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
 (async()=>{
  await mount();assert(find('form'));assert.equal(find('[data-sheet-save]').textContent,'Guardar');assert.equal(find('[data-sheet-total="offer"]').textContent,'');fill();assert.match(find('[data-sheet-remaining]').textContent,/35.500/);
  await find('form').onsubmit({preventDefault(){}});assert.equal(calls.length,1);assert.equal(success,1);assert.equal(calls[0].sheet_input.manual_actual,63500);assert.equal(calls[0].sheet_input.rows[0].updated,99000);assert.equal(busy.join(','),'true,false');assert.deepEqual(Object.keys(calls[0]).sort(),['cutoff','expected_context','operation_id','sheet_input','target_work']);
- // A response can disappear AFTER the server committed. A retry uses the same ID.
- const original=ctx.eliteRequest;await mount();fill();let lost=true;ctx.eliteRequest=async(path,options)=>{const result=await original(path,options);if(path.endsWith('/tc_save_cost_sheet')&&lost){lost=false;throw Error('Conexión interrumpida')}return result};
- await find('form').onsubmit({preventDefault(){}});assert.match(find('[data-sheet-status]').textContent,/interrumpida/);const prior=calls.at(-1).operation_id;await find('form').onsubmit({preventDefault(){}});assert.equal(calls.at(-1).operation_id,prior);assert.equal(success,2);
+ // A response can disappear after commit. Confirm by the original ID, without a repeated write.
+ const original=ctx.eliteRequest,reads=ctx.readAll;
+ const lostReply=async(path,options)=>{const result=await original(path,options);if(path.endsWith('/tc_save_cost_sheet'))throw Object.assign(Error('Conexión interrumpida'),{status:503});return result};
+ await mount();fill();ctx.eliteRequest=lostReply;
+ const beforeInterruption=calls.length;
+ await find('form').onsubmit({preventDefault(){}});assert.equal(calls.length,beforeInterruption+1);assert.equal(success,2);
+ // If confirmation is unavailable, the next click must read before writing again.
+ await mount();fill();let canRead=false;ctx.readAll=async(table,query)=>{if(query.startsWith('id=')&&!canRead)throw Error('Sin red');return reads(table,query)};
+ const beforeDoubleLoss=calls.length;
+ await find('form').onsubmit({preventDefault(){}});assert.match(find('[data-sheet-status]').textContent,/Se conserva|se conserva/);
+ await find('form').onsubmit({preventDefault(){}});assert.equal(calls.length,beforeDoubleLoss+1);
+ canRead=true;type('[data-sheet-column="updated"]','100000');
+ await find('form').onsubmit({preventDefault(){}});assert.match(find('[data-sheet-status]').textContent,/anterior se guardó/);assert.equal(calls.length,beforeDoubleLoss+1);
+ type('[data-sheet-column="updated"]','99000');
+ await find('form').onsubmit({preventDefault(){}});assert.equal(calls.length,beforeDoubleLoss+1);assert.equal(success,3);
+ ctx.readAll=reads;ctx.eliteRequest=original;
  await mount();fill();find('[data-sheet-date]').value='2026-11-23';find('[data-sheet-date]').onchange({target:find('[data-sheet-date]')});assert.equal(find('[data-sheet-actual]').value,'','Changing cut does not silently reuse the old manual accumulated total');
  await mount();fill();const old=find('form');valid=false;const count=calls.length;await old.onsubmit({preventDefault(){}});assert.equal(calls.length,count);valid=true;
  // A late save from the previous account cannot update the new screen.
  await mount();fill();let release;ctx.eliteRequest=async(path,options)=>path.endsWith('/tc_save_cost_sheet')?new Promise(r=>release=()=>original(path,options).then(r)):context;
- const saving=find('form').onsubmit({preventDefault(){}});valid=false;host.innerHTML='<p>Otra cuenta</p>';release();await saving;assert.equal(host.textContent,'Otra cuenta');assert.equal(success,2);valid=true;ctx.eliteRequest=original;
+ const saving=find('form').onsubmit({preventDefault(){}});valid=false;host.innerHTML='<p>Otra cuenta</p>';release();await saving;assert.equal(host.textContent,'Otra cuenta');assert.equal(success,3);valid=true;ctx.eliteRequest=original;
  // Import edits only the draft; empty cells preserve existing values.
  await mount();ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['Partida','Oferta','Plan inicial','Plan actualizado'],['Nueva','90000','94000','99000'],['Total','90000','94000','99000']]}];find('[data-sheet-import]').onclick();const dialog=document.getElementById('taskDialog'),file=dialog.querySelector('[data-sheet-file]');Object.defineProperty(file,'files',{value:[{name:'costes.csv',size:100}]});await file.onchange({target:file});await tick();assert.equal(dialog.querySelector('[data-import-apply]').disabled,false);const callsBefore=calls.length;dialog.querySelector('[data-import-apply]').onclick();assert.equal(calls.length,callsBefore,'Import applies to the draft, never posts ledger rows');assert.equal(host.querySelectorAll('[data-sheet-row]').length,3,'Blank whole-work placeholder removed when importing named custom rows');assert.equal(find('[data-sheet-column="updated"]').value,'99000');assert.equal(document.getElementById('taskDialog'),null);
  await mount();
