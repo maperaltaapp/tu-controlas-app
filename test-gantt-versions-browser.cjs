@@ -2278,6 +2278,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(backupErrors,[]);
   console.log('PASS backup browser: V4 download/share identical bytes, file chooser, verification, nonempty/simulation/cancel without writes, confirmed RPC mock.');
 
+  const historicalPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await historicalPage.goto('http://127.0.0.1:'+port);
+   await historicalPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const historical=await historicalPage.evaluate(async()=>{
+    const work=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA'),id=crypto.randomUUID();
+    await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id,work_id:work.id,report_date:'2020-04-20',notes:'Cimentación antigua QA',progress_pct:0,labor:[{name:'Ferrallistas anteriores QA',quantity:2,duration:7.5,unit:'hour',admin:false}],machines:[{name:'Grúa oruga anterior QA',quantity:1,duration:1,unit:'day'}],incidents:[]})});
+    return (await readAll('elite_daily_reports','id=eq.'+id))[0];
+   });
+   assert.equal(historical.format_version,1);
+   await historicalPage.getByRole('button',{name:'Partes',exact:true}).click();
+   await historicalPage.locator('#reportSearch').fill('grua oruga anterior');
+   const row=historicalPage.locator('[data-report-id="'+historical.id+'"]');
+   await row.waitFor();
+   const text=await row.locator('.tc-report-resources').innerText();
+   assert(text.includes('2 operarios × 7,5 h · Ferrallistas anteriores QA (registro anterior)'));
+   assert(text.includes('1 máquina × 1 día · Grúa oruga anterior QA (registro anterior)'));
+   const file=historicalPage.waitForEvent('download');
+   await historicalPage.getByRole('button',{name:'Descargar CSV',exact:true}).click();
+   const csv=fs.readFileSync(await (await file).path(),'utf8');
+   assert(csv.includes('"Ferrallistas anteriores QA";"2";"operario";"Registro anterior · 7,5 h por operario"'));
+   assert(csv.includes('"Grúa oruga anterior QA";"1";"máquina";"Registro anterior · 1 día por máquina"'));
+   assert(csv.includes('Cimentación antigua QA'));
+   assert.equal(csv.trim().split('\r\n').length,4,'General row and separate resource rows');
+   assert.deepEqual(await historicalPage.evaluate(async id=>(await readAll('elite_daily_reports','id=eq.'+id))[0],historical.id),historical);
+   console.log('PASS previous-format reports: legacy labor, equipment, units and duration visible and exported, unchanged in PostgreSQL.');
+  }finally{await historicalPage.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

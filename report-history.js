@@ -23,6 +23,21 @@ function reportActivities(report,company){
  const activities=report.activities||[];
  return company?activities.filter(a=>a.contractor_id===company):activities;
 }
+// Original report resources were not attributed to an activity or company.
+function historicalResources(report,company){
+ if(company)return [];
+ const items=[];
+ for(const [rows,kind] of [[report.labor,'operario'],[report.machines,'máquina']]){
+  if(!Array.isArray(rows))continue;
+  for(const row of rows){
+   const name=typeof row?.name==='string'?row.name.trim():'',count=row?.quantity,duration=row?.duration,unit=row?.unit==='hour'?'h':row?.unit==='day'?'día':null;
+   if(!name||!Number.isInteger(count)||count<=0||count>500||!unit||!Number.isFinite(duration)||duration<=0||duration>(unit==='h'?24:1))continue;
+   items.push({name,kind,count,duration,unit});
+  }
+ }
+ return items;
+}
+const durationLabel=({duration,unit})=>String(duration).replace('.',',')+' '+unit;
 function reportsCsv(rows,works,company=''){
  const byWork=new Map(works.map(work=>[work.id,work.name]));
  const table=[['Fecha','Obra','Actividad','Empresa ejecutora','Avance acumulado (%)','Operarios de la actividad','Máquinas de la actividad','Recurso utilizado','Cantidad real','Unidad','Observaciones','Notas generales del parte']];
@@ -30,10 +45,16 @@ function reportsCsv(rows,works,company=''){
   const base=[row.report_date,byWork.get(row.work_id)||'Obra'];
   const activities=reportActivities(row,company);
   const reportNotes=[row.notes,row.progress_note].filter(Boolean).join(' · ');
-  if(!activities.length&&!company)table.push([...base,'','','','','','','','','',reportNotes]);
+  const historical=historicalResources(row,company);
+  const oldProgress=!company&&Number.isFinite(row.progress_pct)&&row.progress_pct>=0&&row.progress_pct<=100?row.progress_pct:'';
+  if(!company&&!activities.length&&(!historical.length||reportNotes||oldProgress!==''))
+   table.push([...base,'','',oldProgress,'','','','','','',reportNotes]);
   for(const activity of activities){
    table.push([...base,activity.activity_name,activity.contractor_name,activity.progress_pct,activity.workers,activity.machines,activity.concept_name,activity.actual_quantity,activity.concept_unit,activity.observations,reportNotes]);
   }
+  // Keep the original grouping and duration; do not turn it into an activity, usage sum or contractor valuation.
+  for(const item of historical)
+   table.push([...base,'','','','','',item.name,item.count,item.kind,'Registro anterior · '+durationLabel(item)+' por '+item.kind,'']);
  }
  const quote=value=>{
   const raw=typeof value==='number'?String(value).replace('.',','):String(value??'');
@@ -63,7 +84,7 @@ function resourceTotals(rows,company=''){
 function shortDate(day){return /^\d{4}-\d{2}-\d{2}$/.test(day||'')?day.slice(8,10)+'/'+day.slice(5,7)+'/'+day.slice(2,4):String(day||'');}
 const resourceNumber=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3});
 function reportResources(report,company=''){
- return reportActivities(report,company).map(a=>{
+ const current=reportActivities(report,company).map(a=>{
   const parts=[];
   if(Number.isFinite(a.actual_quantity)&&a.actual_quantity>=0&&a.concept_unit)
    parts.push(resourceNumber.format(a.actual_quantity)+' '+a.concept_unit+(a.concept_name?' · '+a.concept_name:''));
@@ -71,6 +92,10 @@ function reportResources(report,company=''){
   if(Number.isFinite(a.machines)&&a.machines>0)parts.push(resourceNumber.format(a.machines)+' '+(a.machines===1?'máquina':'máquinas'));
   return {activity:a.activity_name||'',text:parts.join(' · ')};
  }).filter(row=>row.text);
+ return current.concat(historicalResources(report,company).map(item=>{
+  const label=item.count===1?item.kind:item.kind==='máquina'?'máquinas':'operarios';
+  return {activity:'',text:resourceNumber.format(item.count)+' '+label+' × '+durationLabel(item)+' · '+item.name+' (registro anterior)'};
+ }));
 }
 function reportTable(rows,works,workId,company){
  const workById=new Map(works.map(work=>[work.id,work]));
@@ -121,7 +146,7 @@ renderFollowup=function(){
   const words=tcSearchWords(query);
   if(words.length){
    // Normalize each row only once for this work/company/date selection.
-   index??=candidates.map(row=>({row,entry:tcSearchIndex(workById.get(row.work_id)?.name,row.notes,row.progress_note,reportActivities(row,company).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))}));
+   index??=candidates.map(row=>({row,entry:tcSearchIndex(workById.get(row.work_id)?.name,row.notes,row.progress_note,historicalResources(row,company).map(a=>a.name),reportActivities(row,company).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))}));
    shown=index.filter(({entry})=>tcSearchIndexMatches(entry,words)).map(({row})=>row);
   }else shown=candidates;
   exportButton.hidden=!shown.length;
