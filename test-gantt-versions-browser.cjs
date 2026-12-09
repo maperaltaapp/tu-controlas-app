@@ -2124,6 +2124,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-sheet-file]').setInputFiles({name:'costes-dañados.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Plan inicial\nExcavación;1"25"\n')});
   await page.getByText(/comillas mal cerradas o fuera de sitio/).waitFor();
   assert(await page.locator('[data-import-apply]').isDisabled(),'A damaged amount must not become an applicable amount');
+  const withoutName='Partida;Oferta;Plan inicial;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;99000\n;;0;1250\nTotal;90000;94000;100250\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-sin-partida.csv',mimeType:'text/csv',buffer:Buffer.from(withoutName)});
+  await page.getByText(/importes sin partida en la fila 3/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A nonempty amount without its activity blocks the full draft import');
+  assert.equal(await page.locator('[data-import-target]').count(),0,'An incomplete preview cannot be applied');
   const overLimit='Partida;Plan inicial\n'+Array.from({length:275},(_,i)=>'Actuación '+i+';'+i).join('\n');
   await page.locator('[data-sheet-file]').setInputFiles({name:'costes-extensos.csv',mimeType:'text/csv',buffer:Buffer.from(overLimit)});
   await page.getByText(/supera 275 filas/).waitFor();
