@@ -3641,11 +3641,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await optionalPage.fill('#daNote0','Ejecución sin medición QA');
    const rpc='**/rest/v1/rpc/elite_save_daily_activities';
    let writes=0,reportId;
-   let releaseHistory,historyStarted;
+   let releaseHistory,historyStarted,historyFinished;
    const historyGate=new Promise(resolve=>{releaseHistory=resolve});
    const whenHistory=new Promise(resolve=>{historyStarted=resolve});
+   const historyContinued=new Promise(resolve=>{historyFinished=resolve});
    const heldHistory=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+fixture.work&&url.searchParams.get('order')==='report_date.desc,id.asc';
-   const holdReload=async route=>{historyStarted();await historyGate;await route.continue()};
+   const holdReload=async route=>{historyStarted();await historyGate;try{await route.continue()}finally{historyFinished()}};
    await optionalPage.route(heldHistory,holdReload);
    await optionalPage.route(rpc,async route=>{
     writes++;
@@ -3673,7 +3674,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await whenHistory;
     await optionalPage.evaluate(id=>editDailyReport(id),reportId);
     await optionalPage.locator('#dailyForm').waitFor({timeout:3000});
-   }finally{releaseHistory();await optionalPage.unroute(heldHistory,holdReload)}
+   }finally{releaseHistory();await historyContinued;await optionalPage.unroute(heldHistory,holdReload)}
    await optionalPage.locator('#reportResults').waitFor({state:'attached'});
    assert.equal(await optionalPage.locator('#daPercent0').inputValue(),'');
    await optionalPage.fill('#daPercent0','0');
