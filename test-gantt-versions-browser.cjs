@@ -850,12 +850,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const unplannedAssignments=await page.evaluate(({work,company})=>{
    const original=structuredClone(WORK_CONTRACTORS);
    const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id;
-   const candidate={id:'manual-company-valid-qa',work_id:work,activity_id:null,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
-   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat(
+   const candidate={id:'manual-company-valid-qa',user_id:session.user.id,work_id:work,activity_id:null,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
+   window.qaUnplannedRead=readAll;
+   const fresh=[
     candidate,{...candidate,id:'manual-company-second-concept-qa',concept_id:'qa-concept-same-company'},
     {...candidate,id:'manual-company-other-qa',contractor_id:other,entry_date:'2026-11-20'},
     {...candidate,id:'manual-company-historical-qa',contractor_id:other,unlinked_at:'2026-11-18T00:00:00Z'}
-   );
+   ];
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat({...candidate,id:'stale-only-qa',contractor_id:other});
+   readAll=(table,query,...args)=>table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)&&query.includes('user_id=eq.'+session.user.id)?Promise.resolve(fresh):window.qaUnplannedRead(table,query,...args);
    return original;
   },{work:noGanttWork,company:companyId});
   try{
@@ -873,7 +876,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     }
     await page.locator('#closeTask').click();
    }
-  }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved},unplannedAssignments)}
+   await page.evaluate(async work=>{
+    const existing=readAll;
+    readAll=async (table,query,...args)=>{
+     if(table==='elite_work_contractors'&&query.includes('work_id=eq.'+work))throw Error('Asignaciones no disponibles QA');
+     return existing(table,query,...args);
+    };
+    await editDailyReport(null,work,'2026-11-19');
+   },noGanttWork);
+   await page.locator('#dailyManual').click();
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','A failed read cannot auto-select the stale company');
+   assert.equal(await page.locator('#daCompany0 option').filter({hasText:/Aridos QA/}).count(),1,'Manual choice is still available');
+   await page.locator('#closeTask').click();
+  }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved;readAll=window.qaUnplannedRead;delete window.qaUnplannedRead},unplannedAssignments)}
   console.log('PASS unplanned daily reports: suggest only one active company, count it once across resources, no quantity or automatic work, owner can clear.');
   // The same known supplier remains selectable but is only highlighted within its booking dates.
   const bookingId='dated-booking-for-qa';
@@ -915,12 +930,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    window.originalPartSources={read:readAll,companies:CONTRACTORS,assignments:WORK_CONTRACTORS};
    CONTRACTORS=CONTRACTORS.map(row=>row.id===company?{...row,catalog:[...row.catalog,{id:extra,name:'A general QA',unit:'h',active:true}]}:row);
    const workPlan={work_id:work,phases:[{id,name:'Montaje según asignaciones QA',start:'2026-10-18',end:'2026-10-19',weight:100,contractor_id:null,observations:[]}]};
-   readAll=(table,query,...args)=>table==='elite_work_plans'&&query==='work_id=eq.'+work?Promise.resolve([workPlan]):window.originalPartSources.read(table,query,...args);
-   WORK_CONTRACTORS=WORK_CONTRACTORS.concat(
+   const owner=session.user.id;
+   const recent=[
     {work_id:work,activity_id:id,contractor_id:company,concept_id:preferred,entry_date:'2026-10-18',planned_end:'2026-10-19'},
     {work_id:work,activity_id:id,contractor_id:other,entry_date:'2026-10-19',planned_end:'2026-10-19'},
     {work_id:work,activity_id:null,contractor_id:company,concept_id:extra,entry_date:'2026-10-18',planned_end:'2026-10-19'}
-   );
+   ].map((row,i)=>({...row,id:'fresh-part-'+i,user_id:owner}));
+   readAll=(table,query,...args)=>table==='elite_work_plans'&&query==='work_id=eq.'+work?Promise.resolve([workPlan]):table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)&&query.includes('user_id=eq.'+owner)?Promise.resolve(recent):window.originalPartSources.read(table,query,...args);
    return {work,preferred,activity:id};
   },companyId);
   try{
