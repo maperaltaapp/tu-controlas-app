@@ -620,3 +620,18 @@ console.log('PASS: prepared cost distribution matches original daily cents, half
  const badActual={...validPlan,phases:[{...phase,start:'',end:'',observations}]};
  assert.deepEqual(E.curve(badActual,cut),E.curve(validPlan,cut),'Actual measurements are independent of the editable Gantt dates');
 }
+
+{
+ const measured=[{date:'2026-11-01',real:10},{date:'2026-11-10',real:45},{date:'2026-11-20',real:45}];
+ const part={id:'part',weight:100,start:'2026-11-01',end:'2027-01-20'},cut='2026-11-20';
+ const make=points=>({phases:[{...part,observations:points.map(p=>({date:p.date,percent:p.real}))}]});
+ const stalled=E.reportProgressCurve(measured,cut),physical=E.curve(make(measured),cut);
+ assert.equal(stalled.projection,null,'A stall in the latest measured interval cannot estimate a completion date from older momentum');
+ assert.equal(physical.projection,null,'The same rule applies to Gantt measurements');
+ assert.equal(E.physical(make(measured),cut),45);
+ assert.deepEqual(physical.points.filter(p=>p.real!==null).map(({date,real})=>({date,real})),measured);
+ assert.equal(E.reportProgressCurve([...measured,{date:'2026-11-25',real:51}],cut).projection,null,'Ignore a later measurement at an earlier cut');
+ const resumed=[...measured,{date:'2026-11-25',real:51}];
+ assert(E.reportProgressCurve(resumed,'2026-11-25').projection);
+ assert(E.curve(make(resumed),'2026-11-25').projection);
+}

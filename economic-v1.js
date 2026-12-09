@@ -167,6 +167,8 @@ function curve(plan,asOf){
 function progressTrend(samples,asOf,from){
  const empty={trend:[],projection:null},recent=samples.slice(-3),last=recent.at(-1);
  if(recent.length!==3||last.real>=100||!recent.every((p,i)=>!i||p.real>=recent[i-1].real))return empty;
+ // Keep confirmed history, but do not carry an old pace through a newly measured standstill.
+ if(last.real<=recent[1].real)return empty;
  const origin=day(recent[0].date),xs=recent.map(p=>day(p.date)-origin),meanX=xs.reduce((a,b)=>a+b,0)/3,meanY=recent.reduce((n,p)=>n+p.real,0)/3;
  const variance=xs.reduce((n,x)=>n+(x-meanX)**2,0),rate=variance?recent.reduce((n,p,i)=>n+(xs[i]-meanX)*(p.real-meanY),0)/variance:0;
  const start=day(last.date),finish=rate>0?start+Math.ceil((100-last.real)/rate):NaN;
@@ -176,8 +178,9 @@ function progressTrend(samples,asOf,from){
  return {trend,projection:{from:last.date,to:iso(finish)}};
 }
 function reportProgressCurve(measurements,date){
- const estimate=progressTrend(measurements,date,day(measurements[0]?.date));
- const points=estimate.projection?[...measurements,{date:estimate.projection.to,real:null}]:measurements;
+ const confirmed=measurements.filter(p=>p.date<=date);
+ const estimate=progressTrend(confirmed,date,day(confirmed[0]?.date));
+ const points=estimate.projection?[...confirmed,{date:estimate.projection.to,real:null}]:confirmed;
  return {points,...estimate,workMeasurements:true};
 }
 function finance(plan,entries,date){
