@@ -2788,6 +2788,51 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS first editable worksheet uses only the linked Plan inicial V0, and a missing link never writes.');
   }finally{await costBars.close()}
 
+  const ganttCompany=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await ganttCompany.goto('http://127.0.0.1:'+port);
+   await ganttCompany.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const fixture=await ganttCompany.evaluate(()=>{
+    const work=NATIVE_WORKS.find(row=>!row.archived_at&&TCGantt.leaves(planOf(row.id).phases).some(a=>!a.milestone&&a.activity_status!=='done'));
+    const plan=planOf(work.id),activity=TCGantt.leaves(plan.phases).find(a=>!a.milestone&&a.activity_status!=='done');
+    openPlanning(work.id);
+    return {work:work.id,activity:activity.id,revision:plan.revision,company:activity.contractor_id||''};
+   });
+   await ganttCompany.evaluate(id=>gEdit(id),fixture.activity);
+   const field=ganttCompany.locator('#gaContractor'),activityName=ganttCompany.locator('#gaName');
+   await activityName.fill('Actividad conservada al registrar QA');
+   const originalStart=await ganttCompany.locator('#gaStart').inputValue();
+   const changes=[];
+   await ganttCompany.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
+    if(route.request().method()!=='GET')changes.push(new URL(route.request().url()).pathname);
+    await route.continue();
+   });
+   await field.selectOption('__company_registry__');
+   await ganttCompany.locator('#contractorName').fill('Alta Gantt cancelada QA');
+   await ganttCompany.keyboard.press('Escape');
+   assert.deepEqual(changes,[]);
+   assert.equal(await field.inputValue(),fixture.company);
+   assert.equal(await activityName.inputValue(),'Actividad conservada al registrar QA');
+   await field.selectOption('__company_registry__');
+   await ganttCompany.locator('#contractorName').fill('Empresa desde Gantt QA');
+   await ganttCompany.locator('#contractorPhone').fill('699123456');
+   await ganttCompany.locator('#contractorForm button.dark').click();
+   await activityName.waitFor();
+   assert.deepEqual(changes,['/rest/v1/elite_contractors'],'Registering cannot save the activity or add a reservation');
+   assert.equal(await activityName.inputValue(),'Actividad conservada al registrar QA');
+   assert.equal(await ganttCompany.locator('#gaStart').inputValue(),originalStart);
+   assert.equal(await ganttCompany.evaluate(work=>planOf(work).revision,fixture.work),fixture.revision);
+   const company=await ganttCompany.evaluate(()=>CONTRACTORS.find(row=>row.name==='Empresa desde Gantt QA'));
+   assert.equal(company.phone,'699123456');
+   assert.equal(await field.inputValue(),company.id);
+   await ganttCompany.locator('#gActivityForm button.dark').click();
+   await ganttCompany.locator('#gActivityForm').waitFor({state:'detached'});
+   const saved=await ganttCompany.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity),fixture);
+   assert.equal(saved.contractor_id,company.id);
+   assert.equal(saved.name,'Actividad conservada al registrar QA');
+   console.log('PASS company registration from a Gantt activity preserves the draft and assigns only after explicit save.');
+  }finally{await ganttCompany.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

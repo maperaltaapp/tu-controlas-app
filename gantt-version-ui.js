@@ -125,7 +125,46 @@ const renderWithControls=gRender;gRender=function(){renderWithControls();if(mode
   if(isUpdated())for(const kind of ['contractual','planned']){if(!s[kind])continue;const version=reference(kind),match=M.match(row,version);if(!match)continue;const line=document.createElement('span');line.className='gv-reference gv-'+kind;line.style.left=(gDay(match.start)-lo)*px+'px';line.style.width=(gDay(match.end)-gDay(match.start)+1)*px+'px';line.title=versionLabel(version)+' · '+match.start+' → '+match.end;host.querySelector('.g-track')?.append(line)}
  }
 };
-const baseEdit=gEdit;gEdit=function(id,options){if(!editable()){gMessage('Versión protegida. Crea una nueva revisión para editar.',true);return}baseEdit(id,options);if(!isUpdated())for(const key of ['gaStatus','gaProgress','gaContractor','gaReason'])(()=>{const label=$(key)?.closest('label');if(label)label.hidden=true})()};
+function registryInGanttEditor(){
+ const field=$('gaContractor'),dialog=$('taskDialog'),form=$('gActivityForm'),owner=uid(),work=G2.work,epoch=sessionEpoch,s=context(),revision=planOf(work).revision;
+ if(!field||!form||!dialog||!owner||typeof editContractor!=='function'||!NATIVE_WORKS.some(row=>row.id===work&&row.user_id===owner&&!row.archived_at))return;
+ const marker='__company_registry__';
+ const item=()=>new Option('Dar de alta en el Registro…',marker);
+ field.add(item());
+ let chosen=field.value;
+ const live=()=>mode==='gantts'&&G2.work===work&&uid()===owner&&sessionEpoch===epoch&&state===s&&isUpdated()&&planOf(work).revision===revision&&!G2.busy;
+ field.addEventListener('change',event=>{
+  if(field.value!==marker){chosen=field.value;return}
+  event.stopImmediatePropagation();
+  field.value=chosen;
+  if(!live()||$('gActivityForm')!==form||field.disabled)return;
+  let directory=null;
+  const y=dialog.scrollTop;
+  const restore=company=>{
+   const open=$('taskDialog');
+   if(open&&open!==directory)return;
+   if(open&&open===directory)closeTaskDialog();
+   if(!live())return;
+   if(company?.user_id===owner&&!company.archived_at)chosen=company.id;
+   field.innerHTML=tcGanttCompanyOptions(work,chosen);
+   field.add(item());field.value=chosen;
+   document.body.appendChild(dialog);dialog.showModal();
+   // The existing incident review receives the real selection, never the menu command.
+   field.dispatchEvent(new Event('change'));
+   field.focus({preventScroll:true});dialog.scrollTop=y;
+  };
+  editContractor(null,{onSaved:restore,onCancel:()=>restore(null)});
+  directory=$('taskDialog');
+ },true);
+}
+const baseEdit=gEdit;gEdit=function(id,options){
+ if(!editable()){gMessage('Versión protegida. Crea una nueva revisión para editar.',true);return}
+ baseEdit(id,options);
+ if(isUpdated())registryInGanttEditor();
+ else for(const key of ['gaStatus','gaProgress','gaContractor','gaReason']){
+  const label=$(key)?.closest('label');if(label)label.hidden=true;
+ }
+};
 root.tcGanttVersionDetail=function(id){const row=gRows().find(p=>p.id===id);if(!row)return;dialogForm(`<div class="top"><h2>${esc(row.name)}</h2><button id="closeTask" class="light" type="button">✕</button></div><p>${esc(row.start)} → ${esc(row.end)}</p>${['contractual','planned'].map(kind=>{const version=reference(kind),d=M.deviation(row,version,tcCalendarForWork(G2.work),TCWorkCalendar);return `<p><b>${kind==='contractual'?'Contractual':'Planificada'}</b>: ${d?esc(versionLabel(version))+'<br>'+d.reference.start+' → '+d.reference.end+'<br>Inicio: '+d.start+' · Fin: '+d.end+' días laborables (positivo: retraso)':'Sin referencia'}</p>`}).join('')}`)};
 // A single saved operation creates one undo step, including insert/remove and propagated dates.
 function applyWeights(rows){
