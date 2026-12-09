@@ -66,7 +66,17 @@ async function checkFixedContract(reconciled){
    tcOpenEconomy(work,'entry');
    return id;
   },{work:WORK,saved,invoice:reconciled?actual:null});
+  await page.evaluate(async work=>{
+   for(const date of ['2020-05-01','2020-05-02','2020-05-03'])await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id:crypto.randomUUID(),work_id:work,report_date:date,notes:'Parte anterior no valorable QA',labor:[],machines:[],incidents:[]})});
+  },WORK);
+  const scopeRequest=page.waitForResponse(response=>{
+   const args=new URL(response.url());return args.pathname.endsWith('/rest/v1/elite_daily_reports')&&args.searchParams.get('activities')==='neq.[]';
+  });
   await page.locator('#ecReportCosts').click();
+  const response=await scopeRequest;
+  assert.equal(new URL(response.url()).searchParams.get('work_id'),'eq.'+WORK);
+  const loaded=await response.json();assert.equal(loaded.length,1);
+  assert(!Object.hasOwn(loaded[0],'labor')&&!Object.hasOwn(loaded[0],'notes'));
   await page.getByRole('button',{name:'Valorar',exact:true}).click();
   await page.fill('#costFixedPercent',String(percent));await page.fill('#costValueNote','Aprobación QA');await page.selectOption('#costValueCovered',String(reconciled));
   if(reconciled){assert(invoiceId);await page.selectOption('#costValueExisting',invoiceId)}

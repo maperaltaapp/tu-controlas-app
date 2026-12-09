@@ -14,6 +14,24 @@ const report={id:R,user_id:A,work_id:W,report_date:'2026-11-10',updated_at:'2026
 let after=0;ctx.after=()=>{after++};ctx.readAll=async table=>table==='elite_daily_reports'?[report]:table==='elite_work_contractors'?[assignment]:[];
 async function reset(){run("sessionEpoch++;session={access_token:'A',user:{id:'"+A+"'}};NATIVE_WORKS=[{id:'"+W+"',user_id:'"+A+"',name:'Obra QA'}];WORK_PLANS=[];nativeReady=true;mode='works';");await run("TCExecutionCosts.open('"+W+"',{onSaved:after})");get('costReportBody').querySelector('[data-cost-value]').onclick();get('costValueCovered').value='false';}
 (async()=>{
+ const api=require('./execution-costs.js'), orphan={...report,id:'orphan',report_date:'2026-11-08',activities:[]};
+ const raw=[{id:'valuation',kind:'accrual',amount:40,valuation:{input:{report_id:orphan.id,activity_key:['m','Bomba',CO,CON],void:false},snapshot:{activity:'Bomba anterior'}}},{id:'void-valuation',kind:'accrual',valuation:{input:{report_id:'void-old',void:true}}}];
+ const requested=[];
+ const read=async(table,query,columns)=>{
+  requested.push([table,query,columns]);
+  if(table==='elite_daily_reports')return query.includes('id=in.')?[orphan]:[report];
+  return table==='elite_work_contractors'?[assignment]:raw;
+ };
+ const sources=await api.valuationSources(W,A,read,()=>true);
+ assert.deepEqual(sources.reports.map(r=>r.id),[R,'orphan']);
+ assert.deepEqual(requested.filter(([table])=>table==='elite_daily_reports'),[
+  ['elite_daily_reports','work_id=eq.'+W+'&activities=neq.[]&order=report_date.desc,id.asc','id,user_id,work_id,report_date,updated_at,activities'],
+  ['elite_daily_reports','work_id=eq.'+W+'&id=in.(orphan)&order=report_date.desc,id.asc','id,user_id,work_id,report_date,updated_at,activities']
+ ]);
+ const rescue=api.valuationRows(sources.reports,sources.assignments,sources.raw).find(r=>r.orphan);
+ assert.equal(rescue.report.id,orphan.id);assert.equal(rescue.prior.id,'valuation');
+ const beforeCancel=requested.length;
+ assert.equal(await api.valuationSources(W,A,read,()=>false),null);assert.equal(requested.length-beforeCancel,3,'Do not start orphan lookups after navigation');
  await reset();assert(get('costValueTotal').textContent.includes('40,125'),'Unit prices keep four decimal places');let calls=0;ctx.eliteRequest=async()=>{calls++;throw Error('Sin conexión')};get('costValueCovered').value='';await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(calls,0);get('costValueCovered').value='true';await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(calls,0,'Covering a cost requires choosing its source record');get('costValueCovered').value='false';
  const requestIds=[];ctx.eliteRequest=async(path,opts)=>{const body=JSON.parse(opts.body);requestIds.push(body.operation_id);throw Error('Sin conexión')};await get('costValueForm').onsubmit({preventDefault(){}});await get('costValueForm').onsubmit({preventDefault(){}});assert.equal(requestIds[0],requestIds[1],'Unchanged retries reuse their operation identity');assert(get('costValueError').textContent.includes('Sin conexión'));
  await reset();let release,payload;ctx.eliteRequest=(path,opts)=>{calls++;payload=JSON.parse(opts.body);return new Promise(r=>release=r)};const submit=get('costValueForm').onsubmit,pending=submit({preventDefault(){}}),before=calls;await submit({preventDefault(){}});assert.equal(calls,before,'Double-click does not send a second operation');
