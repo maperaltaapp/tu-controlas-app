@@ -464,3 +464,24 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  assert.match(E.graph({points,trend:[],workMeasurements:true}),/Curva de avance real de la obra/);
  console.log('PASS: only explicit whole-work report measurements; exact date, zero, conflict handling and no accidental activity percentages');
 }
+
+{
+ const measured=[
+  {date:'2026-11-18',real:0},
+  {date:'2026-11-20',real:20},
+  {date:'2026-11-22',real:40},
+ ];
+ const look=E.reportProgressCurve(measured,'2026-11-24');
+ assert.deepEqual(look.projection,{from:'2026-11-22',to:'2026-11-28'});
+ assert.deepEqual(look.points,[...measured,{date:'2026-11-28',real:null}],'Projected day does not count as a measurement');
+ assert.deepEqual(look.trend[0],measured[2]);
+ assert.deepEqual(look.trend.at(-1),{date:'2026-11-28',real:100});
+ assert.match(E.graph(look),/data-series="recorded" d="M[^"]+ C/);
+ assert.match(E.graph(look),/data-series="cpi"[^>]+stroke-dasharray="5 5"/);
+ assert.doesNotMatch(E.graph(look),/data-series="planned"|<circle/);
+ for(const rows of [[],measured.slice(1),measured.map(p=>({...p,real:20})),[...measured.slice(0,2),{date:'2026-11-22',real:15}],[...measured.slice(0,2),{date:'2026-11-22',real:100}]]){
+  assert.equal(E.reportProgressCurve(rows,'2026-11-24').projection,null);
+ }
+ assert.equal(E.reportProgressCurve(measured,'2026-12-01').projection,null,'Do not show a projected completion already in the past');
+ console.log('PASS: whole-work advance estimates a finish without Gantt, separately from measured progress.');
+}

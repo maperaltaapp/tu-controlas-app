@@ -96,20 +96,26 @@ function curve(plan,asOf){
   const a=samples[i-1],b=samples[i+1],t=(day(p.date)-day(a.date))/(day(b.date)-day(a.date));
   return {date:p.date,real:(p.real+a.real+(b.real-a.real)*t)/2};
  });
- // Estimate the date at which the measured pace reaches 100%, not the planned end.
- let projection=null;
- const last=samples.at(-1),recent=samples.slice(-3);
- if(recent.length===3&&recent.every((p,i)=>!i||p.real>=recent[i-1].real)&&last.real<100){
-  const origin=day(recent[0].date),xs=recent.map(p=>day(p.date)-origin),meanX=xs.reduce((a,b)=>a+b,0)/3,meanY=recent.reduce((n,p)=>n+p.real,0)/3;
-  const variance=xs.reduce((n,x)=>n+(x-meanX)**2,0),rate=variance?recent.reduce((n,p,i)=>n+(xs[i]-meanX)*(p.real-meanY),0)/variance:0;
-  const start=day(last.date),finish=rate>0?start+Math.ceil((100-last.real)/rate):NaN;
-  if(finish>day(asOf)&&finish-from<=3660){
-   for(let n=start+1;n<=finish;n++)trend.push({date:iso(n),real:n===finish?100:Math.min(100,last.real+rate*(n-start))});
-   for(let n=to+1;n<=finish;n++)points.push({date:iso(n),planned:planned(plan,iso(n),fraction,baseline),real:null});
-   projection={from:last.date,to:iso(finish)};
-  }
- }
- return {points,trend,projection};
+ const estimate=progressTrend(samples,asOf,from);
+ if(estimate.projection)for(let n=to+1;n<=day(estimate.projection.to);n++)points.push({date:iso(n),planned:planned(plan,iso(n),fraction,baseline),real:null});
+ return {points,trend:[...trend,...estimate.trend.slice(1)],projection:estimate.projection};
+}
+// Extrapolate only from three comparable, confirmed readings and a positive pace.
+function progressTrend(samples,asOf,from){
+ const empty={trend:[],projection:null},recent=samples.slice(-3),last=recent.at(-1);
+ if(recent.length!==3||last.real>=100||!recent.every((p,i)=>!i||p.real>=recent[i-1].real))return empty;
+ const origin=day(recent[0].date),xs=recent.map(p=>day(p.date)-origin),meanX=xs.reduce((a,b)=>a+b,0)/3,meanY=recent.reduce((n,p)=>n+p.real,0)/3;
+ const variance=xs.reduce((n,x)=>n+(x-meanX)**2,0),rate=variance?recent.reduce((n,p,i)=>n+(xs[i]-meanX)*(p.real-meanY),0)/variance:0;
+ const start=day(last.date),finish=rate>0?start+Math.ceil((100-last.real)/rate):NaN;
+ if(!Number.isFinite(finish)||finish<=day(asOf)||finish-from>3660)return empty;
+ const trend=[last];
+ for(let n=start+1;n<=finish;n++)trend.push({date:iso(n),real:n===finish?100:Math.min(100,last.real+rate*(n-start))});
+ return {trend,projection:{from:last.date,to:iso(finish)}};
+}
+function reportProgressCurve(measurements,date){
+ const estimate=progressTrend(measurements,date,day(measurements[0]?.date));
+ const points=estimate.projection?[...measurements,{date:estimate.projection.to,real:null}]:measurements;
+ return {points,...estimate,workMeasurements:true};
 }
 function finance(plan,entries,date){
  const rows=leaves(plan.phases||[]),budget=new Map(),actual=new Map(),totals=new Map();
@@ -373,7 +379,7 @@ function applyWorksheetAmounts(finance,meta,actual){
  }
  return finance;
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -467,12 +473,12 @@ function comparison(title,values,format,initialSource){
 }
 function progressCard(data,chart=curve(data.plan,data.date)){
  const {plan,date}=data,measurement=physicalMeasurement(plan,date),historic=data.reportMeasurements?.length>0;
- if(historic)chart={points:data.reportMeasurements,trend:[],projection:null,workMeasurements:true};
- const actual=historic?chart.points.at(-1).real:measurement.value,target=planned(plan,date);
+ if(historic)chart=reportProgressCurve(data.reportMeasurements,date);
+ const actual=historic?data.reportMeasurements.at(-1).real:measurement.value,target=planned(plan,date);
  const partial=!historic&&actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
  const rows=leaves(plan.phases||[]),measured=measurement.count;
- const last=historic?chart.points.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
- const count=historic?chart.points.length:0;
+ const last=historic?data.reportMeasurements.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
+ const count=historic?data.reportMeasurements.length:0;
  const coverage=historic?(count+(count===1?' medición de parte':' mediciones de partes')):measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
  const milestone=(plan.phases||[]).filter(p=>p.milestone&&p.end>=date&&p.activity_status!=='done').sort((a,b)=>a.end.localeCompare(b.end))[0];
