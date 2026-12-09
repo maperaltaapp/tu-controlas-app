@@ -1678,6 +1678,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
   await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  await page.evaluate(()=>{window.originalCostConfirm=window.confirm;window.confirm=message=>{window.qaCostDecision=message;return false}});
+  try{
+   const updatedDraft=page.locator('[data-sheet-column="updated"]').first();
+   await updatedDraft.fill('123456');
+   const alternative=await page.locator('#ecWork option').evaluateAll(rows=>rows.find(row=>!row.selected&&row.value!=='__prueba__').value);
+   await page.locator('#ecWork').selectOption(alternative);
+   assert.equal(await page.locator('#ecWork').inputValue(),cutoffWork);
+   assert.equal(await updatedDraft.inputValue(),'123456');
+   assert.match(await page.evaluate(()=>window.qaCostDecision),/cambiar de obra/);
+   await page.locator('#tcWorksTab').click();
+   assert.equal(await updatedDraft.inputValue(),'123456');
+   assert.match(await page.evaluate(()=>window.qaCostDecision),/volver a Obras/);
+   await page.locator('#ecEntryToggle').click();
+   assert.equal(await updatedDraft.inputValue(),'123456');
+   assert.match(await page.evaluate(()=>window.qaCostDecision),/volver al resumen/);
+   const stillSaved=await page.evaluate(work=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+work),cutoffWork);
+   assert.equal(stillSaved.filter(r=>r.snapshot_type==='worksheet').length,1);
+   assert.equal(stillSaved.find(r=>r.snapshot_type==='worksheet').worksheet_meta.totals.updated,105000);
+   await page.evaluate(()=>{window.confirm=()=>true});
+   await page.locator('#tcWorksTab').click();await page.locator('#portfolioQuery').waitFor();
+   await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+   await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+   assert.equal(await page.locator('[data-sheet-column="updated"]').first().inputValue(),'105000','Explicit discard reopens the unchanged saved worksheet');
+  }finally{await page.evaluate(()=>{window.confirm=window.originalCostConfirm;delete window.originalCostConfirm;delete window.qaCostDecision});}
+  console.log('PASS cost worksheet draft survives canceled work and screen navigation; explicit discard does not save.');
   await page.evaluate(()=>{
    const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
    const rows=['custom:uno','custom:dos'].map(id=>({id,activity_id:null,name:'Hormigón de prueba',offer:null,initial:null,updated:null}));
