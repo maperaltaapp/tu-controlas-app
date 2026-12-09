@@ -48,6 +48,34 @@ function unitRemaining(a,activity,date,reportGroups,active,execution,terms,past,
   return remaining<0?null:cents(execution.amount(remaining/1000,plan.price));
  }catch{return null}
 }
+// A fixed contract explicitly assigned to one activity has one ceiling, not a unit allowance.
+function fixedDirectRemaining(a,term,reportGroups,active,execution,past,covered){
+ if(!a.id||!a.contractor_id||!a.concept_id||term.unit!=='contrato')return null;
+ const ceiling=cents(term.price);if(ceiling===null)return null;
+ const related=active.filter(e=>e.valuation.input.assignment_id===a.id);
+ const groups=reportGroups.filter(({group})=>group.key[2]===a.contractor_id&&group.key[3]===a.concept_id&&
+  (group.key[0]==='m'||group.key[1]===a.activity_id));
+ if(related.length!==groups.length)return null;
+ const used=new Set();let spent=0;
+ for(const {report,group} of groups){
+  if(group.key[0]!=='g'||!execution.assignmentActiveOn(a,report.report_date))return null;
+  const matches=related.filter(e=>e.valuation.input.report_id===report.id&&JSON.stringify(e.valuation.input.activity_key)===JSON.stringify(group.key));
+  if(matches.length!==1)return null;
+  const e=matches[0],{input,snapshot}=e.valuation,original=execution.rateFor(a.economic_terms,report.report_date);
+  const basis=execution.fixedBasis(original,group.key);
+  if(used.has(e.id)||e.activity_id!==a.activity_id||e.entry_date!==report.report_date||!Number.isFinite(Date.parse(input.expected_report))||
+     Date.parse(input.expected_report)!==Date.parse(report.updated_at)||!original?.id||original.id!==input.terms_id||basis===null||
+     snapshot?.mode!=='fixed'||snapshot.unit!=='%'||snapshot.price!==basis||snapshot.quantity!==input.fixed_percent||
+     ![true,false].includes(input.covered))return null;
+  try{if(cents(e.amount)!==cents(execution.fixedAmount(input.fixed_percent,basis)))return null}catch{return null}
+  if(input.covered){
+   const invoice=past.find(row=>row.kind==='actual'&&row.id===input.covered_by&&row.activity_id===a.activity_id);
+   if(!invoice||cents(invoice.amount)!==covered.get(invoice.id))return null;
+  }
+  used.add(e.id);spent+=cents(e.amount);
+ }
+ return spent<=ceiling?ceiling-spent:null;
+}
 // Build a pending commitment from each approved split at this cut, never from budget or activity progress.
 function contractBalances({assignments=[],entries=[],rows=[],date,activities=[],reports=[]}){
  const execution=typeof module==='object'&&module.exports?require('./execution-costs.js'):window.TCExecutionCosts;
@@ -71,6 +99,12 @@ function contractBalances({assignments=[],entries=[],rows=[],date,activities=[],
   const t=execution.rateFor(a.economic_terms,date);
   if(t?.mode==='unit'&&rowIds.has(a.activity_id)){
    const id=a.activity_id,n=unitRemaining(a,phases.get(id),date,reportGroups,active,execution,terms,past,covered);
+   if(n===null||past.some(e=>e.kind==='actual'&&(e.activity_id==null||e.activity_id===id)&&(cents(e.amount)||0)>(covered.get(e.id)||0)))reviews.add(id);
+   else credit(pending,id,n);
+   continue;
+  }
+  if(t?.mode==='fixed'&&!Object.hasOwn(t,'activity_allocations')&&rowIds.has(a.activity_id)){
+   const id=a.activity_id,n=fixedDirectRemaining(a,t,reportGroups,active,execution,past,covered);
    if(n===null||past.some(e=>e.kind==='actual'&&(e.activity_id==null||e.activity_id===id)&&(cents(e.amount)||0)>(covered.get(e.id)||0)))reviews.add(id);
    else credit(pending,id,n);
    continue;

@@ -109,3 +109,29 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.equal(get({reports:[report,{...report,id:'future',report_date:'2026-12-08'}]}).pending,600);
  console.log('PASS: unit balance needs exact valued quantities, period and rate; exact invoice counts once');
 }
+
+// A single-activity fixed contract can contribute an exact remaining balance, never a second invoice.
+{
+ const date='2026-12-07',day='2026-12-05',stamp=day+'T10:00:00Z',rows=[{activity_id:'a',name:'A',offer:800,initial:900,updated:123}];
+ const first={id:'fixed-1',mode:'fixed',unit:'contrato',price:1000,valid_from:'2026-12-01'};
+ const updated={...first,id:'fixed-2',price:1200,valid_from:'2026-12-07'};
+ const assignment={id:'x',activity_id:'a',contractor_id:'co',concept_id:'res',economic_terms:[first,updated]};
+ const report={id:'r',report_date:day,updated_at:stamp,activities:[{activity_id:'a',contractor_id:'co',concept_id:'res',concept_unit:'h'}]};
+ const valuation={id:'v',entry_date:day,kind:'accrual',activity_id:'a',amount:400,valuation:{input:{report_id:'r',terms_id:first.id,expected_report:stamp,assignment_id:'x',activity_key:['g','a','co','res'],void:false,covered:false,fixed_percent:40},snapshot:{mode:'fixed',quantity:40,unit:'%',price:1000}}};
+ const args={assignments:[assignment],entries:[valuation],rows,date,reports:[report]};
+ const get=(patch={})=>sheet.contractBalances({...args,...patch})[0];
+ assert.deepEqual(get(),{id:'a',name:'A',actual:400,pending:800},'The revised ceiling less the amount valued under the original contract');
+ assert.equal(sheet.withContractBalances({rows,actual_mode:'records'},[get()],{a:'25'}).rows[0].updated,1225);
+ const invoice={id:'i',kind:'actual',activity_id:'a',amount:400,entry_date:day};
+ const covered={...valuation,valuation:{...valuation.valuation,input:{...valuation.valuation.input,covered:true,covered_by:'i'}}};
+ assert.deepEqual(get({entries:[invoice,covered]}),get(),'An exactly matched invoice is not counted twice');
+ assert.equal(get({entries:[invoice,valuation]}).pending,null,'An unmatched invoice needs review');
+ assert.equal(get({entries:[covered]}).pending,null,'A missing covered invoice needs review');
+ assert.equal(get({entries:[]}).pending,null,'An unvalued report needs review');
+ assert.equal(get({reports:[]}).pending,null,'A historic value without the matching part needs review');
+ assert.equal(get({reports:[{...report,updated_at:day+'T11:00:00Z'}]}).pending,null);
+ assert.equal(get({entries:[{...valuation,amount:401}]}).pending,null,'A valuation must match its fixed percentage and historical amount');
+ assert.equal(get({assignments:[{...assignment,economic_terms:[first,{...updated,price:399}]}]}).pending,null);
+ assert.equal(get({entries:[],reports:[]}).pending,1200);
+ assert.equal(get({entries:[],reports:[],assignments:[{...assignment,economic_terms:[{...first,price:0}]}]}).pending,0);
+}

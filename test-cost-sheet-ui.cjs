@@ -162,5 +162,13 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  assert.equal(calls.length,callsBefore,'A changed fixed contract cannot write an outdated forecast');
  assert.equal(find('[data-sheet-column="updated"]').value,'6000','Keep the draft for review');
  assert.equal(reportReads,0,'Fixed-only checks do not fetch all reports');
+ liveAssignment={...fixed(9000),activity_id:phase.id,contractor_id:'supplier',concept_id:'resource',economic_terms:[{id:'fixed-direct',mode:'fixed',unit:'contrato',price:9000,valid_from:'2026-11-01'}]};
+ await mount();await find('[data-sheet-contracts]').onclick();
+ const direct=document.getElementById('taskDialog');
+ assert.equal(reportReads,1,'Fixed terms attached to an activity also check relevant execution');
+ assert.match(direct.querySelector('.ec-contract-draft').textContent,/9000|9[. ]000/);
+ direct.querySelector('[data-contract-extra]').value='0';direct.querySelector('form').onsubmit({preventDefault(){}});
+ assert.equal(find('[data-sheet-column="updated"]').value,'9000');
+ assert.equal(calls.length,callsBefore,'Applying a fixed commitment changes only the draft');
  console.log('PASS: worksheet single save, explicit draft import, null totals, lost-response idempotent retry, cut-date/manual reset and stale account/read/write isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
