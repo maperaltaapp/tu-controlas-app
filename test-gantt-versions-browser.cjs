@@ -9,11 +9,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  try{
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
-  const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));let restoreText='',restorePrompts=0;
-  page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');
-   if(dialog.type()==='prompt'&&dialog.message().startsWith('Para recuperar la copia,')){restorePrompts++;await dialog.accept(restoreText);}
-   else await dialog.accept();
-  });
+  const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
   await page.addInitScript(()=>{
    window.qaDialogChecks=[];
    const check=()=>requestAnimationFrame(()=>{
@@ -1682,7 +1678,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   // Real file picker/download UI, with precisely scoped fictitious backend replies.
   // The actual SQL round trip and rollback remain covered by test-restore-v4.cjs.
-  const backupFixture=await page.evaluate(()=>{
+  const backupPage=await browser.newPage({viewport:{width:390,height:844},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  const backupErrors=[];backupPage.on('pageerror',error=>backupErrors.push(error.message));
+  let restoreText='',restorePrompts=0;
+  backupPage.on('dialog',async dialog=>{
+   if(dialog.type()==='prompt'&&dialog.message().startsWith('Para recuperar la copia,')){restorePrompts++;await dialog.accept(restoreText);}
+   else await dialog.accept();
+  });
+  await backupPage.goto('http://127.0.0.1:'+port);
+  await backupPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+  const backupFixture=await backupPage.evaluate(()=>{
    const owner=session.user.id,id='99999999-9999-4999-8999-999999999991';
    const tables=Object.fromEntries(TCBackupV4.sources.map(([name])=>[name,[]]));
    tables.elite_works=[{id,name:'Cimentación de prueba âé',user_id:owner}];
@@ -1694,7 +1699,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   );
   let destinationOccupied=true,recoveryRequests=0,expectedArchive=null;
   const recoveryReads=new Set();
-  await page.route(backupRoute,async route=>{
+  await backupPage.route(backupRoute,async route=>{
    const url=new URL(route.request().url()),name=url.pathname.split('/').at(-1);
    if(name==='tc_export_owner_v4')return route.fulfill({json:backupFixture});
    if(name==='tc_restore_empty_owner_v4'){
@@ -1705,15 +1710,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return route.fulfill({json:destinationOccupied&&name==='elite_works'?[{user_id:backupFixture.owner_id}]:[]});
   });
   try{
-   await page.getByRole('button',{name:'Ajustes',exact:true}).click();
-   await page.evaluate(()=>{
+   await backupPage.getByRole('button',{name:'Ajustes',exact:true}).click();
+   await backupPage.evaluate(()=>{
     // This isolated harness sets only its previous test-session storage key.
     localStorage.setItem(TCAuth.storageKey,JSON.stringify(session));
     Object.defineProperty(navigator,'canShare',{configurable:true,value:({files})=>files.length===1&&files[0].type==='application/json'});
     Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.qaSharedBackup={name:files[0].name,content:await files[0].text()}}});
    });
-   const downloading=page.waitForEvent('download');
-   await page.getByRole('button',{name:'Exportar mis datos',exact:true}).click();
+   const downloading=backupPage.waitForEvent('download');
+   await backupPage.getByRole('button',{name:'Exportar mis datos',exact:true}).click();
    const download=await downloading,localFile=path.join(dir,download.suggestedFilename());
    await download.saveAs(localFile);
    const rawBackup=fs.readFileSync(localFile,'utf8');
@@ -1721,14 +1726,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(expectedArchive.version,4);
    assert.equal(expectedArchive.owner_id,backupFixture.owner_id);
    assert.deepEqual(expectedArchive.tables,backupFixture.tables);
-   await page.getByRole('button',{name:'Guardar o compartir esta copia',exact:true}).click();
-   await page.waitForFunction(()=>window.qaSharedBackup);
-   assert.deepEqual(await page.evaluate(()=>window.qaSharedBackup),{name:download.suggestedFilename(),content:rawBackup});
-   const status=async expected=>page.waitForFunction(needle=>document.querySelector('#sync')?.textContent.includes(needle),expected);
+   await backupPage.getByRole('button',{name:'Guardar o compartir esta copia',exact:true}).click();
+   await backupPage.waitForFunction(()=>window.qaSharedBackup);
+   assert.deepEqual(await backupPage.evaluate(()=>window.qaSharedBackup),{name:download.suggestedFilename(),content:rawBackup});
+   const status=async expected=>backupPage.waitForFunction(needle=>document.querySelector('#sync')?.textContent.includes(needle),expected);
    const choose=async name=>{
-    const selecting=page.waitForEvent('filechooser');
-    await page.getByRole('button',{name,exact:true}).click();
-    await (await selecting).setFiles(localFile);
+    const selecting=backupPage.waitForEvent('filechooser');
+    await backupPage.getByRole('button',{name,exact:true}).click();
+    const chooser=await selecting;
+    const input=chooser.element();assert(await input.isEnabled(),'The previous file action has finished');
+    await chooser.setFiles(localFile);
+    await backupPage.waitForFunction(el=>!el.disabled&&!el.value,input);
+
    };
    await choose('Verificar copia');await status('Huella SHA-256 correcta');
    await choose('Simular recuperación');await status('Cuenta CON DATOS');
@@ -1744,7 +1753,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    restoreText='RESTAURAR';
    await choose('Recuperar copia');await status('Recuperación confirmada: 1 registros de 23 tablas');
    assert.equal(recoveryRequests,1);assert.equal(restorePrompts,2);
-  }finally{await page.unroute(backupRoute);}
+  }finally{await backupPage.close();}
+  assert.deepEqual(backupErrors,[]);
   console.log('PASS backup browser: V4 download/share identical bytes, file chooser, verification, nonempty/simulation/cancel without writes, confirmed RPC mock.');
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
