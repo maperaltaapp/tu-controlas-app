@@ -2092,7 +2092,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(id=>tcGanttActivityResources(id),partId);
   const activityCost=page.locator('[data-gantt-resource-estimate]');
   assert.match(await activityCost.innerText({timeout:5000}),/731,50\s*€/);
-  assert.equal(await page.locator('[data-gantt-resource]').count(),2);
+  assert.equal(await page.locator('[data-gantt-resource]:not(details *)').count(),2);
+  assert.equal(await page.locator('details [data-gantt-resource="'+linkPayload.id+'"]').count(),1,'The general link is still available but does not count as a third planned resource');
   assert.deepEqual(await costHistory(),frozenCosts,'A total based on estimates creates no actual cost');
   await page.locator('#closeTask').click();
   console.log('PASS unit-resource activity total: hours plus service, no incomplete amount and no ledger writes');
