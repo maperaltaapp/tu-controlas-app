@@ -412,22 +412,46 @@ async function currentResourceCalendars(works,owner,read,current){
   return availability;
  }catch{return new Map()}
 }
+async function currentResourceWorks(ids,owner,read,current){
+ const works=new Map();
+ if(!owner||!current())return works;
+ try{
+  for(let offset=0;offset<ids.length;offset+=40){
+   if(!current())return new Map();
+   const batch=ids.slice(offset,offset+40),scope=new Set(batch);
+   const rows=await read('elite_works','id=in.('+batch.map(encodeURIComponent).join(',')+')&user_id=eq.'+encodeURIComponent(owner)+'&order=id.asc','id,user_id,name,archived_at');
+   for(const work of rows){
+    if(!scope.has(work.id)||work.user_id!==owner||works.has(work.id)||!Object.hasOwn(work,'archived_at'))throw Error();
+    works.set(work.id,work);
+   }
+  }
+  return works;
+ }catch{return new Map()}
+}
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
  const owner=session?.user?.id,epoch=sessionEpoch;
  const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_id,activity_name,concept_id,entry_date,planned_end');
- const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id));
- const attached=rows.filter(row=>active.has(row.work_id)),byId=new Map(attached.map(row=>[row.id,row]));
+ const current=()=>epoch===sessionEpoch&&owner===session?.user?.id;
+ if(!current())return [];
+ const initial=resourceOverlaps(rows,resource);
+ if(!initial.length)return [];
+ const ids=[...new Set(initial.map(row=>row.work_id))].filter(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id));
+ const freshWorks=await currentResourceWorks(ids,owner,readAll,current);
+ if(!current())return [];
+ // An incomplete work list is not proof that the reservation was retired.
+ const attached=rows.filter(row=>!freshWorks.get(row.work_id)?.archived_at),byId=new Map(attached.map(row=>[row.id,row]));
+ const withNames=items=>items.map(row=>({...row,workName:freshWorks.get(row.work_id)?.name}));
  const dates=resourceOverlaps(attached,resource);
  const candidates=dates.flatMap(row=>{const booking=byId.get(row.id);return booking?.activity_id?[booking.work_id]:[]});
- if(!resource.activity||!candidates.length||epoch!==sessionEpoch||owner!==session?.user?.id)return dates;
- const scoped=[...new Set([resource.work,...candidates])],fresh=await currentResourceCalendars(scoped,owner,readAll,()=>epoch===sessionEpoch&&owner===session?.user?.id);
+ if(!resource.activity||!candidates.length)return withNames(dates);
+ const scoped=[...new Set([resource.work,...candidates])],fresh=await currentResourceCalendars(scoped,owner,readAll,current);
  const calendarFor=(work,activity)=>{
   const checked=fresh.get(work);
   return checked?.activities.has(activity)?checked.calendar:null;
  };
  // When the server calendar cannot be verified, keep the possible conflict by dates.
- return resourceOverlaps(attached,resource,calendarFor);
+ return current()?withNames(resourceOverlaps(attached,resource,calendarFor)):[];
 }
 async function assignmentReview(company,target,rows,overlaps=[]){
  if(!rows.length&&!overlaps.length)return null;
@@ -535,7 +559,7 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
     panel.classList.toggle('tc-assignment-history',resolvedOnly&&!overlaps.length);
     const incidents=rows.length?`<strong>${resolvedOnly?'Antecedentes resueltos':'Incidencias detectadas'} (${rows.length})</strong>${assignmentIncidentList(rows)}`:'';
     const availability=overlaps.length?`<strong>Posible conflicto de disponibilidad</strong><ul>${overlaps.map(row=>{
-     const work=NATIVE_WORKS.find(item=>item.id===row.work_id)?.name;
+     const work=row.workName||NATIVE_WORKS.find(item=>item.id===row.work_id)?.name||'Otra obra';
      return `<li>${esc([work,row.activity_name].filter(Boolean).join(' · '))} <div>${overlapDatesHTML(row)}</div></li>`;
     }).join('')}</ul><p class="small">El mismo recurso coincide en estas fechas. Confirma la disponibilidad con la empresa.</p>`:'';
     panel.innerHTML=`${incidents}${availability}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;

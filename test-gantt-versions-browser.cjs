@@ -1155,6 +1155,42 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#closeTask').click();
    console.log('PASS assignment availability uses current scoped calendars, not stale cache, and falls back conservatively if unavailable.');
   }finally{await page.unroute(overlapRows);await page.unroute(overlapCalendars);await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
+  // A work newly synced from another device can be missing from the in-memory list.
+  const sourceWork=await page.evaluate(()=>NATIVE_WORKS.find(row=>row.name==='Obra de prueba A'));
+  const scopedWorks=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('select')==='id,user_id,name,archived_at';
+  const originalWorkRows=await page.evaluate(id=>{const previous=NATIVE_WORKS;NATIVE_WORKS=NATIVE_WORKS.filter(w=>w.id!==id);return previous},sourceWork.id);
+  let workStatus='active',scopedChecks=0;
+  await page.route(scopedWorks,route=>{
+   scopedChecks++;
+   const query=new URL(route.request().url()).searchParams;
+   assert.equal(query.get('id'),'in.('+sourceWork.id+')');
+   assert.equal(query.get('user_id'),'eq.'+sourceWork.user_id);
+   if(workStatus==='unavailable')return route.fulfill({status:503,json:{message:'No se pudieron leer obras QA'}});
+   return route.fulfill({json:[{id:sourceWork.id,user_id:sourceWork.user_id,name:sourceWork.name,archived_at:workStatus==='archived'?'2026-12-09T11:00:00Z':null}]});
+  });
+  const checkOtherWork=async (mode,shown)=>{
+   workStatus=mode;
+   await page.evaluate(id=>editWorkContractor(null,id),companyId);
+   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
+   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
+   await page.fill('#controlEntry','2026-12-05');await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEnd').press('Tab');
+   const notice=page.locator('.tc-assignment-incidents');
+   if(shown)await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+   else{
+    await notice.getByText(/^Incidencias detectadas/).waitFor();
+    assert.equal(await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).count(),0);
+   }
+   if(mode==='active')assert.match(await notice.innerText(),/Obra de prueba A/);
+   if(mode==='unavailable')assert.match(await notice.innerText(),/Otra obra/);
+   await page.locator('#closeTask').click();
+  };
+  try{
+   await checkOtherWork('active',true);
+   await checkOtherWork('archived',false);
+   await checkOtherWork('unavailable',true);
+   assert(scopedChecks>=3);
+  }finally{await page.unroute(scopedWorks);await page.evaluate(works=>{NATIVE_WORKS=works},originalWorkRows)}
+  console.log('PASS assignment availability checks exact current work status, including works absent from cache; failures retain a possible overlap.');
   await page.evaluate(id=>editWorkContractor(null,id),companyId);
   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
