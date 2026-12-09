@@ -3447,6 +3447,62 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   }finally{await ganttCompany.close()}
 
+  const optionalPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await optionalPage.goto('http://127.0.0.1:'+port);
+   await optionalPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const fixture=await optionalPage.evaluate(async()=>{
+    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B'),day='2020-05-01';
+    const [before,tasks]=await Promise.all([readAll('elite_work_plans','work_id=eq.'+work.id),readAll('elite_tasks','work_id=eq.'+work.id+'&order=id.asc')]);
+    await editDailyReport(null,work.id,day);
+    return {work:work.id,day,activity:before[0].phases.find(p=>!p.is_group).id,before,tasks};
+   });
+   await optionalPage.getByText('Elegir actividad',{exact:true}).click();
+   await optionalPage.selectOption('#dailyActivity',fixture.activity);
+   await optionalPage.locator('#dailyAdd').click();
+   assert.equal(await optionalPage.locator('#daPercent0').inputValue(),'');
+   assert.equal(await optionalPage.locator('#daPercent0').getAttribute('required'),null);
+   await optionalPage.fill('#daWorkers0','3');
+   await optionalPage.fill('#daNote0','Ejecución sin medición QA');
+   const rpc='**/rest/v1/rpc/elite_save_daily_activities';
+   let writes=0,reportId;
+   await optionalPage.route(rpc,async route=>{
+    writes++;
+    if(writes!==1)return route.continue();
+    const submitted=route.request().postDataJSON();reportId=submitted.target_report;
+    assert.equal(submitted.new_activities[0].progress_pct,null);
+    const response=await route.fetch();assert(response.ok(),await response.text());await route.abort('failed');
+   });
+   await optionalPage.locator('#dailySave').click();
+   await optionalPage.getByText('Guardado sin confirmar.',{exact:false}).waitFor();
+   await optionalPage.locator('#dailySave').click();
+   await optionalPage.locator('#dailyForm').waitFor({state:'detached'});
+   assert.equal(writes,1,'Recovery does not duplicate a report without a measurement');
+   await optionalPage.unroute(rpc);
+   const checked=await optionalPage.evaluate(async({work,id})=>{
+    const [reports,plans,tasks]=await Promise.all([readAll('elite_daily_reports','id=eq.'+id),readAll('elite_work_plans','work_id=eq.'+work),readAll('elite_tasks','work_id=eq.'+work+'&order=id.asc')]);
+    return {reports,plans,tasks};
+   },{work:fixture.work,id:reportId});
+   assert.equal(checked.reports.length,1);
+   assert.equal(checked.reports[0].activities[0].progress_pct,null);
+   assert.equal(checked.reports[0].activities[0].workers,3);
+   assert.deepEqual(checked.plans,fixture.before);
+   assert.deepEqual(checked.tasks,fixture.tasks);
+   await optionalPage.evaluate(id=>editDailyReport(id),reportId);
+   assert.equal(await optionalPage.locator('#daPercent0').inputValue(),'');
+   await optionalPage.fill('#daPercent0','0');
+   await optionalPage.locator('#dailySave').click();
+   await optionalPage.locator('#dailyForm').waitFor({state:'detached'});
+   const recorded=await optionalPage.evaluate(async({work,id,activity,day})=>{
+    const [plan]=await readAll('elite_work_plans','work_id=eq.'+work);
+    const [report]=await readAll('elite_daily_reports','id=eq.'+id);
+    return {value:report.activities[0].progress_pct,measurement:plan.phases.find(p=>p.id===activity).observations.find(o=>o.date===day)};
+   },{...fixture,id:reportId});
+   assert.equal(recorded.value,0);assert.equal(recorded.measurement.percent,0);
+   assert.equal(recorded.measurement.report_id,reportId);
+   console.log('PASS report without measurement: nullable progress, unchanged Gantt/tasks after lost response and explicit zero saved only when entered.');
+  }finally{await optionalPage.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
