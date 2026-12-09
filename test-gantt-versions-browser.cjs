@@ -754,6 +754,35 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return work.id;
   });
   await page.locator('#dailyManual').click();
+  // A single work-level company can be suggested before saving, even without a Gantt.
+  const unplannedAssignments=await page.evaluate(({work,company})=>{
+   const original=structuredClone(WORK_CONTRACTORS);
+   const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id;
+   const candidate={id:'manual-company-valid-qa',work_id:work,activity_id:null,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat(
+    candidate,{...candidate,id:'manual-company-second-concept-qa',concept_id:'qa-concept-same-company'},
+    {...candidate,id:'manual-company-other-qa',contractor_id:other,entry_date:'2026-11-20'},
+    {...candidate,id:'manual-company-historical-qa',contractor_id:other,unlinked_at:'2026-11-18T00:00:00Z'}
+   );
+   return original;
+  },{work:noGanttWork,company:companyId});
+  try{
+   for(const [date,expected] of [['2026-11-19',companyId],['2026-11-20',''],['2026-11-21','']]){
+    await page.evaluate(({work,date})=>editDailyReport(null,work,date),{work:noGanttWork,date});
+    assert.equal(await page.locator('.tc-daily-activity').count(),0,'A linked company does not invent a work item');
+    await page.locator('#dailyManual').click();
+    assert.equal(await page.locator('#daCompany0').inputValue(),expected);
+    assert.equal(await page.locator('#daQuantity0').count(),0);
+    if(expected){
+     assert.equal(await page.locator('#daConcept0 option').first().getAttribute('value'),'');
+     assert.equal(await page.locator('#daConcept0').inputValue(),'');
+     await page.locator('#daCompany0').selectOption('');
+     assert.equal(await page.locator('#daCompany0').inputValue(),'','Do not reinstate a suggestion explicitly cleared');
+    }
+    await page.locator('#closeTask').click();
+   }
+  }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved},unplannedAssignments)}
+  console.log('PASS unplanned daily reports: suggest only one active company, count it once across resources, no quantity or automatic work, owner can clear.');
   // The same known supplier remains selectable but is only highlighted within its booking dates.
   const bookingId='dated-booking-for-qa';
   await page.evaluate(({work,company,bookingId})=>{WORK_CONTRACTORS.push({id:bookingId,work_id:work,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'})},

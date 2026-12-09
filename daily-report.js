@@ -85,7 +85,8 @@ function activeBooking(row,work,date){
 }
 function newEntry(activity){
  const companies=typeof CONTRACTORS==='undefined'?[]:CONTRACTORS,assignments=typeof WORK_CONTRACTORS==='undefined'?[]:WORK_CONTRACTORS;
- const linked=activity?assignments.filter(row=>row.activity_id===activity.id&&activeBooking(row,draft.work_id,draft.report_date)):[];
+ const unplanned=!activity&&!reportable(plan).length;
+ const linked=assignments.filter(row=>(activity?row.activity_id===activity.id:unplanned&&!row.activity_id)&&activeBooking(row,draft.work_id,draft.report_date));
  const candidates=new Set([activity?.contractor_id,...linked.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
  const assigned=candidates.size===1?[...candidates][0]:null;
  // A suggested company does not imply a resource was used or a quantity was executed.
