@@ -3,6 +3,21 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
 const term=(id,price,date='2026-11-01')=>({id,mode:'unit',unit:'h',price,valid_from:date,reference:'Contrato QA',note:'Revisión de prueba'}),one=term('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',40.125),two=term('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',45,'2026-12-01');
 assert.equal(T.validate(one),one);assert.equal(T.forDate([one,two],'2026-11-30'),one);assert.equal(T.forDate([one,two],'2026-12-01'),two);assert.equal(T.forDate([one,two],'2026-10-31'),null);
 assert.throws(()=>T.validate({...one,valid_from:'2026-02-31'}));assert.throws(()=>T.validate({...one,price:-1}));assert.throws(()=>T.validate({...one,mode:'fixed',unit:'h'}));assert.throws(()=>T.validate({...one,note:''}));T.validate({...one,mode:'fixed',unit:'contrato',price:1000});
+const planned={concept_id:'qa-resource',concept_unit:'h',planned_quantity:2.5,entry_date:'2026-11-06',planned_end:'2026-11-09',economic_terms:[one,two]};
+assert.equal(T.plannedCost(planned),100.31);
+assert.equal(T.plannedCost({...planned,planned_end:two.valid_from}),null,'Do not silently spread a quantity across rates');
+assert.equal(T.plannedCost({...planned,planned_end:two.valid_from,economic_terms:[one,{...two,price:one.price}]}),100.31,'A revision without a price or unit change is compatible');
+assert.equal(T.plannedCost({...planned,entry_date:'2026-10-31'}),null,'No estimate if the contract has no rate at the start');
+assert.equal(T.plannedCost({...planned,planned_end:null}),null,'Do not infer the duration of a work-wide assignment');
+assert.equal(T.plannedCost({...planned,concept_unit:'día'}),null,'Do not mix hours and days');
+assert.equal(T.plannedCost({...planned,economic_terms:[{...one,mode:'fixed',unit:'contrato',price:1000}]}),null,'A fixed contract is not multiplied by planned units');
+assert.equal(T.plannedCost({...planned,planned_quantity:null}),null);
+assert.equal(T.plannedCost({...planned,unlinked_at:'2026-11-08T12:00Z'}),null);
+assert.equal(T.plannedCost({...planned,economic_terms:[{...one,price:0}]}),0,'An explicit free rate is different from a missing rate');
+assert.equal(T.plannedCost({...planned,concept_unit:'m²',planned_quantity:20,economic_terms:[{...one,unit:'m²',price:12.25}]}),245);
+assert.equal(T.plannedCost({...planned,concept_unit:'jornal',planned_quantity:3,economic_terms:[{...one,unit:'jornal',price:110}]}),330);
+assert.equal(T.plannedCost({...planned,planned_end:null,entry_date:null,activity_id:'leaf'},{id:'leaf',start:'2026-11-06',end:'2026-11-09'}),100.31);
+assert.equal(T.plannedCost({...planned,planned_end:'2026-11-31'}),null);
 (async()=>{const db=new PGlite();try{
 await db.exec(`create role anon;create role authenticated;create schema auth;create schema elite_private;create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;
 create table public.elite_works(id uuid primary key,user_id uuid not null,archived_at timestamptz);
