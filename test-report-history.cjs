@@ -62,6 +62,24 @@ assert.deepEqual(perActivity,[{activity:'Montaje',text:'2,5 h · Bomba · 2 oper
 assert.equal(JSON.stringify(resourceInput),resourceBefore);
 assert(!perActivity.some(row=>row.text.includes('4 operarios')));
 
+const legacy={work_id:'a',format_version:1,report_date:'2026-11-18',progress_pct:0,notes:'Parte original',
+ labor:[{name:'Peones',quantity:2,duration:7.5,unit:'hour',admin:false},{name:'No válido',quantity:0,duration:7.5,unit:'hour'}],
+ machines:[{name:'Grúa',quantity:1,duration:1,unit:'day'}]};
+const legacyBefore=JSON.stringify(legacy),legacyCsv=context.TCReportHistory.csv([legacy],[]);
+assert.deepEqual(Array.from(resources(legacy),r=>r.text),['2 operarios × 7,5 h · Peones (registro anterior)','1 máquina × 1 día · Grúa (registro anterior)']);
+assert.equal(resources(legacy,'a-id').length,0,'A filter must not attribute old resources to its company');
+assert(legacyCsv.includes('"Peones";"2";"operario";"Registro anterior · 7,5 h por operario"'));
+assert(legacyCsv.includes('"Grúa";"1";"máquina";"Registro anterior · 1 día por máquina"'));
+assert(legacyCsv.includes('"Obra";"";"";"0"'));
+assert(legacyCsv.includes('Parte original'));assert(!legacyCsv.includes('No válido'));
+assert.equal(legacyCsv.split('\r\n').filter(Boolean).length,4);
+const mixed={...legacy,format_version:2,activities:resourceInput.activities};
+assert.equal(resources(mixed).length,4,'Converted reports retain their original resources separately');
+const companyMixed={...mixed,activities:[{...resourceInput.activities[0],contractor_id:'a-id'}]};
+assert.equal(resources(companyMixed,'a-id').length,1);
+assert(!context.TCReportHistory.csv([companyMixed],[],'a-id').includes('Peones'));
+assert.equal(JSON.stringify(legacy),legacyBefore);
+
 (async()=>{
 let pending=context.openFollowup();context.selectSection('tasks');context.mode='tasks';node('content').innerHTML='Tareas';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Tareas');assert.equal(context.DAILY_REPORTS.length,0);
 pending=context.openFollowup();const obsolete=resolveRead;let latest=context.openFollowup();resolveRead(records);await latest;obsolete([]);await pending;assert.equal(context.DAILY_REPORTS.length,4);
