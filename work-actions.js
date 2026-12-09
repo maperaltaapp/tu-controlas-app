@@ -2,14 +2,14 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id),SEVERITY={info:'Informativa',warning:'Incidencia',critical:'Crítica'},STATES={open:'Abierta',doing:'En seguimiento',resolved:'Resuelta'};
-let incidents=[],requestGeneration=0,navigationGeneration=0,incidentWork='',incidentCompany='',incidentState='all';
+let incidents=[],incidentWorks=new Set(),requestGeneration=0,navigationGeneration=0,incidentWork='',incidentCompany='',incidentState='all';
 const beforeSection=selectSection;selectSection=function(...args){navigationGeneration++;return beforeSection(...args)};
 const context=()=>{const id=selectedSection==='gantts'?G2.work:selectedSection==='checklist'?checkWorkId:selectedSection==='contractors'?planningWork:selectedSection==='followup'?followWork:selectedSection==='incidents'?incidentWork:selectedSection==='works'?workDetailId:selectedSection==='tasks'&&taskWork!=='all'?taskWork:null;return NATIVE_WORKS.some(w=>w.id===id&&!w.archived_at)?id:null};
 root.tcActionContext=context;
 const beforeRender=render;render=function(...args){if(mode==='incidents')return openIncidents(incidentWork,incidentCompany);return beforeRender(...args)};
 const actions=document.createElement('nav');actions.id='tcCreateActions';actions.className='tc-create-actions';actions.setAttribute('aria-label','Crear');actions.hidden=!session?.access_token;actions.innerHTML='<button type="button" data-create="task">+ Tarea</button><button type="button" data-create="part">+ Parte</button><button type="button" data-create="incident">+ Incidencia</button>';document.querySelector('.elite-header').append(actions);
 const menuButton=document.createElement('button');menuButton.textContent='Incidencias';menuButton.type='button';menuButton.onclick=()=>{const id=context();$('eliteMenu').hidden=true;openIncidents(id)};$('eliteMenu').append(menuButton);
-const beforeShow=show;show=function(...args){beforeShow(...args);actions.hidden=false};const beforeEnd=sessionViewEnded;sessionViewEnded=function(...args){requestGeneration++;incidents=[];incidentWork='';incidentCompany='';incidentState='all';DAILY_REPORTS=[];followDraft=null;followWork='';actions.hidden=true;beforeEnd(...args)};
+const beforeShow=show;show=function(...args){beforeShow(...args);actions.hidden=false};const beforeEnd=sessionViewEnded;sessionViewEnded=function(...args){requestGeneration++;incidents=[];incidentWorks.clear();incidentWork='';incidentCompany='';incidentState='all';DAILY_REPORTS=[];followDraft=null;followWork='';actions.hidden=true;beforeEnd(...args)};
 root.tcQuickCreate=async function(kind){if(!session?.access_token||!nativeReady)return;const id=context(),epoch=sessionEpoch,owner=session?.user?.id||null,generation=++requestGeneration,nav=navigationGeneration;const current=()=>!!owner&&owner===session?.user?.id&&!!session?.access_token&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;try{if(kind==='task')return openTaskForm(null,id);if(kind==='company')return tcCreateCompany(id);if(kind==='incident')return tcEditIncident(null,id,selectedSection==='incidents'?incidentCompany:null,selectedSection==='gantts'?G2.selected:null);if(kind!=='part'||!current())return;if(selectedSection==='followup'&&root.tcNewDailyReport)return await root.tcNewDailyReport();if(id)followWork=id;return await editDailyReport(null,id||'')}catch(e){if(current())statusMessage(e.message,true)}};
 actions.querySelectorAll('button').forEach(b=>b.onclick=()=>tcQuickCreate(b.dataset.create));
 root.openIncidents=async function(workId=null,companyId=null){
@@ -23,10 +23,22 @@ root.openIncidents=async function(workId=null,companyId=null){
  $('eliteSection').textContent='Incidencias';$('title').textContent='Incidencias';
  $('content').innerHTML='<section class="panel"><p role="status">Cargando incidencias…</p></section>';
  try{
-  const filter=incidentCompany?'contractor_id=eq.'+encodeURIComponent(incidentCompany)+'&':'';
-  const rows=await readAll('elite_incidents',filter+'order=incident_date.desc,created_at.desc,id.asc');
+  const companyFilter=incidentCompany?'contractor_id=eq.'+encodeURIComponent(incidentCompany)+'&':'';
+  const scope=incidentWork?'work_id=eq.'+encodeURIComponent(incidentWork)+'&':'';
+  const rows=await readAll('elite_incidents',companyFilter+scope+'order=incident_date.desc,created_at.desc,id.asc');
   if(!current())return;
-  incidents=rows;renderIncidents();
+  const listed=new Set(rows.map(row=>row.work_id));
+  // Preserve the choice of archived works without downloading their incident contents.
+  if(incidentWork){
+   const archived=NATIVE_WORKS.filter(work=>work.archived_at&&work.id!==incidentWork).map(work=>work.id);
+   for(let start=0;start<archived.length;start+=40){
+    const ids=archived.slice(start,start+40);
+    const matches=await readAll('elite_incidents',companyFilter+'work_id=in.('+ids.map(encodeURIComponent).join(',')+')&order=work_id.asc,id.asc','work_id');
+    if(!current())return;
+    for(const row of matches)listed.add(row.work_id);
+   }
+  }
+  incidents=rows;incidentWorks=listed;renderIncidents();
  }catch(error){
   if(!current())return;
   $('content').innerHTML=`<section class="panel"><p class="err" role="alert">${esc(error.message)}</p><button class="light" id="incRetry">Reintentar</button></section>`;
@@ -41,7 +53,7 @@ root.tcOpenCompanyIncidents=function(companyId){
 };
 function renderIncidents(){
  const company=CONTRACTORS.find(c=>c.id===incidentCompany);
- const works=NATIVE_WORKS.filter(w=>!w.archived_at||incidents.some(i=>i.work_id===w.id));
+ const works=NATIVE_WORKS.filter(w=>!w.archived_at||incidentWorks.has(w.id)||w.id===incidentWork);
  const rows=incidents.filter(i=>(!incidentWork||i.work_id===incidentWork)&&(incidentState==='all'||i.status===incidentState));
  const renderRow=i=>{
   const linkedCompany=CONTRACTORS.find(c=>c.id===i.contractor_id);
@@ -64,7 +76,7 @@ function renderIncidents(){
  </section>`;
  $('incNew').onclick=()=>tcEditIncident(null,incidentWork,incidentCompany);
  if(company)$('incCompanies').onclick=()=>openContractorDirectory();
- $('incWork').onchange=e=>{incidentWork=e.target.value;renderIncidents()};
+ $('incWork').onchange=e=>openIncidents(e.target.value,incidentCompany);
  $('incState').onchange=e=>{incidentState=e.target.value;renderIncidents()};
  $('content').querySelectorAll('[data-incident]').forEach(button=>button.onclick=()=>tcEditIncident(button.dataset.incident));
 }

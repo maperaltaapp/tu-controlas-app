@@ -77,6 +77,26 @@ await run("openIncidents('a')");
 await run("tcEditIncident('linked-incident')");
 assert.equal(dialogs,1,'an unavailable old report must not open the editor with the link silently removed');
 assert.deepEqual(calls.pop(),['error','Partes no disponibles']);
+const requested=[];
+let finishOld;
+context.readAll=(table,query,columns)=>{
+ requested.push([table,query,columns??'*']);
+ if(query.includes('work_id=in.('))return Promise.resolve([{work_id:'archived'}]);
+ const fake=work=>[{id:'test-'+work,work_id:work,description:'Contenido '+work,incident_date:'2026-01-01',status:'open',severity:'warning'}];
+ if(query.includes('work_id=eq.a'))return new Promise(resolve=>{finishOld=()=>resolve(fake('a'))});
+ return Promise.resolve(fake('b'));
+};
+const stale=run("openIncidents('a','company-a')");
+await run("openIncidents('b','company-a')");
+finishOld();await stale;
+assert.deepEqual(requested,[
+ ['elite_incidents','contractor_id=eq.company-a&work_id=eq.a&order=incident_date.desc,created_at.desc,id.asc','*'],
+ ['elite_incidents','contractor_id=eq.company-a&work_id=eq.b&order=incident_date.desc,created_at.desc,id.asc','*'],
+ ['elite_incidents','contractor_id=eq.company-a&work_id=in.(archived)&order=work_id.asc,id.asc','work_id']
+]);
+assert.match(node('content').innerHTML,/Contenido b/);
+assert.doesNotMatch(node('content').innerHTML,/Contenido a/);
+assert.match(node('content').innerHTML,/option value="archived"/);
 context.readAll=normalRead;
 context.selectSection('gantts');
 assert.equal(run('collectFollowRows("incidents")[0].name'),'Anterior');const copy=run('collectFollowRows("incidents")');copy[0].name='Cambiado';assert.equal(context.followDraft.incidents[0].name,'Anterior');await run("tcQuickCreate('part')");assert.deepEqual(calls.pop(),['part',null,'a']);context.sessionViewEnded();assert.equal(calls.length,0);assert.equal([...nodes.values()].find(n=>n.id==='tcCreateActions').hidden,true);assert.equal(context.DAILY_REPORTS.length,0);assert.equal(context.followDraft,null);console.log('PASS: three header actions and company creation within its tool, current visible work, archived-work exclusion, existing daily report reuse, navigation/session/racing-request guards and historical incident preservation.');})().catch(e=>{console.error(e);process.exitCode=1});
