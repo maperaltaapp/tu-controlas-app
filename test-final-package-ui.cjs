@@ -9,12 +9,12 @@ Object.defineProperty(window.HTMLSelectElement.prototype,'value',{get(){return t
 const prompts=[],messages=[],storage=new Map(),ctx=vm.createContext({document,console,crypto,Date,URL,URLSearchParams,Map,Set,TextEncoder,TextDecoder,Blob,structuredClone,location:{href:'http://qa.invalid/',origin:'http://qa.invalid',search:'',pathname:'/',hash:''},history:{replaceState(){}},navigator:{},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){},removeEventListener(){},setTimeout,clearTimeout,requestAnimationFrame:()=>0,cancelAnimationFrame(){},MutationObserver:window.MutationObserver,Event:window.Event,confirm:()=>true,prompt:()=>prompts.shift()??null});ctx.window=ctx;
 for(const script of document.querySelectorAll('script')){const src=script.getAttribute('src')?.split('?')[0];if(src?.startsWith('http'))continue;vm.runInContext(src?fs.readFileSync(src,'utf8'):script.textContent,ctx,{filename:src||'index-inline.js'})}
 const run=s=>vm.runInContext(s,ctx),id='11111111-1111-4111-8111-111111111111',item='22222222-2222-4222-8222-222222222222';
-run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORKS=[{id:'${id}',user_id:'A',name:'Obra de prueba',execution_state:'execution',updated_at:'v1',workspace_layout:null}];WORK_PLANS=[{work_id:'${id}',revision:1,phases:[{id:'leaf',name:'Partida',start:'2026-11-01',end:'2026-12-01',weight:100,observations:[{date:'2026-11-25',percent:50}]}],baseline:[{id:'leaf',name:'Partida',start:'2026-11-01',end:'2026-12-01',weight:100}],baseline_at:'2026-11-01'}];CHECKLIST_ITEMS=[{id:'${item}',work_id:'${id}',section:'prep',title:'Ensayo',notes:'Dato original',position:0,updated_at:'r1'}];checkWorkId='${id}';checkSection='prep';statusMessage=(m)=>messages.push(m);`);ctx.messages=messages;
+run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORKS=[{id:'${id}',user_id:'A',name:'Obra de prueba',execution_state:'execution',updated_at:'v1',workspace_layout:null}];WORK_PLANS=[{work_id:'${id}',revision:1,phases:[{id:'leaf',name:'Partida',start:'2026-11-01',end:'2026-12-01',weight:100,observations:[{date:'2026-11-25',percent:50}]}],baseline:[{id:'leaf',name:'Partida',start:'2026-11-01',end:'2026-12-01',weight:100}],baseline_at:'2026-11-01'}];CHECKLIST_ITEMS=[{id:'${item}',work_id:'${id}',user_id:'A',section:'prep',title:'Ensayo',notes:'Dato original',position:0,updated_at:'r1'}];checkWorkId='${id}';checkSection='prep';statusMessage=(m)=>messages.push(m);`);ctx.messages=messages;
 (async()=>{
  // Both entry points edit the same provider sheet. Registry rows retain their company IDs.
  const companyId='33333333-3333-4333-8333-333333333333';
  const company={id:companyId,name:'Áridos y suministros industriales de Levante',kind:'supplier',trade:'Áridos para cimentaciones y pavimentos',phone:'123',updated_at:'c1'};
- const provider={id:item,work_id:id,contractor_id:companyId,name:company.name,scope:company.trade,updated_at:'r1',notes:'',cell_values:{}};
+ const provider={id:item,work_id:id,user_id:'A',contractor_id:companyId,name:company.name,scope:company.trade,updated_at:'r1',notes:'',cell_values:{}};
  ctx.testCompanies=[{...company,id:'z',name:'Zanjas',trade:'Excavación',kind:'subcontractor'},company,{...company,id:'retired',archived_at:'ayer'}];
  run("CONTRACTORS=testCompanies;eliteNavigate('suppliers')");
  const get=k=>document.getElementById(k);
@@ -50,25 +50,42 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
  const search=document.getElementById('sheetSearch');search.oninput({target:{value:'original ensa',selectionStart:13}});assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr input[aria-label="Notas · Ensayo"]').length,1);document.getElementById('sheetSearch').oninput({target:{value:'palabra inexistente',selectionStart:18}});assert(!document.querySelector('input[aria-label="Notas · Ensayo"]'));document.getElementById('sheetSearch').oninput({target:{value:'',selectionStart:0}});
- // Navigation regression: first entry fetches three canonical collections; switching
- // between types and works must not perform any network read. Reentry refreshes.
- const reads=[];const checklistTables=['elite_tasks','elite_work_checklist_items','elite_work_contractors'].sort();const readSnapshot=async(table)=>{if(checklistTables.includes(table))reads.push(table);return table==='elite_work_checklist_items'?run('CHECKLIST_ITEMS'):[]};ctx.readAll=readSnapshot;
+ // Read full rows only for the chosen work and only identifiers for choices from other works.
+ const reads=[],requests=[];const checklistTables=['elite_tasks','elite_work_checklist_items','elite_work_checklist_items','elite_work_contractors','elite_work_contractors'].sort();
+ const readSnapshot=async(table,query='',columns='*')=>{
+  if(checklistTables.includes(table)){reads.push(table);requests.push({table,query,columns})}
+  if(table!=='elite_work_checklist_items')return [];
+  const selected=new URLSearchParams(query).get('work_id'),all=run('CHECKLIST_ITEMS');
+  return columns==='user_id,work_id,section'?all.map(({user_id,work_id,section})=>({user_id,work_id,section})):all.filter(row=>!selected||selected==='eq.'+row.work_id);
+ };ctx.readAll=readSnapshot;
  run("selectSection('tasks')");await run("openChecklist('prep')");
- assert.deepEqual([...reads].sort(),checklistTables,'initial entry must read each checklist table once');
+ assert.deepEqual([...reads].sort(),checklistTables,'initial entry reads full work scope plus two small indexes');
+ assert(requests.filter(row=>row.columns==='*').every(row=>row.query.includes('work_id=eq.'+id)));
+ assert.deepEqual(requests.filter(row=>row.columns!=='*').map(row=>row.columns).sort(),['user_id,work_id','user_id,work_id,section']);
  await run("openChecklist(null)");assert.equal(run('checkSection'),'execution');
- await run("openChecklist('providers')");assert.equal(reads.length,3);assert.equal(run('checkSection'),'providers');
- await run("openChecklist('prep')");assert.equal(reads.length,3);
+ await run("openChecklist('providers')");assert.equal(reads.length,5);assert.equal(run('checkSection'),'providers');
+ await run("openChecklist('prep')");assert.equal(reads.length,5);
  await ctx.tcSupplierTab('registry');
  await run("openChecklist('prep')");
- assert.equal(reads.length,3,'A prompt return from Empresas should not reread shared data');
+ assert.equal(reads.length,5,'A prompt return from Empresas should not reread shared data');
 
  assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
- run("selectSection('works')");await run("openChecklist('prep')");assert.equal(reads.length,6);
+ const nextWork='44444444-4444-4444-8444-444444444444';
+ run(`NATIVE_WORKS.push({id:'${nextWork}',user_id:'A',name:'Otra obra QA',workspace_layout:null});CHECKLIST_ITEMS.push({id:'other-row',user_id:'A',work_id:'${nextWork}',title:'Otra fila QA',section:'prep',position:0})`);
+ await run(`openChecklist('prep','${nextWork}')`);
+ assert.equal(reads.length,10);assert(requests.slice(-5).filter(row=>row.columns==='*').every(row=>row.query.includes('work_id=eq.'+nextWork)));
+ assert(document.querySelector('input[aria-label="Notas · Otra fila QA"]'));
+ assert.equal(run(`CHECKLIST_ITEMS.some(r=>r.id==='${item}')`),true,'Changing works does not erase the other cached checklist');
+ assert(document.querySelector('#tcTemplateSelect option[value="'+id+'|prep"]'));
+ await run(`openChecklist('prep','${id}')`);
+ run(`NATIVE_WORKS=NATIVE_WORKS.filter(w=>w.id!=='${nextWork}');CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(r=>r.work_id!=='${nextWork}')`);
+ reads.splice(5);requests.splice(5);
+ run("selectSection('works')");await run("openChecklist('prep')");assert.equal(reads.length,10);
  // A failed first read cannot promote a stale snapshot into an active cache.
  run("selectSection('works')");ctx.readAll=async()=>{throw Error('Sin conexión')};
  await run("openChecklist('prep')");assert(document.getElementById('content').textContent.includes('Sin conexión'));
  ctx.readAll=readSnapshot;
- await run("openChecklist('prep')");assert.equal(reads.length,9);
+ await run("openChecklist('prep')");assert.equal(reads.length,15);
  // A late first-load response from another account cannot enter B's cache.
  run("selectSection('works')");let release;const slow=new Promise(r=>release=r);ctx.readAll=()=>slow;
  const original=run('CHECKLIST_ITEMS');const old=run("openChecklist('prep')");

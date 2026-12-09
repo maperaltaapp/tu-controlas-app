@@ -392,7 +392,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(id=>gEdit(id),selectedActivity);
   assert.equal(await assignmentNotice.isVisible(),false);
   await page.locator('#closeTask').click();
-  await page.evaluate(()=>openChecklist('providers',NATIVE_WORKS.find(work=>work.name==='Obra de prueba A').id));
+  const checklistWork=await page.evaluate(()=>NATIVE_WORKS.find(work=>work.name==='Obra de prueba A').id);
+  const checklistReads=[];
+  const checklistEntry=request=>request.method()==='GET'&&['elite_work_checklist_items','elite_work_contractors','elite_tasks'].includes(new URL(request.url()).pathname.split('/').at(-1));
+  const captureChecklist=request=>{
+   if(!checklistEntry(request))return;
+   const args=new URL(request.url());checklistReads.push({table:args.pathname.split('/').at(-1),scope:args.searchParams.get('work_id'),fields:args.searchParams.get('select')});
+  };
+  page.on('request',captureChecklist);
+  await page.evaluate(id=>openChecklist('providers',id),checklistWork);
+  await page.locator('#sheetAddRow').waitFor();
+  page.off('request',captureChecklist);
+  const fullTables=checklistReads.filter(row=>row.fields==='*');
+  assert.deepEqual(fullTables.map(row=>row.table).sort(),['elite_tasks','elite_work_checklist_items','elite_work_contractors']);
+  assert(fullTables.every(row=>row.scope==='eq.'+checklistWork));
+  assert.deepEqual(checklistReads.filter(row=>row.fields!=='*').map(row=>row.fields).sort(),['user_id,work_id','user_id,work_id,section']);
+  console.log('PASS checklist entry reads full rows only for the selected work and lightweight cross-work template metadata.');
   await page.locator('#sheetAddRow').click();
   assert.equal(await page.locator('#controlRowWork option:checked').innerText(),'Obra de prueba A');
   await page.selectOption('#controlProvider',companyId);
