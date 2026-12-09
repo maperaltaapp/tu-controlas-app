@@ -884,12 +884,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
   const resourceCalendarFixture=await page.evaluate(()=>{
    const a=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id,b=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B').id;
-   const originals=structuredClone(WORK_PLANS),cal={anchor:'2026-12-01',weekdays:[1,2,3,4,5],exceptions:[]};
+   const originals=structuredClone(WORK_PLANS),cal={anchor:'2026-12-01',weekdays:[1,2,3,4,5],exceptions:[{date:'2026-12-07',working:true,name:'Lunes laborable de prueba'}]};
    const A={...planOf(a),work_id:a,working_calendar:cal};
    const row={id:'availability-calendar-fixture',name:'Actividad calendario QA',start:'2026-12-04',end:'2026-12-07'};
    const B={...planOf(b),work_id:b,working_calendar:cal,phases:[row]};
    WORK_PLANS=WORK_PLANS.filter(plan=>plan.work_id!==a&&plan.work_id!==b).concat(A,B);
    return {work:b,activity:row.id,originals};
+  });
+  const overlapRows=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('contractor_id')==='eq.'+companyId&&url.searchParams.get('select')?.includes('activity_name,concept_id,entry_date,planned_end');
+  await page.route(overlapRows,async route=>{
+   const response=await route.fetch();
+   const rows=await response.json();
+   await route.fulfill({response,json:rows.map(row=>row.id===reviewed.id?{...row,planned_end:'2026-12-07'}:row)});
   });
   try{
    await page.evaluate(({work,activity,company})=>editWorkContractor(null,company,{workId:work,activityId:activity}),{...resourceCalendarFixture,company:companyId});
@@ -898,12 +904,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#controlEnd').press('Tab');
    const notice=page.locator('.tc-assignment-incidents');
    await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
-   assert.match(await notice.innerText(),/04\/12\/2026 → 04\/12\/2026/);
+   const calendarDates=notice.locator('[data-tc-overlap-dates][aria-label="Días laborables coincidentes"]');
+   const coincident=calendarDates.locator('time');
+   await coincident.first().waitFor();
+   assert.deepEqual(await coincident.evaluateAll(el=>el.map(e=>e.dateTime)),['2026-12-04']);
+   await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEnd').press('Tab');
+   await calendarDates.locator('time[datetime="2026-12-07"]').waitFor({timeout:5000});
+   assert.deepEqual(await coincident.evaluateAll(el=>el.map(e=>e.dateTime)),['2026-12-04','2026-12-07']);
+   assert.doesNotMatch(await calendarDates.innerText(),/→/,'A closed weekend must not appear inside a continuous warning');
+   await page.fill('#controlEnd','2026-12-06');await page.locator('#controlEnd').press('Tab');
    await page.fill('#controlEntry','2026-12-05');await page.locator('#controlEntry').press('Tab');
    await page.waitForFunction(()=>!document.querySelector('.tc-assignment-incidents')?.textContent.includes('Posible conflicto de disponibilidad'));
    assert.equal(await notice.getByText(/^Incidencias detectadas/).count(),1,'Incidents remain visible when the only overlap is on closed days');
    await page.locator('#closeTask').click();
-  }finally{await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
+  }finally{await page.unroute(overlapRows);await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
   await page.evaluate(id=>editWorkContractor(null,id),companyId);
   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
