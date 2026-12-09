@@ -1090,5 +1090,5 @@ function importDialog(info,plan){
 detail=function(id){show(id)};
 root.tcEconomyPrueba=()=>show(DEMO);root.tcOpenEconomy=(id,page)=>show(id||NATIVE_WORKS.find(w=>!w.archived_at&&w.execution_state==='execution')?.id||NATIVE_WORKS.find(w=>!w.archived_at)?.id||DEMO,page);
 const menu=document.getElementById('eliteMenu');if(menu&&!menu.querySelector('#ecPrueba')){const button=document.createElement('button');button.id='ecPrueba';button.textContent='Control de Avance · Prueba';button.type='button';button.onclick=()=>{menu.hidden=true;show(DEMO)};menu.append(button)}
-return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries};
+return {DEMO,physical,physicalMeasurement,reportMeasurements,lacksActivities,planned,curve,finance,example,graph,approximateSeries};
 });

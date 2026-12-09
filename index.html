@@ -480,7 +480,8 @@ function groupDragActive(){return draggedStateGroup&&draggedStateGroup.epoch===s
 function workState(w){return Object.hasOwn(WORK_STATES,w.execution_state)?w.execution_state:''}
 function workStateOptions(w){return fieldOptions({'':'Elige el estado…',...WORK_STATES},workState(w))}
 function renderWorkCard(w){const cards=w.cards.filter(c=>!c.closed),p=measuredWorkProgress(w);return `<article class="work" draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><button class="work-open" onclick="if(Date.now()>workDragClickUntil)detail('${w.id}')"><h3>${esc(w.name)}</h3><div class="small">Inicio: ${workDateLabel(w.start_date)}<br>Fin: ${workDateLabel(w.end_date)}<br>Pendientes con fecha: <b>${cards.filter(c=>!taskDone(c)&&validTaskDate(c)).length}</b></div>${p==null?'<div class="small">Sin mediciones</div>':`<div class="bar"><i style="width:${p}%"></i></div><div class="small">${planningNumber(p)}% avance físico</div>`}</button>${desktopWorkTasks(cards)}</article>`}
-function renderWorkStateGroups(ws,prices=new Map()){
+const portfolioProgressLabel=(value,partial=false)=>value===null?'Sin mediciones':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(value)+' %'+(partial?' parcial':'');
+function renderWorkStateGroups(ws,prices=new Map(),reports=new Map(),pendingReports=new Set()){
  const order=workStateOrder(),occupied=new Set(ws.map(workPortfolioGroup)),visible=order.filter(state=>occupied.has(state));
  return [...order,'','finished'].map(state=>{
   const rows=ws.filter(w=>workPortfolioGroup(w)===state),execution=state==='execution',label=state==='finished'?'Obras finalizadas':WORK_STATES[state]||'Pendientes de estado';
@@ -492,9 +493,10 @@ function renderWorkStateGroups(ws,prices=new Map()){
    if(!execution)return rowStart+'</tr>';
    const plan=planOf(w.id),date=planningToday(),measurement=window.TCEconomy?.physicalMeasurement?.(plan,date);
    const progress=measurement?measurement.value:window.TCEconomy?TCEconomy.physical(plan,date):measuredWorkProgress(w);
-   const value=progress===null?'Sin mediciones':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(progress)+' %'+(measurement&&!measurement.complete?' parcial':'');
+   const workOnly=reports.has(w.id)||pendingReports.has(w.id),shown=workOnly?reports.get(w.id)??null:progress;
+   const value=workOnly&&pendingReports.has(w.id)?'Cargando medición…':workOnly&&reports.get(w.id)===undefined?'Medición pendiente de cargar':portfolioProgressLabel(shown,!workOnly&&measurement&&!measurement.complete);
    return rowStart+`<td><span class="portfolio-long-date">${workDateLabel(w.start_date)}</span><span class="portfolio-short-date">${workShortDate(w.start_date)}</span></td><td><span class="portfolio-long-date">${workDateLabel(w.end_date)}</span><span class="portfolio-short-date">${workShortDate(w.end_date)}</span></td>
-    <td><button class="tc-work-progress" aria-label="Control de Avance de ${esc(w.name)}: ${esc(value)}" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(value)}${progress===null?'':`<progress value="${progress}" max="100" aria-hidden="true"></progress>`}</button></td></tr>`;
+    <td><button class="tc-work-progress" data-portfolio-progress="${w.id}" data-portfolio-name="${esc(w.name)}" aria-label="Control de Avance de ${esc(w.name)}: ${esc(value)}" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(value)}${shown===null?'':`<progress value="${shown}" max="100" aria-hidden="true"></progress>`}</button></td></tr>`;
   }).join('');
   return `<section class="work-state-section" ${rows.length?'':'hidden'} data-work-state="${state}" ondragover="overWorkState(event,this)" ondragleave="leaveWorkState(event,this)" ondrop="dropWorkState(event,this)"><div class="tc-work-scroll"><table class="tc-work-table">${execution?'<colgroup><col style="width:34%"><col style="width:19%"><col style="width:19%"><col style="width:28%"></colgroup>':''}
    <thead><tr class="tc-state-row"><th colspan="${execution?4:1}"><div class="tc-phase-heading"><span>${esc(label)} <span class="tc-phase-count">· ${rows.length}</span></span>${moves}</div></th></tr>
@@ -664,6 +666,22 @@ async function readPortfolioPrices(works,cut,guard=()=>true,read=readAll){
  }
  return prices;
 }
+async function readPortfolioMeasurements(works,cut,owner,guard=()=>true,read=readAll){
+ const ids=[...new Set(works.map(w=>w.id).filter(id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))];
+ const measurements=new Map();
+ for(let i=0;i<ids.length;i+=40){
+  if(!guard())return measurements;
+  const group=ids.slice(i,i+40),byId=new Map(group.map(id=>[id,[]]));
+  const rows=await read('elite_daily_reports','work_id=in.('+group.join(',')+')&user_id=eq.'+encodeURIComponent(owner)+'&report_date=lte.'+cut+'&progress_pct=not.is.null&order=report_date.asc,id.asc','id,user_id,work_id,report_date,progress_pct');
+  if(!guard())return measurements;
+  for(const row of rows){
+   if(row.user_id!==owner||!byId.has(row.work_id))throw Error('Mediciones de otra obra.');
+   byId.get(row.work_id).push(row);
+  }
+  for(const [id,items] of byId)measurements.set(id,TCEconomy.reportMeasurements(items,cut).at(-1)?.real??null);
+ }
+ return measurements;
+}
 function works(){
  mode='works';selectSection('works');workDetailId=null;$('title').textContent='Panel de Control';
  DATA=nativeBoards(true);
@@ -675,11 +693,20 @@ function works(){
  <div class="task-toolbar portfolio-search"><input type="search" id="portfolioQuery" aria-label="Buscar obra" placeholder="Buscar obra, número o fecha"><button class="dark" onclick="openWorkForm()">+ Obra</button></div>
  </div><div id="portfolioRows"></div><small id="priceState" role="status"></small></div>`;
  const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id;
+ const cut=planningToday(),reports=new Map();
+ const reportWorks=owner&&window.TCEconomy?.lacksActivities?ws.filter(w=>{
+  if(workPortfolioGroup(w)!=='execution')return false;
+  const original=planOf(w.id);
+  if(!TCEconomy.lacksActivities({phases:original.phases}))return false;
+  const active=window.TCGanttVersions?.activePlan(original,cut)||original;
+  return TCEconomy.lacksActivities(active);
+ }):[];
+ const pendingReports=new Set(reportWorks.map(w=>w.id));
  const live=()=>host===$('portfolioRows')&&epoch===sessionEpoch&&owner===session?.user?.id;
  let workSearchIndex=null;
  function draw(){
   const words=tcSearchWords(query.value),matches=!words.length?ws:searchWorks(words);
-  host.innerHTML=matches.length?renderWorkStateGroups(matches,prices):'<p class="empty-tasks">Sin obras en esta vista.</p>';
+  host.innerHTML=matches.length?renderWorkStateGroups(matches,prices,reports,pendingReports):'<p class="empty-tasks">Sin obras en esta vista.</p>';
  }
  function searchWorks(words){
   workSearchIndex??=ws.map(w=>{
@@ -690,6 +717,23 @@ function works(){
  }
  query.value=portfolioQuery;
  query.oninput=()=>{if(!live())return;portfolioQuery=query.value;draw()};draw();
+ if(reportWorks.length){
+  const showMeasurements=(items,failed=false)=>{
+   if(!live())return;
+   pendingReports.clear();
+   for(const w of reportWorks)reports.set(w.id,failed?undefined:items.get(w.id)??null);
+   for(const button of host.querySelectorAll('[data-portfolio-progress]')){
+    const id=button.dataset.portfolioProgress;if(!reports.has(id))continue;
+    const value=reports.get(id),label=failed?'Medición pendiente de cargar':portfolioProgressLabel(value);
+    button.textContent=label;
+    button.setAttribute('aria-label','Control de Avance de '+button.dataset.portfolioName+': '+label);
+    if(value!=null){
+     const bar=document.createElement('progress');bar.max=100;bar.value=value;bar.setAttribute('aria-hidden','true');button.append(bar);
+    }
+   }
+  };
+  readPortfolioMeasurements(reportWorks,cut,owner,live).then(showMeasurements).catch(()=>showMeasurements(null,true));
+ }
  if(owner&&ws.length){
   $('priceState').textContent='Cargando precios…';
   readPortfolioPrices(ws,planningToday(),live).then(totals=>{
@@ -1914,4 +1958,4 @@ $('enter').onclick=login;$('logout').onclick=logoutElite;initAccountRecovery();d
 </script><script src="interaction-refinement.js?v=1973a867a21e"></script><script src="work-dashboard.js?v=f32ae61d295d"></script><script src="gantt-contract-pdf.js"></script><script src="gantt-workbench.js?v=7a16a1b414ca"></script><script src="gantt-calendar.js?v=5797740c0d0d"></script>
 <script src="gantt-dependencies.js?v=20261203b"></script>
 <script src="gantt-print.js?v=39f11e9ec160"></script>
-<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=24d1ab4ee609"></script><script src="report-history.js?v=eeb15feea662"></script><script src="daily-report.js?v=bd34199d87f7"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=1f3a34f14ded"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=5e843820a750"></script><script src="cost-sheet-ui.js?v=24d3471ac398"></script><script src="economic-margin.js?v=865d97628240"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7c70c152bcd5"></script><script src="economic-v1.js?v=dafd5aad2e33"></script><script src="final-package.js?v=59ba2409cfed"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=80378356c8c8"></script></body></html>
+<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=24d1ab4ee609"></script><script src="report-history.js?v=eeb15feea662"></script><script src="daily-report.js?v=bd34199d87f7"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=1f3a34f14ded"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=5e843820a750"></script><script src="cost-sheet-ui.js?v=24d3471ac398"></script><script src="economic-margin.js?v=865d97628240"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7c70c152bcd5"></script><script src="economic-v1.js?v=598713bd3093"></script><script src="final-package.js?v=59ba2409cfed"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=80378356c8c8"></script></body></html>

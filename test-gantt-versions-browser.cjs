@@ -2821,6 +2821,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS aggregate physical history: confirmed 0 and 45 percent without Gantt, costs do not block and planned work stays independent.');
    await historicalPage.evaluate(()=>openWorkForm());
    await historicalPage.locator('#workName').fill('Tendencia física sin Gantt QA');
+   await historicalPage.selectOption('#workState','execution');
    await historicalPage.locator('#workSave').click();await historicalPage.locator('#workForm').waitFor({state:'detached'});
    await historicalPage.waitForFunction(()=>NATIVE_WORKS.some(row=>row.name==='Tendencia física sin Gantt QA'));
    const {work,finish}=await historicalPage.evaluate(async()=>{
@@ -2841,6 +2842,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await historicalPage.locator('.ec-cost path[data-series="cpi"]').count(),0);
    await wholeCurve.getByText('Fin estimado al 100 %: '+await historicalPage.evaluate(date=>workDateLabel(date),finish),{exact:true}).waitFor();
    console.log('PASS physical projection without Gantt: 75% measured remains separate from estimated finish. No cost or planned series invented.');
+   const portfolioRequest=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')?.startsWith('in.');
+   const seenPortfolio=[];let failPortfolio=true;
+   const ownerId=await historicalPage.evaluate(()=>session.user.id);
+   await historicalPage.route(portfolioRequest,route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if(!params.get('work_id')?.includes(work))return route.continue();
+    seenPortfolio.push(Object.fromEntries(params));
+    if(failPortfolio)return route.fulfill({status:503,json:{message:'Interrupción QA'}});
+    return route.continue();
+   });
+   await historicalPage.evaluate(()=>openWorkPortfolio());
+   const listed=historicalPage.locator('[data-portfolio-progress="'+work+'"]');
+   await listed.getByText('Medición pendiente de cargar',{exact:true}).waitFor();
+   assert.equal(await listed.locator('progress').count(),0);
+   failPortfolio=false;
+   await historicalPage.evaluate(()=>openWorkPortfolio());
+   await listed.getByText('75 %',{exact:true}).waitFor();
+   assert.equal(await listed.locator('progress').getAttribute('value'),'75');
+   assert.equal(seenPortfolio.length,2);
+   assert.equal(seenPortfolio[1].user_id,'eq.'+ownerId);
+   assert.equal(seenPortfolio[1].select,'id,user_id,work_id,report_date,progress_pct');
+   assert.equal(seenPortfolio[1].progress_pct,'not.is.null');
+   await historicalPage.unroute(portfolioRequest);
+   await listed.click();
+   await wholeCurve.getByText('3 mediciones de partes',{exact:false}).waitFor();
+   assert.equal((await wholeCurve.locator('dd').first().innerText()).replace(/\s/g,''),'75%');
+   console.log('PASS portfolio measured progress without Gantt matches Control de Avance, with scoped query and no false zero after a failure.');
    const dailyDay=await historicalPage.evaluate(()=>planningToday());
    const targetPlan=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+work;
    const milestone={id:'hito-qa',name:'Entrega de obra QA',start:dailyDay,end:dailyDay,milestone:true,weight:0};
