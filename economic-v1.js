@@ -304,13 +304,35 @@ function referenceDay(value){
  return Number.isFinite(timestamp.getTime())?referenceDayFormat.format(timestamp):null;
 }
 function costInitialReference(original,forecasts,date,margin){
- const v0=(original.reference_versions||[]).find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved');
+ const versions=original.reference_versions||[];
+ const v0=versions.find(v=>v.kind==='planned'&&v.version===0&&v.status==='approved');
  const approved=referenceDay(v0?v0.approved_date:original.baseline_at);
  if(!approved||approved>date)return null;
  const rows=leaves(v0?.phases||original.baseline||[]);
- const initial=v0?.economic_id?forecasts.find(f=>f.id===v0.economic_id&&f.as_of<=date):
-  margin.worksheetInitialBaseline(v0,forecasts,date)||margin.first(forecasts,'baseline',date);
- return {rows,initial,calendar:v0?.calendar??null};
+ const inCut=record=>{const key=referenceDay(record.as_of);return key!==null&&key<=date};
+ const otherCostIds=new Set(versions.filter(version=>version!==v0).map(version=>version.economic_id).filter(Boolean));
+ // A new V0 must identify its own cost. An unrelated later baseline is
+ // not an initial estimate even when it happens to contain the same tasks.
+ const initial=v0
+  ?v0.economic_id
+   ?forecasts.find(f=>f.id===v0.economic_id&&['baseline','pm_initial'].includes(f.snapshot_type)&&inCut(f))
+   :margin.worksheetInitialBaseline(v0,forecasts,date)
+  :margin.first(forecasts.filter(f=>inCut(f)&&!otherCostIds.has(f.id)),'baseline',date);
+ const costs=new Map(),ids=new Set(rows.map(row=>row.id)),lines=initial?.activity_costs;
+ const cents=value=>{
+  const n=typeof value==='number'?value:typeof value==='string'&&/^\d+(?:\.\d+)?$/.test(value.trim())?Number(value):NaN;
+  return VALID(n)&&n<=10000000000?Math.round(n*100):null;
+ };
+ const empty={rows,initial:null,calendar:v0?.calendar??null,costs:new Map()};
+ if(!ids.size||ids.size!==rows.length||!Array.isArray(lines)||lines.length!==rows.length)return empty;
+ let total=0;
+ for(const line of lines){
+  const n=cents(line.amount);
+  if(n===null||!ids.has(line.activity_id)||costs.has(line.activity_id))return empty;
+  total+=n;costs.set(line.activity_id,n/100);
+ }
+ if(total!==cents(initial.total_cost))return empty;
+ return {rows,initial,calendar:v0?.calendar??null,costs};
 }
 if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference};
 
@@ -330,8 +352,8 @@ function costCard(data,margin,pmi,displayedPhysical,scope){
  const original=data.originalPlan||plan;
  const selected=costInitialReference(original,forecasts,date,marginLib);
  const rows=selected?.rows||[],initial=selected?.initial;
- const costs=new Map((initial?.activity_costs||[]).map(c=>[c.activity_id,Number(c.amount)]));
- const hasPlan=!!selected&&rows.length&&costs.size===rows.length&&rows.every(row=>VALID(costs.get(row.id)));
+ const costs=selected?.costs??new Map();
+ const hasPlan=!!initial;
  // Initial costs follow the saved V0 calendar; projections use the live calendar.
  const fraction=scheduleFraction(selected?.calendar??plan.working_calendar,rows);
  const actual=new Map();

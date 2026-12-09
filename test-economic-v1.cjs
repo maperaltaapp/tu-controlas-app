@@ -3,7 +3,7 @@ const E=require('./economic-v1.js'),I=require('./economic-import.js');
 const marginForCurve=require('./economic-margin.js');
 {
  const phase={id:'a',name:'QA',start:'2026-11-20',end:'2026-12-08'};
- const oldCost={id:'historic',snapshot_type:'baseline',as_of:'2026-11-25',activity_costs:[{activity_id:'a',amount:94000}]};
+ const oldCost={id:'historic',snapshot_type:'baseline',as_of:'2026-11-25',total_cost:94000,activity_costs:[{activity_id:'a',amount:94000}]};
  const costs=[oldCost,{...oldCost,id:'replacement',as_of:'2026-12-02'}];
  const legacy={baseline_at:'2026-11-30T23:30:00Z',baseline:[phase]};
  assert.equal(E.costInitialReference(legacy,costs,'2026-11-30',marginForCurve),null,'Madrid approval was December 1');
@@ -13,6 +13,18 @@ const marginForCurve=require('./economic-margin.js');
  assert.equal(E.costInitialReference(exact,costs,'2026-12-02',marginForCurve),null,'do not replace a future explicit V0 with a legacy copy');
  assert.equal(E.costInitialReference(exact,costs,'2026-12-03',marginForCurve).initial.id,'historic');
  assert.equal(E.costInitialReference({...legacy,baseline_at:'not a date'},costs,'2026-12-10',marginForCurve),null);
+ const v1={...v0,id:'v1',version:1,economic_id:'historic'};
+ const at=(plan,records)=>E.costInitialReference(plan,records,'2026-12-10',marginForCurve).initial;
+ const unlinked={...exact,reference_versions:[{...v0,economic_id:null},v1]};
+ assert.equal(at(unlinked,[oldCost]),null,'A V1 cost must not become a V0 cost, even for the same activities');
+ assert.equal(at({...legacy,reference_versions:[v1]},[oldCost]),null,'Legacy V0 cannot use an explicitly linked later cost');
+ assert.equal(at(exact,[{...oldCost,snapshot_type:'offer'}]),null,'Offer is not Plan inicial');
+ assert.equal(at(exact,[{...oldCost,activity_costs:[{activity_id:'a',amount:null}],total_cost:0}]),null,'Missing amounts are not zero');
+ assert.equal(at(exact,[{...oldCost,total_cost:95000}]),null,'Amounts must match the stored reference total');
+ assert.equal(at(exact,[{...oldCost,activity_costs:[{activity_id:'a',amount:0}],total_cost:0}]).total_cost,0,'Explicit zero stays valid');
+ const worksheet={id:'ws',snapshot_type:'worksheet',as_of:'2026-12-05',worksheet_meta:{planning:{reference_id:v0.id,reference_version:0,reference_scope:''},input:{rows:[{activity_id:'a',initial:94000}]},totals:{initial:94000}}};
+ assert.equal(at(unlinked,[oldCost,worksheet]).id,'ws:initial-v0','A complete sheet explicitly tied to V0 is accepted');
+
 }
 
 // One nonworking day in the approved reference is unaffected by revisions
