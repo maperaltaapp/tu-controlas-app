@@ -655,7 +655,9 @@ function renderSummary(body,data){
  if(worksheetActual!==undefined)applyWorksheetAmounts(f,worksheet.worksheet_meta,worksheetActual);
  const versionRows=root.TCGanttVersions?.refs(data.originalPlan||data.plan)||[];
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,planningVersions:versionRows,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
- const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline,worksheetActual);
+ // Only an explicitly entered total can replace coverage by actual activity postings.
+ const manualActual=worksheet?.worksheet_meta.input.actual_mode==='manual'?worksheetActual:undefined;
+ const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline,manualActual);
  const scope=marginLib.worksheetComparison(margin.forecast?worksheet:null,versionRows,progressData.plan.reference_scope);
  const scopeInfo=(scope.label?`<p class="ec-source">Previsión guardada con ${escape(scope.label)}${scope.scope?' · '+escape(scope.scope):''}</p>`:'')+
   (scope.note?`<p class="ec-source" data-ec-scope-note>${escape(scope.note)}</p>`:'');
