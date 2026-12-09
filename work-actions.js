@@ -98,8 +98,16 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   const scheduled=root.TCDailyActivities?.scheduled(workPlan(work),date)||[];
   return scheduled.length===1?scheduled[0]:null;
  }
+ function suggestedCompany(work,date,activity){
+  if(!work||!activity)return '';
+  const day=value=>String(value).slice(0,10);
+  const links=WORK_CONTRACTORS.filter(row=>row.work_id===work&&row.activity_id===activity.id&&!row.unlinked_at&&
+   (!row.entry_date||day(row.entry_date)<=date)&&(!row.planned_end||day(row.planned_end)>=date));
+  const candidates=new Set([activity.contractor_id,...links.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
+  return candidates.size===1?[...candidates][0]:'';
+ }
  const suggestion=old?null:suggestedActivity(d.work_id,d.incident_date,activityId);
- const initialCompany=d.contractor_id||companies.find(c=>c.id===suggestion?.contractor_id)?.id;
+ const initialCompany=d.contractor_id||suggestedCompany(d.work_id,d.incident_date,suggestion);
  function companyOptions(work,date,selected){
   const option=c=>`<option value="${esc(c.id)}" ${c.id===selected?'selected':''}>${esc(c.name)}${c.archived_at?' (inactiva)':''}</option>`;
   const groups=work&&root.tcWorkCompanyGroups?.(work,selected,date);
@@ -156,31 +164,32 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  }
  reportOptions(d.report_id);
  activityOptions(old?.activity_id||suggestion?.id);
- const suggestCompany=activity=>{
-  if(!$('incCompany').value&&activity&&companies.some(c=>c.id===activity.contractor_id&&!c.archived_at))$('incCompany').value=activity.contractor_id;
- };
- function refreshCompanyOptions(){
-  const field=$('incCompany');
-  field.innerHTML=companyOptions($('incFormWork').value,$('incDate').value,field.value);
+ let activityChosen=!!activityId&&activityId===suggestion?.id,companyChosen=!!old||!!d.contractor_id;
+ function refreshCompanyOptions(activity){
+  const field=$('incCompany'),work=$('incFormWork').value,date=$('incDate').value;
+  const company=companyChosen?field.value:suggestedCompany(work,date,activity);
+  field.innerHTML=companyOptions(work,date,company);
+  field.value=company||'';
  }
- let activityChosen=false;
+ const chosenActivity=()=>activities($('incFormWork').value).find(activity=>activity.id===$('incActivity').value);
+ $('incCompany').onchange=()=>{companyChosen=true;};
  $('incFormWork').onchange=()=>{
   activityChosen=false;
-  refreshCompanyOptions();
   void loadReportOptions();
-  const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
-  activityOptions(candidate?.id);
-  suggestCompany(candidate);
+  const work=$('incFormWork').value,date=$('incDate').value;
+  const candidate=old?null:suggestedActivity(work,date);
+  activityOptions(candidate?.id||(work===old?.work_id?old.activity_id:null));
+  refreshCompanyOptions(candidate);
  };
  $('incActivity').onchange=()=>{
   activityChosen=true;
-  suggestCompany(activities($('incFormWork').value).find(activity=>activity.id===$('incActivity').value));
+  refreshCompanyOptions(chosenActivity());
  };
  $('incDate').onchange=()=>{
-  refreshCompanyOptions();
-  if(old||activityChosen||$('incActivity').value)return;
+  if(old||activityChosen){refreshCompanyOptions(chosenActivity());return;}
   const candidate=suggestedActivity($('incFormWork').value,$('incDate').value);
-  if(candidate){$('incActivity').value=candidate.id;suggestCompany(candidate)}
+  $('incActivity').value=candidate?.id||'';
+  refreshCompanyOptions(candidate);
  };
  form.onsubmit=async e=>{
   e.preventDefault();
