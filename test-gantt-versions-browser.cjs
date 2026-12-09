@@ -1513,6 +1513,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#controlStageNotes').inputValue(),'Etapa conservada');
   await page.locator('#closeTask').click();
 
+  const stagePage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await stagePage.goto('http://127.0.0.1:'+port);
+   await stagePage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   await stagePage.evaluate(async ({work,id})=>{await openChecklist('providers',work);editControlStage(id,'documents')},{work:noGanttWork,id:movedAssignment.id});
+   await stagePage.selectOption('#controlState','doing');await stagePage.fill('#ownDue','2031-12-10T12:00');
+   await stagePage.fill('#controlStageNotes','Documentación de prueba QA');
+   await stagePage.locator('#reminderSummary').click();await stagePage.selectOption('#ownReminder','60');
+   await stagePage.fill('#ownReminderAt2','2031-12-09T12:00');
+   let stageWrites=0,stageReads=0,written;
+   await stagePage.route(url=>url.pathname.endsWith('/rest/v1/elite_tasks'),async route=>{
+    const request=route.request(),method=request.method(),query=new URL(request.url()).searchParams;
+    if(method==='POST'&&request.postDataJSON().control_id===movedAssignment.id){
+     stageWrites++;const response=await route.fetch();assert(response.ok(),await response.text());written=(await response.json())[0];
+     return route.fulfill({status:503,json:{message:'No llegó el guardado QA'}});
+    }
+    if(method==='GET'&&written&&query.get('id')==='eq.'+written.id&&query.has('control_step')){
+     assert.equal(query.get('work_id'),'eq.'+noGanttWork);assert.equal(query.get('control_id'),'eq.'+movedAssignment.id);
+     if(++stageReads===1)return route.fulfill({status:503,json:{message:'No llegó la lectura QA'}});
+    }
+    return route.continue();
+   });
+   await stagePage.locator('#controlSave').click();
+   await stagePage.locator('#controlFormError').filter({hasText:'No se pudo confirmar la etapa'}).waitFor();
+   assert.equal(await stagePage.locator('#controlStageNotes').inputValue(),'Documentación de prueba QA');
+   await stagePage.locator('#controlSave').click();
+   await stagePage.locator('#controlStageForm').waitFor({state:'detached'});
+   assert.equal(stageWrites,1);assert.equal(stageReads,2);
+   const stages=await stagePage.evaluate(id=>readAll('elite_tasks','id=eq.'+id),written.id);
+   assert.equal(stages.length,1);assert.equal(stages[0].status,'doing');assert.equal(stages[0].remind_minutes,60);
+   assert.equal(new Date(stages[0].due_at).toISOString(),'2031-12-10T11:00:00.000Z');
+   assert.deepEqual(stages[0].extra_remind_at.map(value=>new Date(value).toISOString()),['2031-12-09T11:00:00.000Z']);
+   console.log('PASS assignment stage: two lost responses, draft retained, single task with exact due date and reminders.');
+  }finally{await stagePage.close()}
+
 
 
 
@@ -3592,6 +3627,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(checked.reports[0].activities[0].workers,3);
    assert.deepEqual(checked.plans,fixture.before);
    assert.deepEqual(checked.tasks,fixture.tasks);
+   // The dialog closes before the asynchronous history refresh completes.
+   await optionalPage.locator('#sync').filter({hasText:'Parte guardado y verificado.'}).waitFor({state:'attached'});
    await optionalPage.evaluate(id=>editDailyReport(id),reportId);
    assert.equal(await optionalPage.locator('#daPercent0').inputValue(),'');
    await optionalPage.fill('#daPercent0','0');
