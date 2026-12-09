@@ -107,6 +107,38 @@ function closingCostComparison(worksheet,versions,records,cutoff,scope,summary){
  const end=cents(effectiveCost(Number(forecast.total_cost),kPercent,isIncluded(forecast)));
  return start===null||end===null?unverified:{reason:null,difference:(end-start)/100};
 }
+// Split the change only when all three figures are traceable on the reporting cutoff.
+function approvedRevisionComparison(worksheet,versions,records,cutoff,scope,summary){
+ const saved=worksheet?.worksheet_meta?.planning,forecast=summary.forecast;
+ if(scope.initialRelation!=='different'||!saved?.reference_id||!forecast?._worksheet||worksheet.as_of!==cutoff)return null;
+ const approved=versions.filter(v=>v.kind==='planned'&&v.status==='approved'&&!v.legacy&&v.approved_date&&v.approved_date<=cutoff);
+ const v0=approved.find(v=>v.version===0),revision=approved.find(v=>v.id===saved.reference_id&&v.version===saved.reference_version&&v.version>0);
+ const scopeName=v=>typeof v?.scope==='string'?v.scope.trim():'';
+ if(!v0||!revision||!scopeName(v0)||!scopeName(revision)||scopeName(revision)!==String(saved.reference_scope??'').trim()||scopeName(v0)===scopeName(revision))return null;
+ const approvedCost=v=>v.economic_id?records.find(r=>r.id===v.economic_id&&['baseline','pm_initial'].includes(r.snapshot_type)&&r.as_of&&r.as_of<=cutoff):worksheetInitialBaseline(v,records,cutoff);
+ const original=approvedCost(v0),updated=approvedCost(revision);
+ if(!original||!updated||original.id===updated.id||![true,false].includes(original.cost_includes_indirect)||updated.cost_includes_indirect!==original.cost_includes_indirect||forecast.cost_includes_indirect!==original.cost_includes_indirect)return null;
+ const cents=n=>{const amount=explicitAmount(n);return amount!==null&&amount<=1e10?Math.round(amount*100):null};
+ const exactTotal=(version,lines,key,total)=>{
+  const leavesOfVersion=leaves(version.phases),expected=new Set(leavesOfVersion.map(r=>r.id));
+  if(!expected.size||expected.size!==leavesOfVersion.length||!Array.isArray(lines)||lines.length!==expected.size)return null;
+  let amount=0;
+  for(const row of lines){
+   if(!expected.delete(row?.activity_id))return null;
+   const cost=cents(row[key]);if(cost===null)return null;
+   amount+=cost;
+  }
+  return !expected.size&&amount===cents(total)?amount/100:null;
+ };
+ const values=[
+  exactTotal(v0,original.activity_costs,'amount',original.total_cost),
+  exactTotal(revision,updated.activity_costs,'amount',updated.total_cost),
+  exactTotal(revision,worksheet.worksheet_meta.input?.rows,'updated',forecast.total_cost)
+ ];
+ if(values.some(n=>n===null))return null;
+ const [opening,revised,closing]=values.map(n=>Math.round(effectiveCost(n,summary.kPercent,original.cost_includes_indirect)*100));
+ return {from:0,to:revision.version,revisionDifference:(revised-opening)/100,executionDifference:(closing-revised)/100};
+}
 function effectiveCost(raw,k,included){
  if(!valid(raw))return null;
  return included===true||!validK(k)?raw:Math.round(raw*(1+k/100)*100)/100;
@@ -470,5 +502,5 @@ function parseForm(form,info){
  const note=form.querySelector('#ecMarginNote').value.trim();
  return {work_id:info.id,snapshot_type:kind,as_of:asOf,total_cost:total,forecast_revenue:revenue,actual_cost:actual,remaining_cost:remaining,activity_costs,approval_reference,source_note:note||null,k_indirect_pct,cost_includes_indirect};
 }
-return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison,worksheetInitialBaseline,closingCostComparison};
+return {valid,validK,effectiveCost,latestK,leaves,first,latest,margin,summary,evm,chart,render,indirectRows,indirectHTML,kFormHTML,forecastBreakdown,forecastDetail,activityForecast,marginHistory,formHTML,configureForm,parseForm,worksheetComparison,worksheetInitialBaseline,closingCostComparison,approvedRevisionComparison};
 });

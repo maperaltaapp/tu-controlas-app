@@ -229,3 +229,27 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.equal(M.evm(plan,costs,cut,approved).ev,null,'An unmeasured positive planned line remains unknown');
  assert.equal(M.evm(plan,[costs[0],{...costs[1],amount:0}],cut,baseline).ac,300,'Explicitly registered zero is valid actual coverage');
 }
+
+{
+ const date='2026-12-07',approved='2026-12-03';
+ const old={id:'v0',version:0,kind:'planned',status:'approved',scope:'Inicial',approved_date:approved,economic_id:'old',phases:[{id:'a'}]};
+ const rev={id:'v1',version:1,kind:'planned',status:'approved',scope:'Ampliación',approved_date:approved,economic_id:'rev',phases:[{id:'a'},{id:'b'}]};
+ const baseline=(id,lines)=>({id,snapshot_type:'baseline',as_of:approved,cost_includes_indirect:false,total_cost:lines.reduce((n,x)=>n+x.amount,0),activity_costs:lines});
+ const r0=baseline('old',[{activity_id:'a',amount:95000}]),r1=baseline('rev',[{activity_id:'a',amount:95000},{activity_id:'b',amount:18000}]);
+ const work={as_of:date,worksheet_meta:{planning:{reference_id:'v1',reference_version:1,reference_scope:'Ampliación'},input:{rows:[{activity_id:'a',updated:95000},{activity_id:'b',updated:20000}]}}};
+ const forecast={_worksheet:true,total_cost:115000,cost_includes_indirect:false},s={forecast,kPercent:null};
+ const bridge=(sheet=work,versions=[old,rev],records=[r0,r1],sum=s)=>M.approvedRevisionComparison(sheet,versions,records,date,M.worksheetComparison(sheet,versions),sum);
+ assert.deepEqual(bridge(),{from:0,to:1,revisionDifference:18000,executionDifference:2000});
+ assert.deepEqual(bridge(work,[old,rev],[r0,r1],{...s,kPercent:8}),{from:0,to:1,revisionDifference:19440,executionDifference:2160});
+ assert.equal(bridge(work,[old,{...rev,status:'draft'}]),null);
+ assert.equal(bridge(work,[old,{...rev,approved_date:'2026-12-08'}]),null);
+ assert.equal(bridge(work,[old,rev],[r0,{...r1,as_of:'2026-12-08'}]),null);
+ assert.equal(bridge(work,[old,rev],[r0,{...r1,cost_includes_indirect:true}]),null);
+ assert.equal(bridge(work,[old,rev],[r0,{...r1,activity_costs:[{activity_id:'a',amount:113000}]}]),null);
+ assert.equal(bridge(work,[old,rev],[r0,{...r1,total_cost:114000}]),null);
+ assert.equal(bridge({...work,worksheet_meta:{...work.worksheet_meta,input:{rows:[{activity_id:'a',updated:95000},{activity_id:'b',updated:null}]}}}),null);
+ const reduced={...rev,scope:'Reducción',phases:[{id:'a'}]},cheaper=baseline('rev',[{activity_id:'a',amount:85000}]);
+ const reducedSheet={...work,worksheet_meta:{planning:{reference_id:'v1',reference_version:1,reference_scope:'Reducción'},input:{rows:[{activity_id:'a',updated:82000}]}}};
+ assert.deepEqual(bridge(reducedSheet,[old,reduced],[r0,cheaper],{...s,forecast:{...forecast,total_cost:82000}}),{from:0,to:1,revisionDifference:-10000,executionDifference:-3000});
+ console.log('PASS: approved scope revisions split plan change from expected execution variance only on fully matching, comparable evidence.');
+}
