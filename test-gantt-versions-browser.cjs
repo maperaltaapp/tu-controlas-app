@@ -720,6 +720,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const unchangedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
   assert.deepEqual(unchangedLot,editedLot,'Reusing a report changes only the draft');
   await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
+  const resourceCalendarFixture=await page.evaluate(()=>{
+   const a=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id,b=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B').id;
+   const originals=structuredClone(WORK_PLANS),cal={anchor:'2026-12-01',weekdays:[1,2,3,4,5],exceptions:[]};
+   const A={...planOf(a),work_id:a,working_calendar:cal};
+   const row={id:'availability-calendar-fixture',name:'Actividad calendario QA',start:'2026-12-04',end:'2026-12-07'};
+   const B={...planOf(b),work_id:b,working_calendar:cal,phases:[row]};
+   WORK_PLANS=WORK_PLANS.filter(plan=>plan.work_id!==a&&plan.work_id!==b).concat(A,B);
+   return {work:b,activity:row.id,originals};
+  });
+  try{
+   await page.evaluate(({work,activity,company})=>editWorkContractor(null,company,{workId:work,activityId:activity}),{...resourceCalendarFixture,company:companyId});
+   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
+   await page.fill('#controlEntry','2026-12-04');await page.fill('#controlEnd','2026-12-06');
+   await page.locator('#controlEnd').press('Tab');
+   const notice=page.locator('.tc-assignment-incidents');
+   await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+   assert.match(await notice.innerText(),/04\/12\/2026 → 04\/12\/2026/);
+   await page.fill('#controlEntry','2026-12-05');await page.locator('#controlEntry').press('Tab');
+   await page.waitForFunction(()=>!document.querySelector('.tc-assignment-incidents')?.textContent.includes('Posible conflicto de disponibilidad'));
+   assert.equal(await notice.getByText(/^Incidencias detectadas/).count(),1,'Incidents remain visible when the only overlap is on closed days');
+   await page.locator('#closeTask').click();
+  }finally{await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
   await page.evaluate(id=>editWorkContractor(null,id),companyId);
   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
