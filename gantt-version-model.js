@@ -23,7 +23,21 @@ function insert(rows,created,{predecessor=null,successor=null,position=null,pare
  if(position&&at===0)throw Error('Posición no encontrada.');
  next.splice(at,0,row);return next;
 }
-function durationWeights(rows,C,calendar){const next=copy(rows),leaves=next.filter(p=>!p.milestone&&!next.some(c=>c.parent_id===p.id));const values=leaves.map(p=>Math.max(1,C.duration(p,calendar))),sum=values.reduce((a,b)=>a+b,0);if(sum<=0)return next;leaves.forEach((p,i)=>p.weight=Math.round(values[i]/sum*10000)/100);if(leaves.length)leaves.at(-1).weight+=100-leaves.reduce((n,p)=>n+p.weight,0);return next}
+function durationWeights(rows,C,calendar){
+ const next=copy(rows),parents=new Set(next.map(p=>p.parent_id).filter(Boolean));
+ const leaves=next.filter(p=>!p.is_group&&!p.milestone&&!parents.has(p.id));
+ const values=leaves.map(p=>C.duration(p,calendar));
+ if(values.some(n=>!Number.isFinite(n)||n<0))return next;
+ const sum=values.reduce((a,b)=>a+b,0);
+ if(!sum)return next;
+ // Largest remainder: integer hundredths of a percentage point, never a negative residual.
+ const shares=values.map((v,i)=>({i,raw:v/sum*10000}));
+ const cents=shares.map(x=>Math.floor(x.raw));
+ const rest=10000-cents.reduce((a,b)=>a+b,0);
+ for(const x of shares.slice().sort((a,b)=>(b.raw-Math.floor(b.raw))-(a.raw-Math.floor(a.raw))||a.i-b.i).slice(0,rest))cents[x.i]++;
+ leaves.forEach((p,i)=>p.weight=cents[i]/100);
+ return next;
+}
 function weightSource(rows,snapshots=[],entries=[],on='9999-12-31',scope=undefined){
  const weights=root.TCWeights||(typeof require==='function'?require('./economic-weights.js'):null);
  snapshots=snapshots.concat(weights?.worksheetSources(snapshots,on,scope)||[]);

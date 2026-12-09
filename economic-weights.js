@@ -105,13 +105,13 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  }catch(e){return unavailable(e.message,costs);}
 }
 function apply(plan,rows,weights,mode){
- if(!['manual','cost'].includes(mode))throw Error('Método de ponderación no válido.');
+ if(!['manual','cost','duration'].includes(mode))throw Error('Método de ponderación no válido.');
  if(rows.length!==weights.length)throw Error('Las partidas no coinciden.');
  const cents=weights.map(w=>Math.round(Number(w)*100));
  if(cents.some(n=>!Number.isFinite(n)||n<0||n>10000)||cents.reduce((a,b)=>a+b,0)!==10000)throw Error('La ponderación total debe sumar exactamente 100,00 %.');
  const copy=structuredClone(plan?.phases||[]),map=new Map(rows.map((p,i)=>[p.id,weights[i]]));
  if(map.size!==rows.length||leaves(copy).length!==rows.length||leaves(copy).some(p=>!map.has(p.id)))throw Error('Las partidas cambiaron durante la edición.');
- for(const p of copy)if(map.has(p.id)){p.weight=map.get(p.id);p.weight_source=mode;}
+ for(const p of copy)if(map.has(p.id)){p.weight=map.get(p.id);p.weight_source=mode;if(mode!=='cost')p.weight_reference=null;}
  return copy;
 }
 return {validAmount,leaves,allocate,equalAdjust,proportionalAdjust,worksheetSources,derive,apply};

@@ -41,3 +41,23 @@ assert.equal(W.derive({...plan,phases:moved},budget,approved,'2026-11-26').sourc
 assert.deepEqual(W.derive({...plan,phases:moved},budget,approved,'2026-11-26').costs,[60000,36000,24000],'Keep costs visible while preserving manual weights.');
 assert.throws(()=>W.apply(plan,cost.rows,[40,34,25],'manual'),/100/);
 console.log('PASS: auto cost weights, hierarchical leaves, exact 100.00%, equitably redistributed points, rounding, saturation, manual override and unchanged original baseline');
+
+// FUT-001: duration weights must ignore groups and milestones and sum exactly 100.00%.
+const model=require('./gantt-version-model.js');
+const duration=(p)=>p.duration_days;
+const fixture=[{id:'empty-group',is_group:true,weight:0,duration_days:10},{id:'milestone',milestone:true,weight:0,duration_days:0},...Array.from({length:3},(_,i)=>({id:'duration-'+i,duration_days:1,weight:0}))];
+const weighted=model.durationWeights(fixture,{duration},null);
+assert.deepEqual(weighted.map(p=>p.weight),[0,0,33.34,33.33,33.33]);
+assert.deepEqual(fixture.map(p=>p.weight),[0,0,0,0,0],'original rows unchanged');
+const many=Array.from({length:99},(_,i)=>({id:'row-'+i,duration_days:i===98?0:1,weight:0}));
+const exact=model.durationWeights(many,{duration},null);
+assert.equal(sum(exact.map(p=>Math.round(p.weight*100))),10000);
+assert(exact.every(p=>p.weight>=0));
+assert.equal(exact.at(-1).weight,0);
+assert.deepEqual(model.durationWeights([{id:'zero',duration_days:0,weight:100}],{duration},null),[{id:'zero',duration_days:0,weight:100}],'no invented duration for empty source');
+
+// Duration is a persisted automatic source; zero-cost leaves remain valid.
+const durationSaved=W.apply(plan,W.leaves(plan.phases),[0,40,60],'duration');
+assert.deepEqual(W.leaves(durationSaved).map(p=>p.weight),[0,40,60]);
+assert(W.leaves(durationSaved).every(p=>p.weight_source==='duration'&&p.weight_reference===null));
+assert.deepEqual(W.leaves(plan.phases).map(p=>p.weight),[20,30,50]);
