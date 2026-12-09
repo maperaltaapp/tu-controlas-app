@@ -681,16 +681,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const incidentFixture=await page.evaluate(company=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
    const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id;
-   const sources=structuredClone(WORK_PLANS);
+   const sources=structuredClone(WORK_PLANS),owner=session.user.id;
    const one={id:'incident-qa-activity-a',name:'Montaje de prueba',start:'2026-11-18',end:'2026-11-18',weight:50,contractor_id:company};
    const two={...one,id:'incident-qa-activity-b',name:'Hormigón de prueba',start:'2026-11-20',end:'2026-11-20',contractor_id:other};
-   WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat({...planOf(work),work_id:work,phases:[one,two]});
-   WORK_CONTRACTORS.push({id:'incident-qa-extra-assignment',work_id:work,activity_id:two.id,contractor_id:company,entry_date:'2026-11-20',planned_end:'2026-11-20'});
+   window.incidentQaPlan={...planOf(work),work_id:work,user_id:owner,phases:[one,two]};
+   // The open tab still has yesterday's activity and company; the scoped API has today's.
+   WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat({...window.incidentQaPlan,phases:[{...one,id:'stale-activity-qa',contractor_id:other}]});
+   window.incidentQaAssignment={id:'incident-qa-extra-assignment',work_id:work,user_id:owner,activity_id:two.id,contractor_id:company,entry_date:'2026-11-20',planned_end:'2026-11-20'};
+   window.incidentQaOriginalRead=readAll;
+   readAll=(table,query,...args)=>{
+    if(table==='elite_work_plans'&&query==='work_id=eq.'+work){
+     if(window.incidentQaReadFailure)return Promise.reject(Error('Plan QA no disponible'));
+     return Promise.resolve([structuredClone(window.incidentQaPlan)]);
+    }
+    const result=window.incidentQaOriginalRead(table,query,...args);
+    return table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?result.then(rows=>[...rows,window.incidentQaAssignment]):result;
+   };
    return {work,other,sources,first:one.id,second:two.id};
   },companyId);
   try{
    await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
-   const selectIncidentDay=async date=>{await page.fill('#incDate',date);await page.locator('#incDate').dispatchEvent('change');};
+   const waitIncidentPlanning=()=>page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state!=='loading');
+   const selectIncidentDay=async date=>{await page.fill('#incDate',date);await page.locator('#incDate').dispatchEvent('change');await waitIncidentPlanning();};
    await selectIncidentDay('2026-11-18');
    assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
    assert.equal(await page.locator('#incCompany').inputValue(),companyId);
@@ -703,15 +715,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.selectOption('#incFormWork',{label:'Sin planificación QA'});
    assert.equal(await page.locator('#incCompany').inputValue(),'','Clear the suggested company from the previous work');
    assert.equal(await page.locator('#incDescription').inputValue(),'Conservar el borrador al cambiar contexto');
-   await page.selectOption('#incFormWork',incidentFixture.work);
+   await page.selectOption('#incFormWork',incidentFixture.work);await waitIncidentPlanning();
    await page.selectOption('#incCompany',incidentFixture.other);
    await selectIncidentDay('2026-11-19');
    assert.equal(await page.locator('#incActivity').inputValue(),'');
    assert.equal(await page.locator('#incCompany').inputValue(),incidentFixture.other,'Never overwrite a manually chosen company');
    await page.locator('#closeTask').click();
    const savedSchedule=await page.evaluate(work=>{
-    const calendar=planOf(work).working_calendar,shared=SHARED_HOLIDAYS;
-    planOf(work).working_calendar={anchor:'2026-11-18',weekdays:[1,2,3,4,5],exceptions:[]};
+    const calendar=window.incidentQaPlan.working_calendar,shared=SHARED_HOLIDAYS;
+    window.incidentQaPlan.working_calendar={anchor:'2026-11-18',weekdays:[1,2,3,4,5],exceptions:[]};
     SHARED_HOLIDAYS={revision:99,exceptions:[{date:'2026-11-18',name:'Festivo común QA',working:false}]};
     return {calendar,shared};
    },incidentFixture.work);
@@ -723,22 +735,42 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await page.selectOption('#incActivity',incidentFixture.first);
     assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first,'A manually documented exception is still possible');
     await page.locator('#closeTask').click();
-    await page.evaluate(work=>{planOf(work).working_calendar.exceptions=[{date:'2026-11-18',name:'Apertura excepcional QA',working:true}]},incidentFixture.work);
+    await page.evaluate(()=>{window.incidentQaPlan.working_calendar.exceptions=[{date:'2026-11-18',name:'Apertura excepcional QA',working:true}]});
     await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
     await selectIncidentDay('2026-11-18');
     assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
     assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Local work exception takes priority');
     await page.locator('#closeTask').click();
    }finally{
-    await page.evaluate(({work,calendar,shared})=>{planOf(work).working_calendar=calendar;SHARED_HOLIDAYS=shared},{...savedSchedule,work:incidentFixture.work});
+    await page.evaluate(({calendar,shared})=>{window.incidentQaPlan.working_calendar=calendar;SHARED_HOLIDAYS=shared},savedSchedule);
    }
    console.log('PASS incident suggestions follow account holidays and local work exceptions, with manual choice still available.');
+   await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+   await selectIncidentDay('2026-11-18');
+   assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
+   assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Ignore the stale company in the open tab');
+   assert.equal(await page.locator('#incActivity option[value="stale-activity-qa"]').count(),0);
+   await page.fill('#incDescription','Nota que debe seguir en el formulario');
+   await page.evaluate(()=>{window.incidentQaReadFailure=true});
+   await selectIncidentDay('2026-11-19');
+   await page.locator('#incPlanningStatus').filter({hasText:'No se pudo consultar la planificación'}).waitFor();
+   assert.equal(await page.locator('#incActivity').inputValue(),'');
+   assert.equal(await page.locator('#incCompany').inputValue(),'');
+   assert.equal(await page.locator('#incDescription').inputValue(),'Nota que debe seguir en el formulario');
+   await page.selectOption('#incCompany',incidentFixture.other);
+   await page.evaluate(()=>{window.incidentQaReadFailure=false});
+   await selectIncidentDay('2026-11-18');
+   assert.equal(await page.locator('#incCompany').inputValue(),incidentFixture.other,'A new verified suggestion cannot overwrite a manual company');
+   await page.locator('#closeTask').click();
+   console.log('PASS incidents fetch fresh planning and assignments, with no stale suggestion after an unavailable response and no lost draft.');
+
 
   }finally{
-   await page.evaluate(plans=>{WORK_PLANS=plans;WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!=='incident-qa-extra-assignment')},incidentFixture.sources);
+   await page.evaluate(plans=>{WORK_PLANS=plans;readAll=window.incidentQaOriginalRead;delete window.incidentQaPlan;delete window.incidentQaAssignment;delete window.incidentQaOriginalRead;delete window.incidentQaReadFailure},incidentFixture.sources);
   }
   await page.evaluate(()=>tcEditIncident());
   await page.selectOption('#incFormWork',{label:'Sin planificación QA'});
+  await page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state==='ready');
   const linkedCompanies=page.locator('#incCompany optgroup').first();
   assert.equal(await linkedCompanies.getAttribute('label'),'Empresas vinculadas a esta obra');
   assert.equal(await linkedCompanies.locator('option').innerText(),'Equipo de prueba');
@@ -785,7 +817,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   console.log('PASS unplanned daily reports: suggest only one active company, count it once across resources, no quantity or automatic work, owner can clear.');
   // The same known supplier remains selectable but is only highlighted within its booking dates.
   const bookingId='dated-booking-for-qa';
-  await page.evaluate(({work,company,bookingId})=>{WORK_CONTRACTORS.push({id:bookingId,work_id:work,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'})},
+  await page.evaluate(({work,company,bookingId})=>{
+   const row={id:bookingId,work_id:work,user_id:session.user.id,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
+   WORK_CONTRACTORS.push(row);
+   window.beforeBookingRead=readAll;readAll=(table,query,...args)=>{
+    const rows=window.beforeBookingRead(table,query,...args);
+    return table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?rows.then(list=>[...list,row]):rows;
+   };
+  },
    {work:noGanttWork,company:companyId,bookingId});
   const groupOf=(select,id=companyId)=>page.locator(select+' option[value="'+id+'"]').evaluate(el=>el.parentElement.label);
   const preferred='Empresas vinculadas a esta obra',other='Otras empresas del registro';
@@ -799,13 +838,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }
    await page.evaluate(work=>tcEditIncident(null,work),noGanttWork);
    await page.fill('#incDate','2026-11-20');await page.locator('#incDate').dispatchEvent('change');
+   await page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state==='ready');
    assert.equal(await groupOf('#incCompany'),preferred);
    await page.selectOption('#incCompany',companyId);
    await page.fill('#incDate','2026-11-21');await page.locator('#incDate').dispatchEvent('change');
+   await page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state==='ready');
    assert.equal(await groupOf('#incCompany'),other);
    assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Changing date must not discard a chosen company');
   }finally{
-   await page.evaluate(id=>{WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!==id)},bookingId);
+   await page.evaluate(id=>{WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!==id);readAll=window.beforeBookingRead;delete window.beforeBookingRead},bookingId);
   }
   const suggestedPart=await page.evaluate(company=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
