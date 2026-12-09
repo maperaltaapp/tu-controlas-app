@@ -362,6 +362,8 @@ function openDailyBatch(){
   const days=structuredClone([...selected].sort().map(date=>entries.get(date)));
   if(days.some(day=>day.activities.some(row=>!validProgress(row.progress_pct)))){error.textContent='Revisa el avance de cada jornada.';return}
   busy=followBusy=true;error.textContent='';
+  let released=false;
+  const release=()=>{if(released)return;released=true;if(owner&&epoch===sessionEpoch&&owner===session?.user?.id)busy=followBusy=false;};
   const controls=[...form.querySelectorAll('button,input,textarea,select')].filter(el=>!el.disabled);
   controls.forEach(el=>el.disabled=true);
   try{
@@ -402,10 +404,11 @@ function openDailyBatch(){
    pendingBatch=null;
    WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat(plans);
    OWN_TASKS=OWN_TASKS.filter(row=>row.work_id!==work).concat(tasks);
-   followWork=work;closeTaskDialog();await openFollowup();
-   if(epoch===sessionEpoch&&session?.user?.id===owner)statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
+   followWork=work;closeTaskDialog();release();
+   statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
+   await openFollowup();
   }catch(failure){if(current())error.textContent=failure instanceof TypeError&&pendingBatch?'Guardado sin confirmar. Cuando vuelva la conexión, vuelve a guardar para comprobar el lote.':failure.message}
-  finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current()){controls.forEach(el=>el.disabled=false);refreshLinks()}}}
+  finally{release();if(current()){controls.forEach(el=>el.disabled=false);refreshLinks()}}
  };
  renderDays();initialBatch=batchSignature();if(!editing)void pickDates(true);
 }
