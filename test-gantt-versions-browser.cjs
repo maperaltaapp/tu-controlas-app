@@ -1781,6 +1781,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#workSale').fill('42000');
   await page.locator('#workSave').click();
   await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(name=>NATIVE_WORKS.some(row=>row.name===name),deleteName);
   const disposable=await page.evaluate(name=>NATIVE_WORKS.find(row=>row.name===name),deleteName);
   assert(disposable?.id);
   await page.evaluate(id=>tcOpenEconomy(id),disposable.id);
