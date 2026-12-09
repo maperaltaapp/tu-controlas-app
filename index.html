@@ -1227,19 +1227,44 @@ function editContractor(id,{onSaved=null,onCancel=null}={}){const c=CONTRACTORS.
   dialog.addEventListener('cancel',event=>{event.preventDefault();event.stopImmediatePropagation();cancel()},{capture:true});
  }
  if(!id&&typeof tcCompanyContact==='function')tcCompanyContact($('contractorForm'));
- const newId=id||crypto.randomUUID();
+ const newId=id||crypto.randomUUID(),epoch=sessionEpoch,owner=session?.user?.id;
+ let pendingNew=null;
  $('contractorForm').onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,button=form.querySelector('button.dark'),archive=$('companyArchive');
-  const epoch=sessionEpoch,owner=session?.user?.id,current=()=>!!owner&&session?.user?.id===owner&&epoch===sessionEpoch&&$('contractorForm')===form;
+  const current=()=>!!owner&&session?.user?.id===owner&&epoch===sessionEpoch&&$('contractorForm')===form;
   if(button.disabled||!current())return;
   button.disabled=true;if(archive)archive.disabled=true;
   const data={name:$('contractorName').value.trim(),kind:$('contractorKind').value,trade:$('contractorTrade').value.trim(),email:$('contractorEmail').value.trim(),phone:$('contractorPhone').value.trim(),capacity:c.capacity||1,notes:$('contractorNotes').value};
   try{
    if(!data.name)throw Error('Escribe el nombre de la empresa.');
-   const rows=await eliteRequest('/rest/v1/elite_contractors'+(id?'?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(c.updated_at):''),{method:id?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(id?data:{id:newId,...data})});
+   const matches=(row,attempt)=>row?.id===newId&&row.user_id===owner&&!row.archived_at&&Object.keys(attempt).every(k=>k==='capacity'?Number(row[k])===Number(attempt[k]):(row[k]??'')===attempt[k]);
+   const recoverNew=async attempt=>{
+    const records=await readAll('elite_contractors','id=eq.'+encodeURIComponent(newId)+'&user_id=eq.'+encodeURIComponent(owner));
+    if(!current())return null;
+    if(!records.length)return null;
+    if(records.length!==1||!matches(records[0],attempt))throw Error('El registro cambió. Actualiza el Registro de empresas antes de continuar.');
+    if(!matches(records[0],data))throw Error('El alta anterior ya se guardó con otros datos. Restablece esos datos para confirmarla o abre el Registro para editarla.');
+    return records;
+   };
+   let rows=null;
+   if(!id&&pendingNew){
+    rows=await recoverNew(pendingNew);if(!current())return;
+    pendingNew=null;
+   }
+   if(!rows)try{
+    rows=await eliteRequest('/rest/v1/elite_contractors'+(id?'?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(c.updated_at):''),{method:id?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(id?data:{id:newId,...data})});
+   }catch(error){
+    if(!current())return;
+    if(id||!(error instanceof TypeError)&&error?.status!==408&&error?.status!==409&&!(error?.status>=500))throw error;
+    pendingNew=data;
+    try{rows=await recoverNew(data)}catch(verification){if(!(verification instanceof TypeError))throw verification;}
+    if(!current())return;
+    if(!rows)throw Error('Alta sin confirmar. Vuelve a pulsar Guardar para comprobarla.');
+    pendingNew=null;
+   }
    if(!current())return;
-   if(rows?.length!==1||rows[0].id!==newId)throw Error('No se pudo confirmar el guardado. Actualiza el registro.');
+   if(rows?.length!==1||rows[0].id!==newId||rows[0].user_id!==owner)throw Error('No se pudo confirmar el guardado. Actualiza el registro.');
    CONTRACTORS=CONTRACTORS.filter(row=>row.id!==newId).concat(rows[0]);
    let refreshFailed=false;
    // The directory trigger changes assignment revisions when these fields change.
