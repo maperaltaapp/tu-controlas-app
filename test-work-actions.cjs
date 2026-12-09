@@ -4,6 +4,16 @@ const calls=[];let resolveReports;const context=vm.createContext({console,Date,s
 const overlaps=rows=>JSON.parse(JSON.stringify(context.tcResourceOverlaps(rows,{id:'self',concept:'pump',from:'2026-12-05',to:'2026-12-07'})));
 const resource={id:'match',concept_id:'pump',work_id:'work-a',entry_date:'2026-12-04T00:00:00Z',planned_end:'2026-12-05'};
 assert.deepEqual(overlaps([resource,{...resource,id:'self'},{...resource,id:'missing',planned_end:null},{...resource,id:'other',concept_id:'crane'}]),[{id:'match',work_id:'work-a',from:'2026-12-05',to:'2026-12-05'}]);
+context.TCWorkCalendar=require('./work-calendar.js');
+const weekdays={weekdays:[1,2,3,4,5],exceptions:[]};
+const calendarResource={...resource,activity_id:'assigned',entry_date:'2026-12-04',planned_end:'2026-12-08'};
+const request={id:'self',work:'work-b',activity:'draft',concept:'pump',from:'2026-12-05',to:'2026-12-06'};
+const checked=(draft,row=calendarResource,calendarFor=()=>weekdays)=>JSON.parse(JSON.stringify(context.tcResourceOverlaps([row],draft,calendarFor)));
+assert.deepEqual(checked(request),[],'No common laborable day for two calendar-backed activities');
+assert.equal(checked(request,{...calendarResource,activity_id:null}).length,1,'General reservation cannot be cleared by a work calendar');
+assert.equal(checked(request,calendarResource,work=>work==='work-a'?null:weekdays).length,1,'Missing calendar keeps the date-based warning');
+const common=checked({...request,from:'2026-12-04',to:'2026-12-08'},calendarResource,work=>work==='work-a'?{...weekdays,exceptions:[{date:'2026-12-07',working:false}]}:weekdays);
+assert.deepEqual(JSON.parse(common[0].calendarKey),[['2026-12-04','2026-12-04'],['2026-12-08','2026-12-08']]);
 async function assignmentRetry(){
  const draft={id:'save-id',work_id:'a',contractor_id:'a-id',concept_id:'c-id',activity_id:'activity',entry_date:'2026-12-07',planned_end:'2026-12-08',planned_quantity:2.5,notes:'Prueba'};
  const saved={...draft,planned_quantity:'2.500',entry_date:'2026-12-07T00:00:00+00:00'};

@@ -231,26 +231,58 @@ async function loadCompanyIncidents(companies){
  const ids=companies.map(encodeURIComponent).join(',');
  return readAll('elite_incidents','contractor_id=in.('+ids+')&order=incident_date.desc,id.asc','id,contractor_id,incident_date,updated_at,description,work_id,status');
 }
-function resourceOverlaps(rows,{id,concept,from,to}={}){
+function workingOverlap(from,to,a,b){
+ const C=root.TCWorkCalendar;
+ if(!a||!b||!C)return {from,to};
+ try{
+  const lo=C.day(from),hi=C.day(to);
+  if(hi-lo>3660)return {from,to};
+  const ranges=[];
+  let run=null;
+  for(let n=lo;n<=hi;n++){
+   const date=C.date(n);
+   if(!C.working(date,a)||!C.working(date,b)){run=null;continue;}
+   if(run)run[1]=date;
+   else {run=[date,date];ranges.push(run);}
+  }
+  return ranges.length?{from:ranges[0][0],to:ranges.at(-1)[1],calendarKey:JSON.stringify(ranges)}:null;
+ }catch{return {from,to};}
+}
+function resourceOverlaps(rows,{id,work,activity,concept,from,to}={},calendarFor=()=>null){
  if(!concept||!from||!to||from>to)return [];
  const date=value=>String(value||'').slice(0,10);
+ const ownCalendar=work&&activity?calendarFor(work,activity):null;
  return rows.flatMap(row=>{
   const start=date(row.entry_date),end=date(row.planned_end);
   if(row.id===id||row.concept_id!==concept||!start||!end||start>to||end<from)return [];
-  return [{id:row.id,updated_at:row.updated_at,work_id:row.work_id,activity_name:row.activity_name,from:start>from?start:from,to:end<to?end:to}];
+  const otherCalendar=ownCalendar&&row.activity_id?calendarFor(row.work_id,row.activity_id):null;
+  const overlap=workingOverlap(start>from?start:from,end<to?end:to,ownCalendar,otherCalendar);
+  return overlap?[{id:row.id,updated_at:row.updated_at,work_id:row.work_id,activity_name:row.activity_name,...overlap}]:[];
  }).sort((a,b)=>a.from.localeCompare(b.from)||a.id.localeCompare(b.id));
 }
 root.tcResourceOverlaps=resourceOverlaps;
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
- const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_name,concept_id,entry_date,planned_end');
- const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id));
- return resourceOverlaps(rows.filter(row=>active.has(row.work_id)),resource);
+ const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_id,activity_name,concept_id,entry_date,planned_end');
+ const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id)),cache=new Map();
+ // General reservations may hold a resource outside working days; only refine
+ // coincidences for two activity bookings with saved calendars on both works.
+ const calendarFor=(work,activity)=>{
+  const plan=planOf(work);
+  if(!plan.working_calendar||!plan.phases?.some(row=>row.id===activity))return null;
+  if(!cache.has(work)){
+   let calendar=null;
+   try{calendar=root.tcCalendarForWork?.(work)||null;}catch{}
+   cache.set(work,calendar);
+  }
+  return cache.get(work);
+ };
+ return resourceOverlaps(rows.filter(row=>active.has(row.work_id)),resource,calendarFor);
 }
 async function assignmentReview(company,target,rows,overlaps=[]){
  if(!rows.length&&!overlaps.length)return null;
  const parts=[company,target,rows.map(row=>[row.id,row.updated_at])];
- if(overlaps.length)parts.push(overlaps.map(row=>[row.id,row.updated_at,row.from,row.to]));
+ if(overlaps.length)parts.push(overlaps.map(row=>[row.id,row.updated_at,row.from,row.to,...(row.calendarKey?[row.calendarKey]:[])]));
  const bytes=new TextEncoder().encode(JSON.stringify(parts));
  const hash=await crypto.subtle.digest('SHA-256',bytes);
  const fingerprint=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
