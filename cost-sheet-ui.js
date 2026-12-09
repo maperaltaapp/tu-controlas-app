@@ -19,14 +19,14 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
   const initialSeed=initialSeedDate?new Map(prepared.input.rows.map(row=>[row.id,row.initial])):new Map();
   const seededIndirects=prepared.input.includes_indirect.initial;
   const eligibleUnits=a=>a.activity_id&&a.economic_terms?.some(t=>t.mode==='unit');
-  const currentBalances=async(asOf,checkAssignments=false)=>{
-   const hasUnits=assignments.some(eligibleUnits);
+  const currentBalances=async(asOf)=>{
    const scoped=async table=>{
     const rows=await readAll(table,'work_id=eq.'+encodeURIComponent(workId));
     if(rows.some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('No se pudieron verificar los datos de esta obra.');
     return rows;
    };
-   const [reports,fresh]=hasUnits?await Promise.all([scoped('elite_daily_reports'),checkAssignments?scoped('elite_work_contractors'):assignments]):[[],assignments];
+   const fresh=await scoped('elite_work_contractors');if(!live())return null;
+   const reports=fresh.some(eligibleUnits)?await scoped('elite_daily_reports'):[];if(!live())return null;
    return model.contractBalances({assignments:fresh,entries,rows:state.input.rows,date:asOf,activities:plan.phases,reports});
   };
   render();
@@ -135,8 +135,8 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
        throw Error(verified?'La revisión anterior se guardó. Recarga la planilla antes de enviar este nuevo borrador.':'Se conserva el borrador. Comprueba el guardado anterior antes de enviar cambios distintos.');
       if(verified){state.pending=null;await onSaved(verified);return}
      }
-     if(state.contractBalances&&assignments.some(eligibleUnits)){
-      const fresh=await currentBalances(state.date,true);if(!live())return;
+     if(state.contractBalances){
+      const fresh=await currentBalances(state.date);if(!live())return;
       if(JSON.stringify(fresh)!==state.contractBalances)throw Error('Cambiaron los partes o los contratos. Revisa la propuesta antes de guardar.');
      }
      const intent=pending||{operation:state.operation,date:state.date,input};

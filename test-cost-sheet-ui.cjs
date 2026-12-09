@@ -136,5 +136,31 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  mixed.querySelector('[data-import-apply]').onclick();
  assert.deepEqual(Array.from(plannedOnly.rows,row=>[row.offer,row.initial,row.updated]),[[90,100,140]]);
  assert.equal(calls.length,callsBefore,'Neither actual nor forecast is written on import.');
+ context.contracts="fixed-v1";
+ const phase={id:'phase-a',name:'Excavación',start:'2026-11-01',end:'2026-11-30'};
+ const fixed=p=>({id:'fixed-a',user_id:A,work_id:work,activity_id:null,economic_terms:[{id:'term-'+p,mode:'fixed',unit:'contrato',price:p,valid_from:'2026-11-01',activity_allocations:[{activity_id:phase.id,amount:p}]}]});
+ let liveAssignment=fixed(4500),assignmentReads=0,reportReads=0;
+ ctx.readAll=async(table,query)=>{
+  if(table==='elite_work_plans')return [{user_id:A,work_id:work,phases:[phase]}];
+  if(table==='elite_work_contractors'){assignmentReads++;assert.equal(query,'work_id=eq.'+work);return [liveAssignment]}
+  if(table==='elite_daily_reports'){reportReads++;return []}
+  return [];
+ };
+ await mount();
+ liveAssignment=fixed(6000);
+ assert(find('[data-sheet-contracts]'),host.textContent);await find('[data-sheet-contracts]').onclick();
+ const proposal=document.getElementById('taskDialog');
+ assert.equal(assignmentReads,2,'Opening a fixed-price proposal reloads the current assignment');
+ assert.match(proposal.querySelector('.ec-contract-draft').textContent,/6000|6[. ]000/);
+ proposal.querySelector('[data-contract-extra]').value='0';
+ proposal.querySelector('form').onsubmit({preventDefault(){}});
+ assert.equal(find('[data-sheet-column="updated"]').value,'6000');
+ liveAssignment=fixed(8500);
+ await find('form').onsubmit({preventDefault(){}});
+ assert.equal(assignmentReads,3,'Saving rechecks fixed-price proposals as well as unit terms');
+ assert.match(find('[data-sheet-status]').textContent,/Cambiaron los partes o los contratos/);
+ assert.equal(calls.length,callsBefore,'A changed fixed contract cannot write an outdated forecast');
+ assert.equal(find('[data-sheet-column="updated"]').value,'6000','Keep the draft for review');
+ assert.equal(reportReads,0,'Fixed-only checks do not fetch all reports');
  console.log('PASS: worksheet single save, explicit draft import, null totals, lost-response idempotent retry, cut-date/manual reset and stale account/read/write isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
