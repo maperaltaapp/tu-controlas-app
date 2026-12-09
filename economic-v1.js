@@ -5,6 +5,7 @@ const root=typeof window==='undefined'?globalThis:window;
 const DEMO='__prueba__',DAY=86400000,VALID=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
 const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString().slice(0,10);
 const civilDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(day(s))&&iso(day(s))===s;
+const validSpan=row=>civilDay(row.start)&&civilDay(row.end)&&row.start<=row.end;
 const validObservation=(o,cut)=>!!o&&o.date<=cut&&civilDay(o.date)&&VALID(o.percent)&&o.percent<=100;
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
 const observed=(row,date)=>(row.observations||[]).filter(o=>validObservation(o,date)).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
@@ -114,7 +115,7 @@ function plannedSchedule(plan,rows,fraction){
   const weight=row.weight;
   if(!VALID(weight))return ()=>null;
   totalWeight+=weight;
-  if(weight>0)contributing.push({row,weight});
+  if(weight>0){if(!validSpan(row))return ()=>null;contributing.push({row,weight});}
  }
  if(Math.abs(totalWeight-100)>.01)return ()=>null;
  fraction??=scheduleFraction(plan.baseline_calendar??plan.working_calendar,contributing.map(entry=>entry.row));
@@ -127,7 +128,7 @@ function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
  return plannedSchedule(plan,rows,fraction)(date);
 }
 function curve(plan,asOf){
- const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline];
+ const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline].filter(validSpan);
  // Walk each chronological history once, preserving the original order for observations on the same day.
  const measured=new Set(),latest=actual.map(()=>null);
  const histories=actual.map(row=>{
