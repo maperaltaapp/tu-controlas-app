@@ -3,6 +3,13 @@
 'use strict';
 const $=id=>document.getElementById(id),suggestedUnplannedCompany=Symbol('suggestedUnplannedCompany');
 let plan=null,draft=null,original=null,priorReport=null,priorUnavailable=false,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
+let partBookings;
+const reportBookings=()=>partBookings===undefined?(typeof WORK_CONTRACTORS==='undefined'?[]:WORK_CONTRACTORS):(partBookings??[]);
+function rememberReportLink(work,company){
+ if(!Array.isArray(partBookings)||typeof WORK_CONTRACTORS==='undefined')return;
+ const link=WORK_CONTRACTORS.find(row=>row.work_id===work&&row.contractor_id===company&&!row.unlinked_at&&!row.activity_id);
+ if(link&&!partBookings.some(row=>row.id===link.id))partBookings=partBookings.concat(link);
+}
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
 // Hitos señalan una fecha; no son trabajos que ejecutar en un nuevo parte.
 const reportable=p=>leaves(p).filter(a=>!a.milestone);
@@ -41,7 +48,7 @@ function confirmDraftExit(dialog,leave){
  },true);
 }
 const oldSection=selectSection;selectSection=function(...args){navigation++;return oldSection(...args)};
-const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=priorReport=null;priorUnavailable=false;busy=followBusy=false;return oldEnd(...args)};
+const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=priorReport=null;partBookings=undefined;priorUnavailable=false;busy=followBusy=false;return oldEnd(...args)};
 editDailyReport=async function(id=null,workId=null,day=planningToday()){
  if(!session?.access_token||!nativeReady||busy)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,nav=navigation,token=++request;
@@ -70,9 +77,22 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
     return {rows,unavailable:false};
    }catch{return {rows:[],unavailable:true};}
   };
-  const [rows,plans,previous]=await Promise.all([
+  const bookings=async()=>{
+   if(saved||!target||typeof readActiveAssignments!=='function')return undefined;
+   let timeout;
+   try{
+    // Suggestions are optional. A late read cannot replace a manually started draft.
+    const records=await Promise.race([
+     readActiveAssignments(byWork(target)+'&user_id=eq.'+encodeURIComponent(owner),'id,user_id,work_id,contractor_id,activity_id,concept_id,entry_date,planned_end,unlinked_at'),
+     new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),2500)})
+    ]);
+    if(!Array.isArray(records)||records.some(row=>row.user_id!==owner||row.work_id!==target))return null;
+    return records.filter(row=>!row.unlinked_at);
+   }catch{return null;}finally{clearTimeout(timeout);}
+  };
+  const [rows,plans,previous,recentBookings]=await Promise.all([
    batch?readAll(reportsTable,byWork(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder):Promise.resolve(dayRows),
-   knownPlans??readPlan(target),prior()
+   knownPlans??readPlan(target),prior(),bookings()
   ]);
   if(!current())return;
   if(batch){
@@ -82,7 +102,7 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   }else if(saved)DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==saved.id).concat(saved);
   priorReport=previous.rows.filter(row=>row.work_id===target&&row.report_date<day&&row.format_version===2&&row.activities?.length).sort((a,b)=>b.report_date.localeCompare(a.report_date)||a.id.localeCompare(b.id))[0]||null;
   priorUnavailable=previous.unavailable;
-  original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
+  original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;partBookings=recentBookings;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
   // Only a single unambiguous planned activity is preselected; never invent one.
@@ -95,16 +115,17 @@ function activeBooking(row,work,date){
  return row.work_id===work&&!row.unlinked_at&&(!row.entry_date||String(row.entry_date).slice(0,10)<=date)&&(!row.planned_end||String(row.planned_end).slice(0,10)>=date);
 }
 function newEntry(activity){
- const companies=typeof CONTRACTORS==='undefined'?[]:CONTRACTORS,assignments=typeof WORK_CONTRACTORS==='undefined'?[]:WORK_CONTRACTORS;
+ const companies=typeof CONTRACTORS==='undefined'?[]:CONTRACTORS,assignments=reportBookings();
  const unplanned=!activity&&!reportable(plan).length;
  const linked=assignments.filter(row=>(activity?row.activity_id===activity.id:unplanned&&!row.activity_id)&&activeBooking(row,draft.work_id,draft.report_date));
  const candidates=new Set([activity?.contractor_id,...linked.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
- const assigned=candidates.size===1?[...candidates][0]:null;
+ const assigned=partBookings!==null&&candidates.size===1?[...candidates][0]:null;
  // A suggested company does not imply a resource was used or a quantity was executed.
  return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:null,observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned,...(unplanned?{[suggestedUnplannedCompany]:true}:{})}:{})};
 }
 function companyOptions(activity,date){
- const active=(root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,date)||[]).filter(([,companies])=>companies.length);
+ const context=partBookings===undefined?null:{plan:partBookings===null?null:plan,assignments:reportBookings()};
+ const active=(root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,date,context)||[]).filter(([,companies])=>companies.length);
  if(!active.length&&!activity.contractor_id)return '';
  const selected=activity.contractor_id;
  const known=active.some(([,companies])=>companies.some(company=>company.id===selected));
@@ -112,10 +133,10 @@ function companyOptions(activity,date){
 }
 function canLinkCompany(activity){
  const id=activity.contractor_id,work=draft.work_id,owner=session?.user?.id;
- if(!id||!work||!owner||typeof CONTRACTORS==='undefined'||typeof WORK_CONTRACTORS==='undefined'||!root.tcConfirmGeneralCompanyLink)return false;
+ if(!id||!work||!owner||partBookings===null||typeof CONTRACTORS==='undefined'||!root.tcConfirmGeneralCompanyLink)return false;
  return NATIVE_WORKS.some(w=>w.id===work&&w.user_id===owner&&!w.archived_at)&&
   CONTRACTORS.some(c=>c.id===id&&c.user_id===owner&&!c.archived_at)&&
-  !WORK_CONTRACTORS.some(a=>a.work_id===work&&a.contractor_id===id&&!a.unlinked_at);
+  !reportBookings().some(a=>a.work_id===work&&a.contractor_id===id&&!a.unlinked_at);
 }
 const registryOption='__company_registry__';
 function canOpenRegistry(){
@@ -138,7 +159,7 @@ function resourceOptions(row,date=draft.report_date){
   options.push({id:row.concept_id,name:row.concept_name||known?.name||'Recurso histórico',unit:row.concept_unit||known?.unit||''});
  }
  const preferred=new Map();
- for(const item of WORK_CONTRACTORS){
+ for(const item of reportBookings()){
   if(item.contractor_id!==row.contractor_id||!item.concept_id||item.activity_id&&item.activity_id!==row.activity_id||!activeBooking(item,draft.work_id,date))continue;
   const rank=item.activity_id?2:1;
   preferred.set(item.concept_id,Math.max(rank,preferred.get(item.concept_id)||0));
@@ -263,6 +284,7 @@ function openDailyBatch(){
   const scroll=dialog.scrollTop;
   if(!root.tcConfirmGeneralCompanyLink(work,company,{guard,returnLabel:'Volver al lote',onReturn:linked=>{
    if(!guard()||$('taskDialog'))return;
+   if(linked)rememberReportLink(work,company);
    document.body.appendChild(dialog);dialog.showModal();
    if(linked)for(const field of form.querySelectorAll('select[data-batch-field="contractor_id"]:enabled')){
     if(field.value!==company)continue;
@@ -362,6 +384,8 @@ function openDailyBatch(){
   const days=structuredClone([...selected].sort().map(date=>entries.get(date)));
   if(days.some(day=>day.activities.some(row=>!validProgress(row.progress_pct)))){error.textContent='Revisa el avance de cada jornada.';return}
   busy=followBusy=true;error.textContent='';
+  let released=false;
+  const release=()=>{if(released)return;released=true;if(owner&&epoch===sessionEpoch&&owner===session?.user?.id)busy=followBusy=false;};
   const controls=[...form.querySelectorAll('button,input,textarea,select')].filter(el=>!el.disabled);
   controls.forEach(el=>el.disabled=true);
   try{
@@ -402,10 +426,11 @@ function openDailyBatch(){
    pendingBatch=null;
    WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat(plans);
    OWN_TASKS=OWN_TASKS.filter(row=>row.work_id!==work).concat(tasks);
-   followWork=work;closeTaskDialog();await openFollowup();
-   if(epoch===sessionEpoch&&session?.user?.id===owner)statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
+   followWork=work;closeTaskDialog();release();
+   statusMessage(editing?`${days.length} jornadas actualizadas.`:`${days.length} partes guardados en el mismo lote.`);
+   await openFollowup();
   }catch(failure){if(current())error.textContent=failure instanceof TypeError&&pendingBatch?'Guardado sin confirmar. Cuando vuelva la conexión, vuelve a guardar para comprobar el lote.':failure.message}
-  finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current()){controls.forEach(el=>el.disabled=false);refreshLinks()}}}
+  finally{release();if(current()){controls.forEach(el=>el.disabled=false);refreshLinks()}}
  };
  renderDays();initialBatch=batchSignature();if(!editing)void pickDates(true);
 }
@@ -474,6 +499,7 @@ renderFollowEditor=function(){
   const guard=()=>session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&draft===originalDraft&&draft.work_id===work&&!busy;
   if(!root.tcConfirmGeneralCompanyLink(work,company,{guard,onReturn:linked=>{
    if(!guard())return;
+   if(linked)rememberReportLink(work,company);
    renderFollowEditor();
    $('daCompany'+index)?.focus();
    if(linked)statusMessage('Empresa vinculada. El parte sigue sin guardar.');

@@ -4,6 +4,10 @@ const calls=[];let resolveReports;const context=vm.createContext({console,Date,s
 const overlaps=rows=>JSON.parse(JSON.stringify(context.tcResourceOverlaps(rows,{id:'self',concept:'pump',from:'2026-12-05',to:'2026-12-07'})));
 const resource={id:'match',concept_id:'pump',work_id:'work-a',entry_date:'2026-12-04T00:00:00Z',planned_end:'2026-12-05'};
 assert.deepEqual(overlaps([resource,{...resource,id:'self'},{...resource,id:'missing',planned_end:null},{...resource,id:'other',concept_id:'crane'}]),[{id:'match',work_id:'work-a',from:'2026-12-05',to:'2026-12-05'}]);
+assert.deepEqual(overlaps([{...resource,entry_date:'2026-12-06',planned_end:null}]),[{id:'match',work_id:'work-a',from:'2026-12-06',to:'2026-12-06'}],'A stated start is evidence only for that day; no end is invented');
+assert.deepEqual(overlaps([{...resource,entry_date:null,planned_end:null}]),[],'No dates cannot create a resource warning');
+assert.equal(context.tcResourceOverlaps([resource],{id:'self',concept:'pump',from:'2026-12-05',to:''}).length,1,'A proposed known start can intersect a confirmed reservation');
+assert.equal(context.tcResourceOverlaps([resource],{id:'self',concept:'pump',from:'2026-12-06',to:''}).length,0,'The missing end cannot extend a booking beyond its stated date');
 context.TCWorkCalendar=require('./work-calendar.js');
 const weekdays={weekdays:[1,2,3,4,5],exceptions:[]};
 const calendarResource={...resource,activity_id:'assigned',entry_date:'2026-12-04',planned_end:'2026-12-08'};

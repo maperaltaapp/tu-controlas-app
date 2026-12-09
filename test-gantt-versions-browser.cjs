@@ -850,12 +850,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const unplannedAssignments=await page.evaluate(({work,company})=>{
    const original=structuredClone(WORK_CONTRACTORS);
    const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id;
-   const candidate={id:'manual-company-valid-qa',work_id:work,activity_id:null,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
-   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat(
+   const candidate={id:'manual-company-valid-qa',user_id:session.user.id,work_id:work,activity_id:null,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
+   window.qaUnplannedRead=readAll;
+   const fresh=[
     candidate,{...candidate,id:'manual-company-second-concept-qa',concept_id:'qa-concept-same-company'},
     {...candidate,id:'manual-company-other-qa',contractor_id:other,entry_date:'2026-11-20'},
     {...candidate,id:'manual-company-historical-qa',contractor_id:other,unlinked_at:'2026-11-18T00:00:00Z'}
-   );
+   ];
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat({...candidate,id:'stale-only-qa',contractor_id:other});
+   readAll=(table,query,...args)=>table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)&&query.includes('user_id=eq.'+session.user.id)?Promise.resolve(fresh):window.qaUnplannedRead(table,query,...args);
    return original;
   },{work:noGanttWork,company:companyId});
   try{
@@ -873,7 +876,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     }
     await page.locator('#closeTask').click();
    }
-  }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved},unplannedAssignments)}
+   await page.evaluate(async work=>{
+    const existing=readAll;
+    readAll=async (table,query,...args)=>{
+     if(table==='elite_work_contractors'&&query.includes('work_id=eq.'+work))throw Error('Asignaciones no disponibles QA');
+     return existing(table,query,...args);
+    };
+    await editDailyReport(null,work,'2026-11-19');
+   },noGanttWork);
+   await page.locator('#dailyManual').click();
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','A failed read cannot auto-select the stale company');
+   assert.equal(await page.locator('#daCompany0 option').filter({hasText:/Aridos QA/}).count(),1,'Manual choice is still available');
+   await page.locator('#closeTask').click();
+   await page.evaluate(({work,company})=>{
+    const previous=readAll;
+    readAll=(table,query,...args)=>table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?new Promise(resolve=>{
+     window.releasePartBookings=()=>resolve([{id:'late-company-qa',user_id:session.user.id,work_id:work,contractor_id:company,activity_id:null}]);
+    }):previous(table,query,...args);
+    window.pendingPartOpen=editDailyReport(null,work,'2026-11-19');
+   },{work:noGanttWork,company:companyId});
+   try{
+    await page.locator('#dailyManual').waitFor({timeout:5000});
+    await page.locator('#dailyManual').click();
+    await page.locator('#daName0').fill('Trabajo mientras responde la red QA');
+    await page.locator('#daNote0').fill('No reemplazar mi borrador QA');
+   }finally{await page.evaluate(async()=>{window.releasePartBookings?.();await window.pendingPartOpen;delete window.pendingPartOpen;delete window.releasePartBookings})}
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','A late suggestion must not overwrite manual entry');
+   assert.equal(await page.locator('#daName0').inputValue(),'Trabajo mientras responde la red QA');
+   assert.equal(await page.locator('#daNote0').inputValue(),'No reemplazar mi borrador QA');
+   await page.locator('#closeTask').click();
+  }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved;readAll=window.qaUnplannedRead;delete window.qaUnplannedRead},unplannedAssignments)}
   console.log('PASS unplanned daily reports: suggest only one active company, count it once across resources, no quantity or automatic work, owner can clear.');
   // The same known supplier remains selectable but is only highlighted within its booking dates.
   const bookingId='dated-booking-for-qa';
@@ -915,12 +947,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    window.originalPartSources={read:readAll,companies:CONTRACTORS,assignments:WORK_CONTRACTORS};
    CONTRACTORS=CONTRACTORS.map(row=>row.id===company?{...row,catalog:[...row.catalog,{id:extra,name:'A general QA',unit:'h',active:true}]}:row);
    const workPlan={work_id:work,phases:[{id,name:'Montaje según asignaciones QA',start:'2026-10-18',end:'2026-10-19',weight:100,contractor_id:null,observations:[]}]};
-   readAll=(table,query,...args)=>table==='elite_work_plans'&&query==='work_id=eq.'+work?Promise.resolve([workPlan]):window.originalPartSources.read(table,query,...args);
-   WORK_CONTRACTORS=WORK_CONTRACTORS.concat(
+   const owner=session.user.id;
+   const recent=[
     {work_id:work,activity_id:id,contractor_id:company,concept_id:preferred,entry_date:'2026-10-18',planned_end:'2026-10-19'},
     {work_id:work,activity_id:id,contractor_id:other,entry_date:'2026-10-19',planned_end:'2026-10-19'},
     {work_id:work,activity_id:null,contractor_id:company,concept_id:extra,entry_date:'2026-10-18',planned_end:'2026-10-19'}
-   );
+   ].map((row,i)=>({...row,id:'fresh-part-'+i,user_id:owner}));
+   readAll=(table,query,...args)=>table==='elite_work_plans'&&query==='work_id=eq.'+work?Promise.resolve([workPlan]):table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)&&query.includes('user_id=eq.'+owner)?Promise.resolve(recent):window.originalPartSources.read(table,query,...args);
    return {work,preferred,activity:id};
   },companyId);
   try{
@@ -1008,11 +1041,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
   assert.equal(await progressByDay.first().inputValue(),'15');
   assert.equal(await progressByDay.last().inputValue(),'30');
+  let releaseLotHistory,lotHistoryStarted,lotHistoryContinued;
+  const lotHistoryGate=new Promise(resolve=>{releaseLotHistory=resolve});
+  const waitLotHistory=new Promise(resolve=>{lotHistoryStarted=resolve});
+  const continuedLotHistory=new Promise(resolve=>{lotHistoryContinued=resolve});
+  const lotHistoryRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+noGanttWork&&url.searchParams.get('order')==='report_date.desc,id.asc';
+  await page.route(lotHistoryRoute,async route=>{lotHistoryStarted();await lotHistoryGate;try{await route.continue()}finally{lotHistoryContinued()}},{times:1});
   await page.locator('#dailyBatchSave').click();
   try{await page.locator('#dailyBatchForm').waitFor({state:'detached',timeout:4500});}
   catch(error){throw Error('Lote confirmado sin respuesta: '+await page.locator('#dailyBatchError').textContent(),{cause:error})}
   assert.equal(batchCreates,1,'Confirmed create never sends a second write');
-  await page.unroute(batchCreateRoute);
   const lot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
   assert.equal(lot.length,2);
   assert.equal(new Set(lot.map(row=>row.batch_id)).size,1);
@@ -1025,7 +1063,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(withMachine.activities[0].actual_quantity,2.5);
   assert.equal(lot.find(row=>row.id!==withMachine.id).activities[0].contractor_id,undefined);
 
-  await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
+  try{
+   await waitLotHistory;
+   await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
+   await page.locator('#dailyForm').waitFor({timeout:3000});
+   assert.equal(await page.locator('#daPercent0').inputValue(),String(lot[0].activities[0].progress_pct));
+  }finally{releaseLotHistory();await continuedLotHistory;await page.unroute(batchCreateRoute);}
+  await page.locator('#reportResults').waitFor({state:'attached'});
   await page.getByRole('button',{name:'Editar jornadas del lote',exact:true}).click();
   await page.locator('[data-batch-date-button][aria-pressed=false]').click();
   const workersByDay=page.locator('[data-batch-field=workers]');
@@ -1168,12 +1212,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    if(workStatus==='unavailable')return route.fulfill({status:503,json:{message:'No se pudieron leer obras QA'}});
    return route.fulfill({json:[{id:sourceWork.id,user_id:sourceWork.user_id,name:sourceWork.name,archived_at:workStatus==='archived'?'2026-12-09T11:00:00Z':null}]});
   });
-  const checkOtherWork=async (mode,shown)=>{
+  const checkOtherWork=async (mode,shown,oneDay=false)=>{
    workStatus=mode;
    await page.evaluate(id=>editWorkContractor(null,id),companyId);
    await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
    await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
-   await page.fill('#controlEntry','2026-12-05');await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEnd').press('Tab');
+   await page.fill('#controlEntry','2026-12-05');if(!oneDay)await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEntry').press('Tab');
    const notice=page.locator('.tc-assignment-incidents');
    if(shown)await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
    else{
@@ -1181,11 +1225,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).count(),0);
    }
    if(mode==='active')assert.match(await notice.innerText(),/Obra de prueba A/);
+   if(oneDay){
+    assert.equal(await page.locator('#controlEnd').inputValue(),'','Do not invent an end date in the form');
+    assert.deepEqual(await notice.locator('[data-tc-overlap-dates] time').evaluateAll(nodes=>nodes.map(node=>node.dateTime)),['2026-12-05']);
+   }
    if(mode==='unavailable')assert.match(await notice.innerText(),/Otra obra/);
    await page.locator('#closeTask').click();
   };
   try{
    await checkOtherWork('active',true);
+   await checkOtherWork('active',true,true);
    await checkOtherWork('archived',false);
    await checkOtherWork('unavailable',true);
    assert(scopedChecks>=3);
