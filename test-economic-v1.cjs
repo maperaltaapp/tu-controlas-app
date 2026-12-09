@@ -500,3 +500,31 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  assert(result.points.every(p=>p.real===null&&!p.partial),'An optimization must not invent real progress');
 }
 console.log('PASS: large planned curve validates each approved weight once, preserving exact dates and original contribution.');
+
+// Compare the optimized date scan against the cent-by-cent formula, keeping the original half-cent rounding.
+{
+ const dayAt=n=>new Date(Date.parse('2026-01-01T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const weekdays=[1,2,3,4,5],calendar={weekdays,exceptions:[{date:dayAt(9),working:true}]};
+ const working=(date,cal)=>cal.exceptions.find(row=>row.date===date)?.working??cal.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay());
+ global.TCWorkCalendar={working};
+ try{
+  const cmp=(rows,cal)=>{
+   const actual=246000,date=dayAt(0),to=Math.max(...rows.map(r=>r.to));
+   const phases=rows.map(({from,to},i)=>({id:String(i),start:dayAt(from),end:dayAt(to)}));
+   const activity_costs=rows.map(({cents},i)=>({activity_id:String(i),remaining_cost:cents/100}));
+   const total=rows.reduce((n,r)=>n+r.cents,0),forecast={activity_costs,actual_cost:actual,remaining_cost:total/100,total_cost:actual+total/100};
+   const actualPoints=E.costProjection({plan:{phases,working_calendar:cal},date,actual,forecast})?.points;
+   const known=rows.map(row=>({...row,days:Array.from({length:row.to-row.from+1},(_,i)=>row.from+i).filter(n=>!cal||working(dayAt(n),cal))}));
+   const expected=known.some(row=>!row.days.length)?[]:Array.from({length:to+1},(_,i)=>({date:dayAt(i),value:(actual*100+Math.round(known.reduce((sum,row)=>sum+row.cents*(row.days.filter(n=>n<=i).length/row.days.length),0)))/100}));
+   assert.deepEqual(actualPoints,expected);
+  };
+  cmp([{from:1,to:2,cents:1}],null);
+  cmp([{from:1,to:2,cents:3},{from:1,to:7,cents:1},{from:2,to:11,cents:19},{from:6,to:13,cents:118725}],calendar);
+  cmp([{from:2,to:3,cents:100}],calendar);
+  for(let i=1;i<=38;i++){
+   const changing=Array.from({length:i},(_,j)=>({from:j%8+1,to:j%8+8+(j+i)%7,cents:(3*j+11)*i%71+1}));
+   cmp(changing,i%2?calendar:null);
+  }
+ }finally{delete global.TCWorkCalendar}
+}
+console.log('PASS: prepared cost distribution matches original daily cents, half-cent ties and non-working periods.');
