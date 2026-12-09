@@ -379,6 +379,11 @@ const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
 const validView=view=>view.host===$('ecPanel')&&view.epoch===sessionEpoch&&view.owner===session?.user?.id
  &&mode==='works'&&workDetailId===(view.id===DEMO?null:view.id);
+function setSummaryPlan(data,original){
+ data.originalPlan=original;
+ const active=data.demo?original:root.TCGanttVersions?.activePlan(original,data.date)||original;
+ data.plan=!data.demo&&root.tcCalendarForWork?{...active,working_calendar:root.tcCalendarForWork(data.work.id)}:active;
+}
 const readEntries=async id=>{const raw=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');const active=root.TCExecutionCosts.active(raw);Object.defineProperty(active,'raw',{value:raw});return active};
 const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(id)+'&order=as_of.asc,created_at.asc');
 const metric=(name,value,description)=>'<article class="ec-metric"><span>'+escape(name)+'</span><strong>'+escape(value)+'</strong>'+(description?'<small>'+escape(description)+'</small>':'')+'</article>';
@@ -622,7 +627,10 @@ function mountCostSheet(view){
  host.dataset.sheetStarted='true';
  root.TCCostSheetUI.mount(host,{workId:view.id,owner:view.owner,date:planningToday(),guard:()=>validView(view),onDirty:()=>{view.sheetDirty=true},onBusy:busy=>{view.saving=busy;if(validView(view))$('ecEntryToggle').disabled=busy},onSaved:async()=>{
   const [entries,forecasts]=await Promise.all([readEntries(view.id),readForecasts(view.id)]);if(!validView(view))return;
-  view.data.entries=entries;view.data.forecasts=forecasts;const weighting=await root.tcReweightGantt?.(view.id,forecasts,entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);view.saving=false;view.sheetDirty=false;showPage(view,'entry');$('ecCellStatus').textContent=weighting?.error?'Costes guardados. Ponderación pendiente: '+weighting.error:weighting?.manual?'Costes guardados. Se mantiene la ponderación manual.':'Costes guardados.';
+  view.data.entries=entries;view.data.forecasts=forecasts;
+  const weighting=await root.tcReweightGantt?.(view.id,forecasts,entries);if(!validView(view))return;
+  setSummaryPlan(view.data,planOf(view.id));
+  view.saving=false;view.sheetDirty=false;showPage(view,'entry');$('ecCellStatus').textContent=weighting?.error?'Costes guardados. Ponderación pendiente: '+weighting.error:weighting?.manual?'Costes guardados. Se mantiene la ponderación manual.':'Costes guardados.';
  }});
 }
 async function openWorkCompanies(view){
@@ -734,9 +742,8 @@ async function show(id=DEMO,page='summary'){
  $('ecWork').onchange=e=>show(e.target.value);
  $('tcAdvanceTab').onclick=()=>{if(view.data&&!view.saving)showPage(view,'summary')};
  $('ecRetry').onclick=()=>show(id,view.page);
- const data={work,date,demo,plan:sample?.plan||(root.TCGanttVersions?.activePlan(planOf(id),date)||planOf(id)),entries:[],forecasts:[],entriesError:false,forecastError:false};
- data.originalPlan=demo?data.plan:planOf(id);
- if(!demo&&root.tcCalendarForWork)data.plan={...data.plan,working_calendar:root.tcCalendarForWork(id)};
+ const data={work,date,demo,entries:[],forecasts:[],entriesError:false,forecastError:false};
+ setSummaryPlan(data,sample?.plan||planOf(id));
  const chart=curve(data.plan,data.date);
  data.progressPlan=data.plan;data.progressProjection=chart.projection;data.progressHtml=progressCard(data,chart);
  if(!demo){
@@ -853,7 +860,7 @@ function openWeightsForm(view,plan,entries,forecasts){
     throw Error('Las ponderaciones guardadas no coinciden. Actualiza la obra antes de volver a guardar.');
    await fetchOwnTasks();if(!validView(view))return;
    WORK_PLANS=WORK_PLANS.map(p=>p.work_id===view.id?saved:p);
-   view.data.plan=saved;closeTaskDialog();showPage(view,view.page);
+   setSummaryPlan(view.data,saved);closeTaskDialog();showPage(view,view.page);
   }catch(err){if(validView(view)&&$('ecWeightsForm')===form){messageEl.textContent=err.message;$('ecWeightsSave').disabled=false}}
   finally{view.saving=false}
  };
@@ -877,7 +884,10 @@ function openMarginForm(view,plan,records,forecasts,presetKind=null){
    const verified=await readForecasts(view.id);
    if(!validView(view))return;
    if(!verified.some(x=>x.id===created[0].id))throw Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
-   view.data.forecasts=verified;const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;view.data.plan=root.TCGanttVersions?.activePlan(planOf(view.id),planningToday())||planOf(view.id);closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se mantiene la ponderación manual.');
+   view.data.forecasts=verified;
+   const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;
+   setSummaryPlan(view.data,planOf(view.id));
+   closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se mantiene la ponderación manual.');
   }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
   finally{view.saving=false}
  };
