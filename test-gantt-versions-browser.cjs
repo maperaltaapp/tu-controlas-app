@@ -884,7 +884,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
   const resourceCalendarFixture=await page.evaluate(()=>{
    const a=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id,b=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B').id;
-   const originals=structuredClone(WORK_PLANS),cal={anchor:'2026-12-01',weekdays:[1,2,3,4,5],exceptions:[{date:'2026-12-07',working:true}]};
+   const originals=structuredClone(WORK_PLANS),cal={anchor:'2026-12-01',weekdays:[1,2,3,4,5],exceptions:[{date:'2026-12-07',working:true,name:'Lunes laborable de prueba'}]};
    const A={...planOf(a),work_id:a,working_calendar:cal};
    const row={id:'availability-calendar-fixture',name:'Actividad calendario QA',start:'2026-12-04',end:'2026-12-07'};
    const B={...planOf(b),work_id:b,working_calendar:cal,phases:[row]};
