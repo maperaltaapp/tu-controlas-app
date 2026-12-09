@@ -480,7 +480,19 @@ function applyWorksheetAmounts(finance,meta,actual){
  }
  return finance;
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts,initialCostSeries};
+function saleSaveState(before,rows,pending,{id,owner,cut}){
+ const cents=n=>Math.round(Number(n)*100);
+ if(rows.some(r=>!r.id||r.user_id!==owner||r.work_id!==id||r.kind!=='contract'||r.activity_id!=null||
+  r.source_name!=='Entrada manual'||referenceDay(r.entry_date)!==r.entry_date||r.entry_date>cut||r.amount==null||String(r.amount).trim()===''||!VALID(Number(r.amount)))||
+  new Set(rows.map(r=>r.id)).size!==rows.length)return 'conflict';
+ const sorted=[...rows].sort((a,b)=>a.id.localeCompare(b.id));
+ const exactIds=sorted.length===before.length&&sorted.every((row,i)=>row.id===before[i].id&&row.source_name===before[i].source_name);
+ if(exactIds&&sorted.every((row,i)=>cents(row.amount)===cents(before[i].amount)))return 'unchanged';
+ if(sorted.length&&(exactIds||!before.length&&sorted.length===1)&&
+  cents(sorted[0].amount)===cents(pending)&&sorted.slice(1).every(row=>cents(row.amount)===0))return 'saved';
+ return 'conflict';
+}
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts,initialCostSeries,saleSaveState};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -496,7 +508,7 @@ const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encod
 const metric=(name,value,description)=>'<article class="ec-metric"><span>'+escape(name)+'</span><strong>'+escape(value)+'</strong>'+(description?'<small>'+escape(description)+'</small>':'')+'</article>';
 function inputCell(data,kind,activity,value,name='obra'){
  const sources=data.entries.filter(e=>e.kind===kind&&(e.activity_id||null)===(activity||null)),locked=data.demo||sources.some(e=>e._covered||e.source_name!=='Entrada manual'||e.entry_date>data.date);
- return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Contrato':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':sources.some(e=>e._derived||e._covered)?'Modifica la valoración de origen en Costes de partes':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
+ return '<input class="ec-input-cell" type="number" min="0" max="10000000000" step=".01" aria-label="'+escape((kind==='budget'?'Coste de oferta':kind==='actual'?'Coste real acumulado':kind==='contract'?'Precio de venta':'Certificado')+' · '+name)+'" data-cost-kind="'+kind+'" data-cost-activity="'+escape(activity||'')+'" value="'+(value===null?'':value)+'" placeholder="Sin datos" '+(locked?'readonly title="'+(data.demo?'Ejemplo de demostración':sources.some(e=>e._derived||e._covered)?'Modifica la valoración de origen en Costes de partes':'Importe importado o con movimientos posteriores al corte')+'"':'')+'>';
 }
 function costCard(data,margin,pmi,progressData,scope,selected){
  const {entries,date,plan,forecasts}=data;
@@ -694,7 +706,7 @@ function renderSummary(body,data){
  }
 }
 function entryIcon(path){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>'}
-function entryPage(data){
+function entryPage(data,saleRetry=false){
  const f=finance(data.plan,data.entries,data.date),locked=data.demo||data.entriesError||data.forecastError||workFinalized(data.work);
  const rows=f.rows.map(r=>`<tr><th scope="row">${escape(r.name)}</th><td>${inputCell(data,'budget',r.id,r.budget,r.name)}</td><td>${inputCell(data,'actual',r.id,r.actual,r.name)}</td></tr>`).join('');
  return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle">
@@ -715,7 +727,7 @@ function entryPage(data){
     ${data.demo?'<p class="small">Ejemplo de demostración. La planilla se edita dentro de una obra.</p>':'<div id="ecSheetMount"></div>'}
    </div>
    <div data-entry-section="contract" hidden>
-    <div class="ec-contract-fields"><label>Precio de venta (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div>
+    <div class="ec-contract-fields"><label>Precio de venta (€)${inputCell(data,'contract',null,f.contract)}</label><label>Certificado acumulado (€)${inputCell(data,'certified',null,f.certified)}</label></div><button type="button" class="light" id="ecConfirmSale"${saleRetry?'':' hidden'}>Comprobar guardado del precio</button>
    </div>
   </fieldset><p id="ecCellStatus" role="status" aria-live="polite"></p></section>`;
 }
@@ -821,7 +833,7 @@ function showPage(view,page,focus=false){
  const cutLabel=view.host.querySelector('.ec-cutoff');if(cutLabel)cutLabel.hidden=entry;
  toggle.className=entry?'light':'dark';
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
- if(entry)body.innerHTML=entryPage(data);else renderSummary(body,data);
+ if(entry)body.innerHTML=entryPage(data,!!view.pendingSale);else renderSummary(body,data);
  if(focus){const title=body.querySelector('h2');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
  if(entry){
   if($('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
@@ -841,6 +853,53 @@ function showPage(view,page,focus=false){
  $('ecKEdit').onclick=()=>openMarginForm(view,data.plan,data.entries,data.forecasts,'k_setting');
  $('ecWeightsEdit').onclick=()=>openWeightsForm(view,data.plan,data.entries,data.forecasts);
  body.querySelectorAll('[data-cost-kind]:not([readonly])').forEach(input=>input.onchange=()=>saveCell(view,input));
+ const confirmSale=$('ecConfirmSale'),saleInput=body.querySelector('[data-cost-kind="contract"]:not([readonly])');
+ if(confirmSale&&saleInput)confirmSale.onclick=()=>saveCell(view,saleInput);
+}
+async function saveSale(view,input,total,sources){
+ const status=$('ecCellStatus'),fields=$('ecEntryFields'),retry=$('ecConfirmSale'),cut=view.data.date;
+ const scope={id:view.id,owner:view.owner,cut};
+ const rowsOf=entries=>entries.filter(r=>r.kind==='contract'&&r.activity_id==null);
+ const read=async pending=>{
+  const entries=await readEntries(view.id);
+  return {entries,state:saleSaveState(pending.before,rowsOf(entries),pending.total,scope)};
+ };
+ const failed='No se pudo confirmar el precio. Pulsa Comprobar guardado del precio.';
+ const conflict='El precio o su origen cambió. Actualiza antes de volver a guardar.';
+ const finish=entries=>{view.data.entries=entries;view.pendingSale=null;retry.hidden=true;input.value=String(total);status.textContent='Importe guardado.'};
+ view.saving=true;fields.disabled=true;$('ecEntryToggle').disabled=true;
+ try{
+  if(view.pendingSale){
+   status.textContent='Comprobando guardado del precio…';
+   const checked=await read(view.pendingSale).catch(()=>null);
+   if(!validView(view))return;
+   if(!checked)throw Error(failed);
+   if(checked.state==='saved'){
+    if(view.pendingSale.total!==total)throw Error('El precio anterior quedó guardado. El nuevo no se envió. Actualiza antes de cambiarlo.');
+    finish(checked.entries);return;
+   }
+   if(checked.state!=='unchanged')throw Error(conflict);
+   view.pendingSale=null;
+  }
+  status.textContent='Guardando…';
+  let response;
+  try{
+   response=await eliteRequest('/rest/v1/rpc/tc_set_manual_cost',{method:'POST',body:JSON.stringify({target_work:view.id,target_activity:null,target_kind:'contract',expected_rows:sources,new_total:total})});
+  }catch(error){
+   if(error.status>=400&&error.status<500&&error.status!==408)throw error;
+  }
+  if(!validView(view))return;
+  view.pendingSale={before:sources,total};retry.hidden=false;
+  const checked=await read(view.pendingSale).catch(()=>null);
+  if(!validView(view))return;
+  if(!checked)throw Error(failed);
+  if(checked.state==='saved'||checked.state==='unchanged'&&sources.length>0&&response!=null&&Number(response)===total&&
+   Math.round(Number(sources[0].amount)*100)===Math.round(total*100)&&sources.slice(1).every(row=>Number(row.amount)===0)){
+   finish(checked.entries);return;
+  }
+  throw Error(checked.state==='conflict'?conflict:failed);
+ }catch(error){if(validView(view)){status.textContent=error.message;$('ecRetry').hidden=false}}
+ finally{view.saving=false;fields.disabled=false;if(validView(view))$('ecEntryToggle').disabled=false}
 }
 async function saveCell(view,input){
  if(!validView(view)||view.saving)return;
@@ -849,6 +908,7 @@ async function saveCell(view,input){
  if(!raw||!VALID(total)||total>1e10||input.validity?.stepMismatch){status.textContent='Introduce un importe entre 0 y 10.000.000.000 con un máximo de dos decimales.';return}
  const matches=e=>e.kind===kind&&(e.activity_id||null)===activity;
  const sources=view.data.entries.filter(matches).sort((a,b)=>a.id.localeCompare(b.id)).map(e=>({id:e.id,amount:Number(e.amount),source_name:e.source_name}));
+ if(kind==='contract'&&activity===null)return saveSale(view,input,total,sources);
  view.saving=true;fields.disabled=true;$('ecEntryToggle').disabled=true;status.textContent='Guardando…';
  try{
   await eliteRequest('/rest/v1/rpc/tc_set_manual_cost',{method:'POST',body:JSON.stringify({target_work:view.id,target_activity:activity,target_kind:kind,expected_rows:sources,new_total:total})});
