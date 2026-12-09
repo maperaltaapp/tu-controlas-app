@@ -169,8 +169,10 @@ function showGanttResources(id){
  const active=WORK_CONTRACTORS.filter(row=>row.work_id===work&&!row.unlinked_at);
  const linked=active.filter(row=>row.activity_id===id);
  const available=active.filter(row=>!row.activity_id),names=new Map(CONTRACTORS.map(company=>[company.id,company.name]));
+ const estimate=root.TCCompanyTerms?.plannedActivityCost(active,work,activity);
+ const forecast=estimate==null?'':`<p class="small" data-gantt-resource-estimate>Coste previsto de los recursos por unidad: <strong>${esc(new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(estimate))}</strong></p>`;
  const list=rows=>rows.map(row=>`<button type="button" class="light" data-gantt-resource="${esc(row.id)}">${esc(assignmentDisplayName(row,names))}${row.concept_name?' · '+esc(row.concept_name):''}${row.planned_quantity!=null?' · '+esc(row.planned_quantity)+' '+esc(row.concept_unit):''}</button>`).join('');
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Recursos de ${esc(activity.name)}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><div class="tc-catalog-list">${list(linked)||'<p class="small">Sin recursos asignados.</p>'}</div>${available.length?`<details><summary>Vincular una asignación de la obra</summary><div class="tc-catalog-list">${list(available)}</div></details>`:''}<button type="button" class="dark" id="ganttNewResource">+ Asignar recurso</button></div>`);
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Recursos de ${esc(activity.name)}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><div class="tc-catalog-list">${list(linked)||'<p class="small">Sin recursos asignados.</p>'}</div>${forecast}${available.length?`<details><summary>Vincular una asignación de la obra</summary><div class="tc-catalog-list">${list(available)}</div></details>`:''}<button type="button" class="dark" id="ganttNewResource">+ Asignar recurso</button></div>`);
  dialog.querySelector('#ganttNewResource').onclick=()=>editWorkContractor(null,activity.contractor_id,{workId:work,activityId:id});
  dialog.querySelectorAll('[data-gantt-resource]').forEach(button=>button.onclick=()=>editWorkContractor(button.dataset.ganttResource,null,{workId:work,activityId:id}));
 }
