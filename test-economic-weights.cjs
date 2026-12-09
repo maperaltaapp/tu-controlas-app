@@ -55,3 +55,9 @@ assert.equal(sum(exact.map(p=>Math.round(p.weight*100))),10000);
 assert(exact.every(p=>p.weight>=0));
 assert.equal(exact.at(-1).weight,0);
 assert.deepEqual(model.durationWeights([{id:'zero',duration_days:0,weight:100}],{duration},null),[{id:'zero',duration_days:0,weight:100}],'no invented duration for empty source');
+
+// Duration is a persisted automatic source; zero-cost leaves remain valid.
+const durationSaved=W.apply(plan,W.leaves(plan.phases),[0,40,60],'duration');
+assert.deepEqual(W.leaves(durationSaved).map(p=>p.weight),[0,40,60]);
+assert(W.leaves(durationSaved).every(p=>p.weight_source==='duration'&&p.weight_reference===null));
+assert.deepEqual(W.leaves(plan.phases).map(p=>p.weight),[20,30,50]);
