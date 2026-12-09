@@ -1224,7 +1224,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal((await storedAssignment()).entry_date,'2026-12-05','No assignment write before explicit save');
   await page.locator('#closeTask').click();
   assert.equal(await inlineEntry.inputValue(),'2026-12-05');
-  await page.evaluate(id=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id,{method:'PATCH',body:JSON.stringify({notes:'Nota guardada desde otro dispositivo QA'})}),assignmentBeforeDate.id);
+  const deviceEdit=await page.evaluate(({id,updated_at})=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(updated_at),{method:'PATCH',body:JSON.stringify({notes:'Nota guardada desde otro dispositivo QA'})}),assignmentBeforeDate);
+  assert.equal(deviceEdit.length,1);
   await editInline();
   await page.locator('#controlNotes').waitFor();
   assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-04','The intended inline date remains in the draft');
