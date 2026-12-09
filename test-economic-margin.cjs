@@ -212,3 +212,20 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.equal(M.evm(plan,[],date,approved).cpi,null);
  assert.equal(M.evm({phases:[]},entries,date,approved).validBaseline,false);
 }
+{
+ const cut='2026-11-05',phases=[p.phases[0],{...p.phases[1],observations:[]}],plan={...p,phases};
+ const baseline={...approved,total_cost:1000,activity_costs:[approved.activity_costs[0],{activity_id:'b',amount:'0.00'}]};
+ const ready=M.evm(plan,costs,cut,baseline);
+ assert.equal(ready.ev,500);assert.equal(ready.pv,500);assert.equal(ready.ac,800);
+ assert.equal(ready.spi,1);assert.equal(ready.cpi,.625);assert.equal(ready.eacTrend,1600);
+ for(const absent of [null,undefined,'',' ',false,'invalid']){
+  const invalid={...baseline,activity_costs:[baseline.activity_costs[0],{activity_id:'b',amount:absent}]};
+  assert.equal(M.evm(plan,costs,cut,invalid).validBaseline,false);
+  const invalidActual=[costs[0],{...costs[1],amount:absent}];
+  assert.equal(M.evm(plan,invalidActual,cut,baseline).ac,null);
+  const invalidProgress={...plan,phases:[{...phases[0],observations:[{date:cut,percent:absent}]},phases[1]]};
+  assert.equal(M.evm(invalidProgress,costs,cut,baseline).ev,null);
+ }
+ assert.equal(M.evm(plan,costs,cut,approved).ev,null,'An unmeasured positive planned line remains unknown');
+ assert.equal(M.evm(plan,[costs[0],{...costs[1],amount:0}],cut,baseline).ac,300,'Explicitly registered zero is valid actual coverage');
+}
