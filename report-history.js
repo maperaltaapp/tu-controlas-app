@@ -181,7 +181,8 @@ root.tcNewDailyReport=function(){
  return editDailyReport(null,work,day);
 };
 renderFollowup=function(){
- selectSection('followup');
+ // Repainting results in the same section must not invalidate an open editor.
+ if(selectedSection!=='followup')selectSection('followup');
  const companies=companiesInReports(DAILY_REPORTS);
  if(filters.company&&!companies.some(([id])=>id===filters.company))companies.push([filters.company,companyLabel||'Empresa seleccionada']);
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||reportedWorks.has(w.id)||w.id===followWork),workById=new Map(works.map(work=>[work.id,work]));

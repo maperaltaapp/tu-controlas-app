@@ -523,6 +523,8 @@ renderFollowEditor=function(){
 saveDailyReport=async function(event){
  event.preventDefault();if(busy||!draft||!session?.access_token)return;
  const form=$('dailyForm'),epoch=sessionEpoch,owner=session?.user?.id||null,nav=navigation,active=()=>!!owner&&!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&nav===navigation&&$('dailyForm')===form;
+ let released=false;
+ const release=()=>{if(released)return;released=true;if(owner&&epoch===sessionEpoch&&owner===session?.user?.id)busy=followBusy=false;};
  try{
   if(!active())return;
   collect();
@@ -576,8 +578,10 @@ saveDailyReport=async function(event){
   if(actualPlan&&(actualPlan.phases||[]).some(p=>p.task_id&&(!tasks.some(t=>t.id===p.task_id&&!t.deleted_at&&t.status===(p.activity_status||'pending')&&Number(t.progress_pct??-1)===Number((p.activity_status==='done'?100:progress(p,planningToday()))??-1)))))throw Error('No se pudo verificar el avance de las tareas. Actualiza.');
   pendingSave=null;
   DAILY_REPORTS=DAILY_REPORTS.filter(r=>r.id!==saved.id).concat(saved);WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==expected.work_id).concat(plans);OWN_TASKS=OWN_TASKS.filter(t=>t.work_id!==expected.work_id).concat(tasks);
-  followWork=expected.work_id;closeTaskDialog();await openFollowup();statusMessage(expected.activities.some(a=>Number.isFinite(a.progress_pct))?'Parte y avance guardados y verificados.':'Parte guardado y verificado.');
+  followWork=expected.work_id;closeTaskDialog();release();
+  statusMessage(expected.activities.some(a=>Number.isFinite(a.progress_pct))?'Parte y avance guardados y verificados.':'Parte guardado y verificado.');
+  await openFollowup();
  }catch(error){if(active()){renderFollowEditor();$('dailyError').textContent=error instanceof TypeError&&pendingSave===draft.id?'Guardado sin confirmar. El borrador sigue abierto. Cuando vuelva la conexión, toca Guardar parte.':error.message;}}
- finally{if(epoch===sessionEpoch&&owner===session?.user?.id){busy=followBusy=false;}}
+ finally{release();}
 };
 })(window);
