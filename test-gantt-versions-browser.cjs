@@ -41,7 +41,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return {id:offer.id,date,earlier:day(-2),work};
   });
   async function approve(){await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Sin costes vinculados');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));}
-  await page.selectOption('#gvKind','contractual');await page.click('#gvNew');await page.fill('#gvTitle','Contrato QA V0');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Original cliente QA');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
+  await page.selectOption('#gvKind','contractual');await page.click('#gvNew');await page.fill('#gvTitle','Contrato QA V0');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Original cliente QA');
+  const draftWrite=url=>url.pathname.endsWith('/rpc/tc_save_gantt_reference');
+  const draftRead=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+costAtApproval.work;
+  let draftWrites=0,draftReads=0,draftCommitted=false;
+  await page.route(draftWrite,async route=>{
+   draftWrites++;
+   const response=await route.fetch();assert(response.ok(),await response.text());
+   draftCommitted=true;await route.abort('failed');
+  });
+  await page.route(draftRead,async route=>{
+   if(draftCommitted&&++draftReads===1)return route.abort('failed');
+   return route.continue();
+  });
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:/./}).waitFor();
+  assert.match(await page.locator('#gvError').textContent(),/Borrador sin confirmar/);
+  assert.equal(draftReads,1,'When creation might have committed, verify the draft by reading the plan');
+  await page.fill('#gvTitle','Contrato QA cambiado antes de confirmar');
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:'El borrador anterior ya existe con datos distintos.'}).waitFor();
+  assert.equal(draftWrites,1,'An altered draft cannot resubmit a creation that already committed');
+  await page.fill('#gvTitle','Contrato QA V0');
+  await page.click('#gvRevision button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
+  await page.unroute(draftWrite);await page.unroute(draftRead);
+  assert.equal(draftWrites,1,'Readback of the exact draft avoids a second write');
+  assert.equal(await page.evaluate(()=>planOf(G2.work).reference_versions.filter(v=>v.kind==='contractual').length),1);
+
   assert((await page.locator('#gvVersion').innerText()).includes('Borrador'));
   const leaf=await page.evaluate(()=>gRows().find(p=>!TCGantt.isGroup(gRows(),p)).id);
   await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');await page.click('#gActivityForm button.dark');await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
