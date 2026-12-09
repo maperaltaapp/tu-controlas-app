@@ -3,10 +3,10 @@ const {URLSearchParams}=require('node:url');
 const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',value:'',focus(){this.focused=true}});return nodes.get(id)};
 let resolveRead,rejectRead;const edits=[],reads=[];
 const context=vm.createContext({console,session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,mode:'tasks',selectedSection:'tasks',workDetailId:'a',followWork:'a',DAILY_REPORTS:[],NATIVE_WORKS:[{id:'a',name:'Obra A'},{id:'b',name:'Obra B',archived_at:'yes'}],document:{getElementById:node,querySelectorAll:()=>[]},selectSection(name){context.selectedSection=name},sessionViewEnded(){context.sessionEpoch++;context.session=null;context.DAILY_REPORTS=[]},openFollowup(){},renderFollowup(){},planningToday:()=> '2026-11-20',esc:s=>String(s),workDateLabel:s=>s,readAll:(table,text,select='*')=>{
- const work=new URLSearchParams(text).get('work_id');
- reads.push({table,work,select});
+ const args=new URLSearchParams(text),work=args.get('work_id'),dates=args.getAll('report_date');
+ reads.push({table,work,select,dates});
  if(select==='work_id')return Promise.resolve(records.filter(row=>work.slice(4,-1).split(',').includes(row.work_id)).map(row=>({work_id:row.work_id})));
- return new Promise((resolve,reject)=>{resolveRead=rows=>resolve(work?rows.filter(row=>row.work_id===work.slice(3)):rows);rejectRead=reject})
+ return new Promise((resolve,reject)=>{resolveRead=rows=>resolve(rows.filter(row=>(!work||row.work_id===work.slice(3))&&dates.every(term=>{const [op,date]=term.split('.');return op==='eq'?row.report_date===date:op==='gte'?row.report_date>=date:row.report_date<=date})));rejectRead=reject})
 },editDailyReport:(...args)=>edits.push(args)});context.window=context;const searchHelper=fs.readFileSync('index.html','utf8').split('\n').filter(line=>/^function tcSearch(?:Normalize|Words|Index|IndexMatches|Matches)\(/.test(line)).join('\n');assert(searchHelper);vm.runInContext(searchHelper,context);vm.runInContext(fs.readFileSync('report-history.js','utf8'),context);
 const records=[{id:'1',work_id:'a',report_date:'2026-11-18',notes:'Anterior'},{id:'2',work_id:'a',report_date:'2026-11-20',notes:'Actual'},{id:'3',work_id:'b',report_date:'2026-11-19',notes:'Archivada'},{id:'4',work_id:'a',report_date:'2026-11-19',notes:'Intermedia'}];
 records[0].activities=[{contractor_id:'a-id',contractor_name:'Nombre anterior'}];
@@ -87,17 +87,27 @@ assert(!context.TCReportHistory.csv([companyMixed],[],'a-id').includes('Peones')
 assert.equal(JSON.stringify(legacy),legacyBefore);
 
 (async()=>{
-const switchWork=async value=>{const p=node('reportWork').onchange({target:{value}});if(p){resolveRead(records);await p}};
+const change=async(field,value)=>{const count=reads.length,p=node(field).onchange({target:{value}});if(reads.length>count)resolveRead(records);await p};
+const switchWork=value=>change('reportWork',value);
 let pending=context.openFollowup();context.selectSection('tasks');context.mode='tasks';node('content').innerHTML='Tareas';resolveRead(records);await pending;assert.equal(node('content').innerHTML,'Tareas');assert.equal(context.DAILY_REPORTS.length,0);
 pending=context.openFollowup();const obsolete=resolveRead;let latest=context.openFollowup();resolveRead(records);await latest;obsolete([]);await pending;assert.equal(context.DAILY_REPORTS.length,3);assert.deepEqual(reads.map(({work,select})=>[work,select]),[['eq.a','*'],['eq.a','*'],['eq.a','*'],['in.(b)','work_id']]);
-node('reportDateKind').onchange({target:{value:'day'}});node('reportDay').onchange({target:{value:'2026-11-19'}});await switchWork('a');context.tcNewDailyReport();assert.deepEqual(edits.pop(),[null,'a','2026-11-19']);assert(node('reportResults').innerHTML.includes('Intermedia'));assert(!node('reportResults').innerHTML.includes('Actual'));assert(node('reportResults').innerHTML.includes('19/11/26'));assert(!node('reportResults').innerHTML.includes('tc-report-work'));assert(!node('reportResults').innerHTML.includes('Totales de recursos'));
+await change('reportDateKind','day');await change('reportDay','2026-11-19');assert.deepEqual(reads.findLast(r=>r.select==='*').dates,['eq.2026-11-19']);await switchWork('a');context.tcNewDailyReport();assert.deepEqual(edits.pop(),[null,'a','2026-11-19']);assert(node('reportResults').innerHTML.includes('Intermedia'));assert(!node('reportResults').innerHTML.includes('Actual'));assert(node('reportResults').innerHTML.includes('19/11/26'));assert(!node('reportResults').innerHTML.includes('tc-report-work'));assert(!node('reportResults').innerHTML.includes('Totales de recursos'));
 await switchWork('b');context.tcNewDailyReport();assert.deepEqual(edits.pop(),[null,'','2026-11-19']);
 node('reportCompany').onchange({target:{value:'b-id'}});
 await switchWork('a');assert.equal(node('reportCompany').value,'b-id');assert(!node('reportResults').innerHTML.includes('Intermedia'),'A company filter is never silently removed on work switch');assert(node('reportWork').focused);
 node('reportCompany').onchange({target:{value:''}});
 
 assert(!node('content').innerHTML.includes('id="reportHistory"'));assert(!node('content').innerHTML.includes('id="reportNew"'));await (async()=>{pending=context.openFollowup();resolveRead(records);await pending})();assert.equal(node('reportWork').value,'a');assert(!node('reportResults').innerHTML.includes('tc-report-work'));assert(node('reportResults').innerHTML.includes('Intermedia'));assert(!node('reportResults').innerHTML.includes('Actual'));
-await switchWork('');node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('reportResults').innerHTML.includes('Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('reportResults').innerHTML.includes('Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});node('reportDateKind').onchange({target:{value:'all'}});assert(node('reportResults').innerHTML.includes('Actual'));
+await switchWork('');node('reportSearch').oninput({target:{value:'archiv obra',selectionStart:10}});assert(node('reportResults').innerHTML.includes('Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'Obra B',selectionStart:6}});assert(node('reportResults').innerHTML.includes('Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));node('reportSearch').oninput({target:{value:'',selectionStart:0}});await change('reportDateKind','all');assert(node('reportResults').innerHTML.includes('Actual'));
+await change('reportDateKind','range');
+await change('reportFrom','2026-11-19');
+assert.deepEqual(reads.findLast(r=>r.select==='*').dates,['gte.2026-11-19']);
+await change('reportTo','2026-11-20');
+assert.deepEqual(reads.findLast(r=>r.select==='*').dates,['gte.2026-11-19','lte.2026-11-20']);
+const queries=reads.length;
+await change('reportTo','2026-11-17');
+assert.equal(reads.length,queries);assert.match(node('followError').textContent,/fecha Desde/);assert(node('reportExportCsv').hidden);
+await change('reportDateKind','all');
 node('reportCompany').onchange({target:{value:'b-id'}});assert(node('reportResults').innerHTML.includes('Hormigón · Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));
 // The search and the displayed/exported activities honor the same company scope.
 records[1].activities[0].activity_name='Extendido';

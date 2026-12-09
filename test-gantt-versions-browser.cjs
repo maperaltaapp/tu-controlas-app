@@ -2802,6 +2802,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await rows.count()>3);
    console.log('PASS history requests selected work only, preserves archive choices, then clears scope on all works.');
 
+   let releaseDate;
+   const waitDate=new Promise(resolve=>{releaseDate=resolve});
+   const slowDate=url=>reportHistoryRoute(url)&&url.searchParams.get('report_date')==='eq.2021-06-11';
+   await historicalPage.route(slowDate,async route=>{await waitDate;await route.fallback()});
+   await historicalPage.locator('#reportDateKind').selectOption('day');
+   const reportDay=historicalPage.locator('#reportDay');
+   try{
+    await reportDay.evaluate(el=>{el.value='2021-06-11';el.dispatchEvent(new Event('change',{bubbles:true}))});
+    await info.filter({hasText:'Cargando partes'}).waitFor();
+    assert(await historicalPage.locator('#reportExportCsv').isHidden(),'Pending scope cannot export old results');
+    await search.fill('histórico archivado');
+    await search.evaluate(el=>el.setSelectionRange(10,10));
+   }finally{releaseDate()}
+   await rows.filter({hasText:'Parte histórico archivado QA'}).waitFor();
+   assert.equal(await rows.count(),1);
+   assert.deepEqual(await search.evaluate(el=>[document.activeElement===el,el.value,el.selectionStart]),[true,'histórico archivado',10]);
+   assert.equal(await reportDay.inputValue(),'2021-06-11');
+   assert(await historicalPage.locator('#reportExportCsv').isVisible());
+   await historicalPage.unroute(slowDate);
+   console.log('PASS scoped date history hides stale results and keeps the filters and search cursor alive during the request.');
+
+
 
   }finally{await historicalPage.close()}
 
