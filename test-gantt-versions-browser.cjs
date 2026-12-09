@@ -180,6 +180,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count,before.count);
   await page.getByLabel('Rehacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
   assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).task_id,created.id),created.task_id,'Redo reuses the same task');
+  // Adding a milestone must preserve a manual distribution on real activities.
+  const beforeMilestone=await page.evaluate(async()=>{
+   const rows=gHydrate(gRows()),leaves=TCGantt.leaves(rows).filter(p=>!p.milestone),weights=TCWeights.allocate(leaves.map((p,i)=>i===0?0:i+2));
+   leaves.forEach((p,i)=>{p.weight=weights[i];p.weight_source='manual';p.weight_reference=null;});
+   if(!await gCommit(rows,{reschedule:false}))throw Error(G2.message);
+   const plan=planOf(G2.work);
+   return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision};
+  });
+  await page.click('button[onclick="gNew()"]');
+  await page.fill('#gvName','Hito contractual de control QA');
+  await page.selectOption('#gvPre',created.id);
+  await page.selectOption('#gvNext','');
+  await page.locator('#gvNewActivity details summary').click();
+  await page.locator('#gvMilestone').check();
+  await page.click('#gvNewActivity button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gvNewActivity')||!!document.querySelector('#gvNewError')?.textContent);
+  assert.equal(await page.locator('#gvNewActivity').count(),0,await page.locator('#gvNewError').allTextContents().then(x=>x.join(' ')));
+  const afterMilestone=await page.evaluate(()=>{
+   const plan=planOf(G2.work),hito=plan.phases.find(p=>p.name==='Hito contractual de control QA');
+   return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision,hito};
+  });
+  assert.deepEqual(afterMilestone.weights,beforeMilestone.weights);
+  assert.equal(afterMilestone.refs,beforeMilestone.refs);
+  assert.equal(afterMilestone.hito.weight,0);assert.equal(afterMilestone.hito.start,afterMilestone.hito.end);
+  assert.deepEqual(afterMilestone.hito.depends_on,[created.id]);
+  assert.equal(afterMilestone.revision,beforeMilestone.revision+1);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await page.waitForFunction(id=>!planOf(G2.work).phases.some(p=>p.id===id),afterMilestone.hito.id);
   const revision=await page.evaluate(()=>planOf(G2.work).revision);
 
   const position=await page.locator('#gBoard').evaluate(board=>{board.scrollLeft=40;board.scrollTop=25;return {left:board.scrollLeft,top:board.scrollTop}});
