@@ -683,9 +683,17 @@ async function openWorkCompanies(view){
   if(add){add.disabled=false;add.onclick=()=>edit(null)}
  }catch(error){if(current()){list.textContent='No se pudieron cargar las empresas de la obra. '+error.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(current())reopen()};list.append(retry)}}
 }
+function permitCostExit(view,destination){
+ if(!validView(view)||view.saving)return false;
+ if(view.sheetDirty){
+  if(!confirm('Hay cambios de costes sin guardar. ¿Descartarlos y '+destination+'?'))return false;
+  view.sheetDirty=false;
+ }
+ return true;
+}
 function showPage(view,page,focus=false){
  if(!validView(view))return;
- if(page!=='entry'&&view.sheetDirty){if(!confirm('Hay cambios de costes sin guardar. ¿Descartarlos y volver al resumen?'))return;view.sheetDirty=false;}
+ if(page!=='entry'&&!permitCostExit(view,'volver al resumen'))return;
  view.page=page;
  const entry=page==='entry',body=$('ecBody'),toggle=$('ecEntryToggle'),data=view.data;
  const cutLabel=view.host.querySelector('.ec-cutoff');if(cutLabel)cutLabel.hidden=entry;
@@ -745,9 +753,15 @@ async function show(id=DEMO,page='summary'){
   <div id="ecLoadStatus" role="status"></div><button type="button" id="ecRetry" class="light" hidden>Actualizar datos</button>
   <div id="ecBody"><p role="status">Cargando el avance de la obra…</p></div></section>`;
  const view={id,owner:session?.user?.id,epoch:sessionEpoch,host:$('ecPanel'),page:page==='weights'?'entry':page,saving:false};
- $('ecWork').onchange=e=>show(e.target.value);
+ $('ecWork').onchange=e=>{
+  const field=e.currentTarget,selected=field.value;
+  if(selected===view.id)return;
+  if(!permitCostExit(view,'cambiar de obra')){field.value=view.id;return;}
+  return show(selected);
+ };
+ $('tcWorksTab').onclick=()=>{if(permitCostExit(view,'volver a Obras'))openWorkPortfolio()};
  $('tcAdvanceTab').onclick=()=>{if(view.data&&!view.saving)showPage(view,'summary')};
- $('ecRetry').onclick=()=>show(id,view.page);
+ $('ecRetry').onclick=()=>{if(permitCostExit(view,'actualizar los datos'))return show(id,view.page)};
  const data={work,date,demo,entries:[],forecasts:[],entriesError:false,forecastError:false};
  setSummaryPlan(data,sample?.plan||planOf(id));
  const chart=curve(data.plan,data.date);
