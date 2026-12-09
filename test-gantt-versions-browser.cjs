@@ -2998,7 +2998,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await certPage.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
     const req=route.request(),url=new URL(req.url()),name=url.pathname.split('/').at(-1);
     if(name==='tc_cost_forecast_snapshots'&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[sheet]});
-    if(name==='tc_certification_features')return route.fulfill({json:available?{certification_checkpoint:1,backup_version:5}:{}});
+    if(name==='tc_certification_features')return route.fulfill({json:available?{certification_checkpoint:1,backup_version:5,certification_write:true}:{}});
     if(name==='tc_export_owner_v5')return route.fulfill({json:backupFixtures});
     if(name==='tc_restore_empty_owner_v5'){
      const archive=req.postDataJSON().archive;assert.equal(archive.version,5);

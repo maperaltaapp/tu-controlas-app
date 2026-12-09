@@ -9,10 +9,12 @@ const money=raw=>{
  return Number(value);
 };
 function dateOk(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value>='2000-01-01'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;}
-async function availability(request){
+async function features(request){
  const response=await rpc(request,'tc_certification_features',{});
- return response?.certification_checkpoint===1&&response?.backup_version===5;
+ const reading=response?.certification_checkpoint===1&&response?.backup_version===5;
+ return {reading,writing:reading&&response.certification_write===true};
 }
+const availability=async request=>(await features(request)).reading;
 async function at(request,work,cut){
  if(!dateOk(cut))throw Error('Fecha de corte no válida.');
  return money(await rpc(request,'tc_certified_at_cut',{target_work:work,target_cutoff:cut}));
@@ -41,11 +43,11 @@ function mount(host,{request,work,owner,today,cut,guard=()=>host.isConnected,onB
   const ticket=++sequence,on=day.value;if(!guard()||saving||pending)return;
   loaded=false;ui();status.textContent='Consultando certificación…';
   let can;
-  try{can=await availability(request);if(!guard()||ticket!==sequence)return;
-   if(!can)throw Error('Historial no disponible.');
+  try{can=await features(request);if(!guard()||ticket!==sequence)return;
+   if(!can.reading)throw Error('Historial no disponible.');
    const [value,latest]=await Promise.all([at(request,work,on),revision(request,work,owner)]);
    if(!guard()||ticket!==sequence)return;
-   expected=latest;amount.value=value===null?'':String(value);loaded=true;status.textContent='';
+   expected=latest;amount.value=value===null?'':String(value);loaded=can.writing;status.textContent=can.writing?'':'Registro de certificaciones temporalmente en solo lectura.';
   }catch{if(guard()&&ticket===sequence){amount.value='';status.textContent='No se pudo consultar la certificación.';}}
   finally{if(guard()&&ticket===sequence)ui();}
  }

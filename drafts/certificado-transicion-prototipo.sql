@@ -49,7 +49,11 @@ create trigger tc_certification_preserve_legacy
 create function public.tc_certification_features() returns jsonb
 language sql stable security invoker set search_path='' as $$
  select case when auth.uid() is not null then
-  jsonb_build_object('certification_checkpoint',1,'backup_version',5) else null end;
+  jsonb_build_object('certification_checkpoint',1,'backup_version',5,'certification_write',
+   case when to_regprocedure('tc_certification_internal.tc_record_certification_checkpoint(uuid,date,numeric,uuid,integer)') is not null
+   then has_function_privilege('authenticated','public.tc_record_certification_checkpoint(uuid,date,numeric,uuid,integer)','EXECUTE')
+    and has_function_privilege('authenticated','tc_certification_internal.tc_record_certification_checkpoint(uuid,date,numeric,uuid,integer)','EXECUTE')
+   else false end) else null end;
 $$;
 revoke all on function public.tc_certification_features() from public,anon,authenticated;
 grant execute on function public.tc_certification_features() to authenticated;

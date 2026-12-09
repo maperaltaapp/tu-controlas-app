@@ -27,10 +27,23 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec(fs.readFileSync('client-snapshot-v4.sql','utf8'));
   await db.exec(fs.readFileSync('client-snapshot-v3.sql','utf8'));
   await db.exec(fs.readFileSync('restore-empty-owner-v4-scoped.sql','utf8')+'\ngrant execute on function public.tc_restore_empty_owner_v4(jsonb) to authenticated;');
-  await db.exec(fs.readFileSync('drafts/certificado-acumulado-prototipo.sql','utf8'));
-  await db.exec(fs.readFileSync('drafts/certificado-copia-v5-prototipo.sql','utf8'));
-  await db.exec(fs.readFileSync('drafts/certificado-transicion-prototipo.sql','utf8'));
-  await db.exec(fs.readFileSync('drafts/certificado-escritura-prototipo.sql','utf8'));
+  const catalog=process.env.TC_CERT_QA_CATALOG?JSON.parse(fs.readFileSync(process.env.TC_CERT_QA_CATALOG,'utf8')):null;
+  if(catalog){
+   // Optional local rehearsal using only catalog DDL read from the deployment; never connect the fixture to Supabase.
+   const expected={'public.tc_restore_empty_owner_v4(jsonb)':'d00342fa338cb826ddc364426b5ec425','public.tc_set_manual_cost(uuid,text,text,jsonb,numeric)':'6bd3a3fbb52dd4a8730457c7d2f3f3e6'};
+   assert.equal(catalog.length,Object.keys(expected).length);
+   for(const fn of catalog){
+    assert.equal(fn.body_md5,expected[fn.signature]);
+    assert(fn.function_sql.startsWith('CREATE OR REPLACE FUNCTION '+fn.signature.split('(')[0]+'('));
+    await db.exec(fn.function_sql);
+   }
+  }
+
+  const candidate=require('./build-certificado-migration-candidate.cjs');
+  await assert.rejects(db.exec(candidate({baselineGuard:true}).replace('900b2030c50745d954de07ad5a544973','00000000000000000000000000000000')),/base instalada no coincide/i);
+  await db.exec('rollback');
+  assert.equal((await db.query("select to_regclass('public.tc_certification_checkpoints')::text name")).rows[0].name,null);
+  await db.exec(candidate({baselineGuard:!!catalog}));
   const asA=()=>db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const snapshot=async version=>(await db.query('select public.tc_export_owner_v'+version+'() data')).rows[0].data;
   await asA();const v4=await snapshot(4);assert.equal((await snapshot(3)).version,3);
@@ -102,12 +115,22 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   v5Ready=false;await Cert.mount(host,opts);
   assert(host.querySelector('[data-cert-save]').disabled);
   await host.querySelector('[data-cert-save]').onclick();assert.equal(writes,2,'Without the V5 capability the editor never writes');
+  await db.exec('reset role');await db.exec(fs.readFileSync('drafts/certificado-solo-lectura-prototipo.sql','utf8'));await asA();
+  v5Ready=true;
+  const feature=(await db.query('select tc_certification_features() result')).rows[0].result;
+  assert.deepEqual(feature,{certification_checkpoint:1,backup_version:5,certification_write:false});
+  assert.equal(await Cert.at(request,WA,'2026-12-04'),58000);
+  assert.equal((await snapshot(5)).counts.tc_certification_checkpoints,3);
+  await Cert.mount(host,opts);assert(host.querySelector('[data-cert-save]').disabled);
+  assert.match(host.querySelector('[data-cert-status]').textContent,/solo lectura/);
+
 
   await wipeA();
   assert.equal((await restore(4,v4)).rows[0].result.restored,true);
   assert.equal((await snapshot(5)).counts.tc_certification_checkpoints,0,'A genuine previous-format archive remains recoverable');
   await db.exec('reset role');
   assert.equal((await db.query('select amount::float8 amount from tc_certification_checkpoints where id=$1',[RB])).rows[0].amount,27000);
+  if(catalog)console.log('PASS CATÁLOGO: huellas de las funciones instaladas verificadas y restauración probada únicamente en la base ficticia local.');
   console.log('PASS PROTOTIPO: V5 conserva dos certificados exactos y 23 tablas anteriores; V4 compatible al recuperar, exportación antigua y edición insegura bloqueadas, fallo tardío revierte todo.');
  }finally{await db.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
