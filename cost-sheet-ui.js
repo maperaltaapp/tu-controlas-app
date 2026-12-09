@@ -217,6 +217,8 @@ function importDialog(input,{live,allowNew,apply}){
   const role=cell=>{
    const name=library.key(cell);
    if(/^(partida|descripcion|actividad|concepto)( |$)/.test(name))return 'name';
+   // A dated/updated actual is still not a planning or forecast amount.
+   if(/\b(real(?:es)?|incurrid[oa]s?|devengad[oa]s?|ejecutad[oa]s?|pagad[oa]s?)\b/.test(name))return null;
    const offer=/(oferta|contractual)/.test(name),updated=/(actualizad|prevision)/.test(name),initial=/(plan inicial|planificacion inicial|planificad)/.test(name);
    if(offer)return updated||initial?null:'offer';
    if(updated)return 'updated';
