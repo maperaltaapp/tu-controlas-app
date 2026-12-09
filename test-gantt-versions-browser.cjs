@@ -2936,6 +2936,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.deepEqual(saved.incident,original,'Linking must not save or resolve the incident');
    assert.deepEqual(saved.links.map(row=>row.id),[mutations[0].body.id]);
    console.log('PASS optional company link from Incidencias: no Gantt required, no write on cancel, drafts preserve report/activity and no implicit incident change.');
+
+   const extra=await incidentPage.evaluate(async ({company,withoutPlan,date})=>{
+    closeTaskDialog();
+    const [archived]=await eliteRequest('/rest/v1/elite_works',{method:'POST',body:JSON.stringify({name:'Archivo de incidencias QA',archived_at:'2026-10-25T10:00:00Z'})});
+    NATIVE_WORKS.push(archived);
+    const history=crypto.randomUUID(),active=crypto.randomUUID(),unassigned=crypto.randomUUID();
+    for(const [id,work,description] of [[history,archived.id,'Incidencia archivada QA'],[active,withoutPlan,'Incidencia de otra obra QA'],[unassigned,null,'Incidencia general de empresa QA']]){
+     await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({id,work_id:work,contractor_id:company,incident_date:date,severity:'warning',status:'open',description})});
+    }
+    return {archive:archived.id,history,active,unassigned};
+   },fixture);
+   const scopedReads=[];
+   const incidentReads=url=>url.pathname.endsWith('/rest/v1/elite_incidents');
+   await incidentPage.route(incidentReads,async route=>{
+    const args=new URL(route.request().url()).searchParams;
+    if(route.request().method()==='GET')scopedReads.push([args.get('work_id'),args.get('contractor_id'),args.get('select')]);
+    await route.continue();
+   });
+   await incidentPage.evaluate(({work,company})=>openIncidents(work,company),fixture);
+   const incidentRows=incidentPage.locator('[data-incident]'),workFilter=incidentPage.locator('#incWork');
+   const shownIds=()=>incidentRows.evaluateAll(rows=>rows.map(row=>row.dataset.incident));
+   assert.deepEqual(scopedReads,[['eq.'+fixture.work,'eq.'+fixture.company,'*'],['in.('+extra.archive+')','eq.'+fixture.company,'work_id']]);
+   assert.deepEqual(await shownIds(),[fixture.id]);
+   assert.equal(await workFilter.locator('option[value="'+extra.archive+'"]').count(),1);
+   await workFilter.selectOption(extra.archive);
+   await incidentPage.locator('[data-incident="'+extra.history+'"]').waitFor();
+   assert.deepEqual(await shownIds(),[extra.history]);
+   assert.deepEqual(scopedReads.at(-1),['eq.'+extra.archive,'eq.'+fixture.company,'*']);
+   await workFilter.selectOption('');
+   await incidentPage.locator('[data-incident="'+extra.unassigned+'"]').waitFor();
+   assert.deepEqual(new Set(await shownIds()),new Set([fixture.id,extra.active,extra.history,extra.unassigned]));
+   assert.deepEqual(scopedReads.at(-1),[null,'eq.'+fixture.company,'*']);
+   await incidentPage.unroute(incidentReads);
+   console.log('PASS incident list scopes record contents to selected work and company, preserves archive choices and general incidents.');
+
   }finally{await incidentPage.close()}
 
   const costBars=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
