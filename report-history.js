@@ -3,11 +3,23 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const PAGE_SIZE=50;
-let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0,historyPage=0,pageKey='',reportedWorks=new Set(),companyLabel='';
+let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0,historyPage=0,pageKey='',reportedWorks=new Set(),companyLabel='',loadedScope='';
 function bounds(f){
  const start=f.kind==='day'?f.day:f.kind==='range'?f.from:'',end=f.kind==='day'?f.day:f.kind==='range'?f.to:'';
  if(start&&end&&start>end)return {error:'La fecha Desde debe ser anterior o igual a Hasta.'};
  return {start,end};
+}
+function historyScope(work,filter){
+ const date=bounds(filter);
+ if(date.error)return {...date,key:'invalid'};
+ const query=[];
+ if(work)query.push('work_id=eq.'+encodeURIComponent(work));
+ if(date.start&&date.start===date.end)query.push('report_date=eq.'+encodeURIComponent(date.start));
+ else{
+  if(date.start)query.push('report_date=gte.'+encodeURIComponent(date.start));
+  if(date.end)query.push('report_date=lte.'+encodeURIComponent(date.end));
+ }
+ return {...date,query:query.join('&'),key:JSON.stringify([work,date.start,date.end])};
 }
 function filterReports(rows,work,f){const b=bounds(f);if(b.error)return [];return rows.filter(r=>(!work||r.work_id===work)&&(!b.start||r.report_date>=b.start)&&(!b.end||r.report_date<=b.end)&&(!f.company||r.activities?.some(a=>a.contractor_id===f.company))).slice().sort((a,b)=>b.report_date.localeCompare(a.report_date)||String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));}
 function companiesInReports(rows){
@@ -112,23 +124,38 @@ function reportTable(rows,works,workId,company){
  }).join('')+'</tbody></table>'+(rows.length?'':'<p class="small">No hay partes para estos filtros.</p>');
 }
 
-root.TCReportHistory={bounds,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
+root.TCReportHistory={bounds,historyScope,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
-const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';historyPage=0;pageKey='';reportedWorks.clear();companyLabel='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
-openFollowup=async function({focusWork=false}={}){
+const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';historyPage=0;pageKey='';reportedWorks.clear();companyLabel='';loadedScope='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
+openFollowup=async function({focusWork=false,keepFilters=false,focusDate=''}={}){
  if(!session?.access_token||!nativeReady)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,request=++generation;
  mode='followup';workDetailId=null;selectSection('followup');
  const nav=navigation,current=()=>!!owner&&!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&request===generation&&nav===navigation&&mode==='followup'&&selectedSection==='followup';
- $('title').textContent='Partes';$('content').innerHTML='<section class="panel"><p role="status">Cargando partes…</p></section>';
+ $('title').textContent='Partes';
  const work=NATIVE_WORKS.some(row=>row.id===followWork)?followWork:'';
  if(work!==followWork)followWork=work;
+ const scope=historyScope(work,filters),between=!!(scope.start||scope.end);
+ const existing=keepFilters&&$('reportHistoryContent');
+ const liveRender=()=>{
+  const active=existing?document.activeElement:null;
+  const keepId=['reportWork','reportDateKind','reportDay','reportFrom','reportTo','reportCompany','reportSearch'].includes(active?.id)?active.id:null;
+  const cursor=keepId==='reportSearch'?[active.selectionStart,active.selectionEnd]:null;
+  renderFollowup();
+  const control=$(keepId||(focusWork?'reportWork':focusDate));
+  control?.focus();
+  if(cursor)control?.setSelectionRange(...cursor);
+ };
+ if(scope.error){DAILY_REPORTS=[];loadedScope=scope.key;liveRender();return}
+ if(existing){
+  $('reportResults').innerHTML='';$('reportExportCsv').hidden=true;$('reportPages').hidden=true;
+  const stat=$('followError');stat.className='status';stat.textContent='Cargando partes…';
+ }else $('content').innerHTML='<section class="panel"><p role="status">Cargando partes…</p></section>';
  try{
-  const scope=work?'work_id=eq.'+encodeURIComponent(work)+'&':'';
-  const reports=await readAll('elite_daily_reports',scope+'order=report_date.desc,id.asc');
+  const reports=await readAll('elite_daily_reports',(scope.query?scope.query+'&':'')+'order=report_date.desc,id.asc');
   if(!current())return;
   const listed=new Set(reports.map(row=>row.work_id));
-  if(work){
+  if(work||between){
    const archived=NATIVE_WORKS.filter(row=>row.archived_at&&row.id!==work).map(row=>row.id);
    for(let start=0;start<archived.length;start+=40){
     const ids=archived.slice(start,start+40);
@@ -137,9 +164,16 @@ openFollowup=async function({focusWork=false}={}){
     for(const row of matches)listed.add(row.work_id);
    }
   }
-  reportedWorks=listed;DAILY_REPORTS=reports;renderFollowup();if(focusWork)$('reportWork')?.focus();
+  reportedWorks=listed;DAILY_REPORTS=reports;loadedScope=scope.key;liveRender();
  }
- catch(error){if(!current())return;$('content').innerHTML=`<section class="panel"><p class="err" role="alert">No se pudieron cargar los partes: ${esc(error.message)}</p><button id="reportRetry" class="light">Reintentar</button></section>`;$('reportRetry').onclick=()=>openFollowup();}
+ catch(error){
+  if(!current())return;
+  if(existing){
+   const stat=$('followError');stat.className='status err';stat.innerHTML=`No se pudieron cargar los partes: ${esc(error.message)} <button id="reportRetry" class="light">Reintentar</button>`;
+   $('reportRetry').onclick=()=>openFollowup({keepFilters:true,focusDate});return;
+  }
+  $('content').innerHTML=`<section class="panel"><p class="err" role="alert">No se pudieron cargar los partes: ${esc(error.message)}</p><button id="reportRetry" class="light">Reintentar</button></section>`;$('reportRetry').onclick=()=>openFollowup();
+ }
 };
 root.tcNewDailyReport=function(){
  const day=filters.kind==='day'&&filters.day?filters.day:planningToday();
@@ -156,8 +190,13 @@ renderFollowup=function(){
  $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1"><div class="tc-tool-sticky"><div class="tc-filter-bar"><select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row"><button id="reportExportCsv" type="button" class="light" hidden>Descargar CSV</button><div id="followError" role="status" class="status ${error?'err':''}"></div></div></div><nav id="reportPages" aria-label="Páginas del historial" hidden><div class="form-actions"><button type="button" class="light" id="reportPrevious">Anteriores</button><button type="button" class="light" id="reportNext">Siguientes</button></div></nav><div class="tc-report-history" id="reportResults"></div><button class="light" type="button" onclick="openIncidents()">Incidencias</button></div></section>`;
  const results=$('reportResults'),exportButton=$('reportExportCsv'),status=$('followError'),search=$('reportSearch');
  const pager=$('reportPages'),previous=$('reportPrevious'),next=$('reportNext');
- const owner=session?.user?.id,epoch=sessionEpoch;
- const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&$('reportResults')===results;
+ const owner=session?.user?.id,epoch=sessionEpoch,renderedGeneration=generation;
+ const alive=()=>epoch===sessionEpoch&&owner===session?.user?.id&&$('reportResults')===results;
+ const current=()=>alive()&&renderedGeneration===generation;
+ const reselect=(field,refreshControls=false)=>{
+  if(historyScope(followWork,filters).key===loadedScope&&current()){renderFollowup();$(field)?.focus();return;}
+  return openFollowup({keepFilters:!refreshControls,focusDate:field});
+ };
  function draw(){
   if(!current())return;
   const words=tcSearchWords(query);
@@ -200,11 +239,11 @@ renderFollowup=function(){
 
  if($('reportCompany')){
   $('reportCompany').value=filters.company;
-  $('reportCompany').onchange=e=>{filters.company=e.target.value;companyLabel=companies.find(([id])=>id===filters.company)?.[1]||'';renderFollowup();$('reportCompany')?.focus()};
+  $('reportCompany').onchange=e=>{if(!alive())return;filters.company=e.target.value;companyLabel=companies.find(([id])=>id===filters.company)?.[1]||'';if(current()){renderFollowup();$('reportCompany')?.focus()}};
  }
- search.oninput=e=>{if(current()){query=e.target.value;draw()}};
- $('reportDateKind').onchange=e=>{filters.kind=e.target.value;renderFollowup()};
- for(const [id,key]of [['reportDay','day'],['reportFrom','from'],['reportTo','to']])if($(id))$(id).onchange=e=>{filters[key]=e.target.value;renderFollowup()};
+ search.oninput=e=>{if(alive()){query=e.target.value;draw()}};
+ $('reportDateKind').onchange=e=>{if(!alive())return;filters.kind=e.target.value;return reselect('reportDateKind',true)};
+ for(const [id,key]of [['reportDay','day'],['reportFrom','from'],['reportTo','to']])if($(id))$(id).onchange=e=>{if(!alive())return;filters[key]=e.target.value;return reselect(id)};
 
  const openRow=event=>{const row=event.target.closest('[data-report-id]');if(!row||!current())return;event.preventDefault();editDailyReport(row.dataset.reportId)};
  results.onclick=openRow;
