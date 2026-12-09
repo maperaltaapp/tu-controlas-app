@@ -1083,23 +1083,59 @@ function openMarginForm(view,plan,records,forecasts,presetKind=null){
  const info={id:view.id,plan,date:economicCut,finance:finance(plan,records,economicCut),forecasts,financeAt:date=>finance(plan,records,date)};
  dialogForm(presetKind==='k_setting'?marginLib.kFormHTML(forecasts,info.date):marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
  const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;if(presetKind!=='k_setting')marginLib.configureForm(form,info);
+ const editingK=presetKind==='k_setting',current=()=>validView(view)&&$('ecMarginForm')===form;
+ const kValue=value=>value==null?null:Number(value);
+ const sameK=(row,pending)=>row?.id===pending.id&&row.user_id===view.owner&&row.work_id===view.id&&row.snapshot_type==='k_setting'&&row.as_of===pending.as_of&&Object.hasOwn(row,'k_indirect_pct')&&kValue(row.k_indirect_pct)===kValue(pending.k_indirect_pct)&&row.total_cost!=null&&Number(row.total_cost)===0;
+ const kUnconfirmed=()=>Error('No se pudo confirmar el factor K. Vuelve a pulsar Guardar para comprobarlo.');
+ async function checkK(pending){
+  let rows;
+  try{rows=await readAll('tc_cost_forecast_snapshots','id=eq.'+encodeURIComponent(pending.id)+'&work_id=eq.'+encodeURIComponent(view.id)+'&user_id=eq.'+encodeURIComponent(view.owner))}
+  catch{throw kUnconfirmed()}
+  if(!Array.isArray(rows))throw kUnconfirmed();
+  if(!rows.length)return null;
+  if(rows.length!==1||!sameK(rows[0],pending))throw Error('El factor K guardado no coincide. Actualiza antes de continuar.');
+  return rows[0];
+ }
  form.onsubmit=async e=>{
-  e.preventDefault();if(!validView(view)||view.saving||$('ecMarginForm')!==form)return;
+  e.preventDefault();if(!current()||view.saving)return;
   let payload;try{payload=marginLib.parseForm(form,info)}catch(err){$('ecMarginError').textContent=err.message;return}
   if(presetKind!=='k_setting'&&!confirm('¿Guardar esta previsión? Se añadirá una versión histórica y no se sobrescribirán los datos anteriores.'))return;
   view.saving=true;$('ecMarginSave').disabled=true;
   try{
-   const created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});
-   if(!validView(view))return;
+   let created;
+   if(editingK){
+    let pending=view.pendingK;
+    if(pending){
+     const row=await checkK(pending);if(!current())return;
+     if(pending.as_of!==payload.as_of||kValue(pending.k_indirect_pct)!==kValue(payload.k_indirect_pct)){
+      throw Error(row?'El factor K anterior sí se guardó. El nuevo valor no se envió.':'Comprueba primero el valor anterior del factor K.');
+     }
+     if(row)created=[row];
+    }else pending=view.pendingK={...payload,id:crypto.randomUUID()};
+    if(!created){
+     try{created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(pending)});}
+     catch(error){
+      if(!current())return;
+      if(error.status>=400&&error.status<500&&error.status!==408&&error.status!==409){view.pendingK=null;throw error;}
+     }
+     if(!current())return;
+     if(created?.length!==1||!sameK(created[0],pending)){
+      const row=await checkK(pending);if(!current())return;
+      if(!row)throw kUnconfirmed();created=[row];
+     }
+    }
+   }else created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});
+   if(!current())return;
    if(!Array.isArray(created)||created.length!==1||!created[0].id)throw Error('No se confirmó el registro. Actualiza antes de volver a guardar.');
    const verified=await readForecasts(view.id);
-   if(!validView(view))return;
-   if(!verified.some(x=>x.id===created[0].id))throw Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
+   if(!current())return;
+   if(!verified.some(x=>editingK?sameK(x,view.pendingK):x.id===created[0].id))throw editingK?kUnconfirmed():Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
+   if(editingK)view.pendingK=null;
    view.data.forecasts=verified;
-   const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;
+   const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!current())return;
    setSummaryPlan(view.data,planOf(view.id));
    closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se mantiene la ponderación manual.');
-  }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
+  }catch(err){if(current()&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
   finally{view.saving=false}
  };
 }

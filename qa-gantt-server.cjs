@@ -45,7 +45,7 @@ const tables=new Set(['elite_work_economic_entries','tc_cost_forecast_snapshots'
 async function api(req,url,body){const user=req.headers.authorization==='Bearer qa-b'?v:req.headers.authorization==='Bearer qa-a'?u:null;if(!user)throw Error('Inicia sesión');await db.exec('begin');try{await db.exec('set local role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,true)",[user]);let result;
 const name=url.pathname.replace('/rest/v1/','');
 if(req.method==='POST'&&['elite_work_economic_entries','tc_cost_forecast_snapshots'].includes(name)){
- const allowed=name==='elite_work_economic_entries'?['work_id','activity_id','kind','amount','entry_date','source_name','source_line']:['work_id','snapshot_type','as_of','total_cost','forecast_revenue','actual_cost','remaining_cost','activity_costs','approval_reference','source_note','k_indirect_pct','cost_includes_indirect'];
+ const allowed=name==='elite_work_economic_entries'?['work_id','activity_id','kind','amount','entry_date','source_name','source_line']:['work_id','snapshot_type','as_of','total_cost','forecast_revenue','actual_cost','remaining_cost','activity_costs','approval_reference','source_note','k_indirect_pct','cost_includes_indirect','id'];
  const keys=Object.keys(body);
  if(!keys.length||keys.some(k=>!allowed.includes(k)))throw Error('Campos económicos no permitidos');
  const vals=keys.map(k=>typeof body[k]==='object'&&body[k]!==null?JSON.stringify(body[k]):body[k]);
