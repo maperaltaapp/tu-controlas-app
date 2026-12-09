@@ -170,6 +170,21 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  ctx.readAll=fakeBulkRead;requestsAfterStage.length=0;
  await ctx.refreshControls();
  assert.equal(requestsAfterStage.reduce((n,x)=>n+x.size,0),4800,'The unscoped view still refreshes the whole account');
+ const keptTask=run('OWN_TASKS[0]');
+ let withdrawViaSheet=0;
+ ctx.eliteRequest=async (path,options)=>{
+  assert.match(path,/tc_unlink_work_assignment$/);assert.equal(JSON.parse(options.body).target_assignment,item);
+  withdrawViaSheet++;return item;
+ };
+ requestsAfterStage.length=0;
+ ctx.readAll=async (table,query)=>(await fakeBulkRead(table,query)).filter(row=>table!=='elite_work_contractors'||row.id!==item);
+ const deleteFromSheet=document.querySelector('[data-sheet-delete="'+item+'"]');assert(deleteFromSheet);
+ await deleteFromSheet.onclick();
+ assert.equal(withdrawViaSheet,1);
+ assert.deepEqual(requestsAfterStage.map(x=>[x.table,x.wanted]),[['elite_work_contractors','eq.'+id],['elite_tasks','eq.'+id]]);
+ assert(!document.querySelector('[data-sheet-delete="'+item+'"]'));
+ assert.equal(run('WORK_CONTRACTORS.length'),799);assert.equal(run('OWN_TASKS.length'),4000);
+ assert.deepEqual(run('OWN_TASKS.find(t=>t.control_id===scopeAssignments[0].id)'),keptTask);
  run('OWN_TASKS=[];WORK_CONTRACTORS=[scopeAssignments[0]]');
 
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
