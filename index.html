@@ -1509,7 +1509,41 @@ openFollowup=function(...args){selectSection('followup');return navFollowup(...a
 function openTaskForDay(date){openTaskForm();$('ownDue').value=date+'T09:00';refreshReminderSummary();$('ownTitle').focus()}
 function calendarDayTap(event,date){if(event.target.closest('button,a,input,summary,details'))return;openTaskForDay(date)}
 
-editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activityId='',onSaved=null,onBack=null,draft=null}={}){const c=WORK_CONTRACTORS.find(c=>c.id===id)||{work_id:workId,contractor_id:companyId||'',entry_date:'',notes:''},newId=crypto.randomUUID();dialogForm(`<form id="controlRowForm"><div class="top"><h2>${id?'Editar selección':'Añadir al control'}</h2><button id="closeTask" type="button" class="light">✕</button></div>${!id?`<label>Obra<select id="controlRowWork" required><option value="">Elige obra</option>${NATIVE_WORKS.filter(w=>!w.archived_at).map(w=>`<option value="${w.id}" ${w.id===c.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>`:''}<label>Proveedor / subcontrata<select id="controlProvider" required><option value="">Selecciona del registro</option>${CONTRACTORS.filter(p=>!p.archived_at||p.id===c.contractor_id).map(p=>`<option value="${p.id}" ${p.id===c.contractor_id?'selected':''}>${esc(p.name)}${p.trade?' · '+esc(p.trade):''}</option>`).join('')}</select></label><button type="button" class="light" id="controlNewCompany">+ Crear en el registro</button><label id="controlActivityLabel" hidden>Actividad del Gantt<select id="controlActivity"></select></label><label id="controlConceptLabel" hidden>Concepto<select id="controlConcept"></select></label><div class="form-pair"><label>Entrada prevista<input id="controlEntry" type="date" value="${esc(String(c.entry_date||'').slice(0,10))}"></label><label id="controlEndLabel" hidden>Fin previsto<input id="controlEnd" type="date" max="2100-12-31"></label></div><label id="controlQuantityLabel" hidden><span id="controlQuantityText">Cantidad prevista</span><input id="controlQuantity" type="number" min="0.001" max="999999999.999" step="0.001"></label><label>Observaciones<textarea id="controlNotes" maxlength="5000">${esc(c.notes||'')}</textarea></label><div id="controlFormError" class="status err" role="status"></div><div class="form-actions"><button class="dark" id="controlSave">Guardar</button>${id?'<button type="button" class="light" id="controlDelete">Retirar asignación</button>':''}</div></form>`);
+let assignmentEditorRequest=0;
+editWorkContractor=function(id=null,companyId=null,options={}){
+ const ticket=++assignmentEditorRequest;
+ if(!id)return openAssignmentEditor(id,companyId,options);
+ const owner=session?.user?.id,epoch=sessionEpoch,dialog=$('taskDialog'),view=$('content')?.firstElementChild,section=mode;
+ const current=()=>ticket===assignmentEditorRequest&&owner===session?.user?.id&&epoch===sessionEpoch&&
+  dialog===$('taskDialog')&&view===$('content')?.firstElementChild&&section===mode;
+ const report=(message,error=false)=>{
+  if(dialog){
+   let status=dialog.querySelector('[data-assignment-editor-status]');
+   if(!status){status=document.createElement('p');status.dataset.assignmentEditorStatus='';status.setAttribute('role','status');dialog.append(status)}
+   status.textContent=message;status.className='status '+(error?'err':'');
+  }else statusMessage(message,error);
+ };
+ const work=WORK_CONTRACTORS.find(row=>row.id===id)?.work_id;
+ if(!owner||!work){report('La asignación ya no está disponible. Vuelve a abrir la lista.',true);return}
+ report('Comprobando asignación…');
+ return readAll('elite_work_contractors','id=eq.'+encodeURIComponent(id)+'&work_id=eq.'+encodeURIComponent(work)+'&user_id=eq.'+encodeURIComponent(owner))
+  .then(rows=>{
+   if(!current())return;
+   const row=rows[0];
+   if(rows.length!==1||row.id!==id||row.user_id!==owner||row.work_id!==work||row.unlinked_at||!row.updated_at){
+    report('La asignación ya no está disponible. Vuelve a abrir la lista.',true);return;
+   }
+   const proposal=options.entryProposal;
+   if(proposal&&String(row.entry_date||'').slice(0,10)!==proposal.original){
+    report('La fecha cambió en otro dispositivo. Vuelve a abrir la lista antes de cambiarla.',true);return;
+   }
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(item=>item.id!==id).concat(row);
+   report('');
+   return openAssignmentEditor(id,companyId,{...options,verified:row});
+  }).catch(()=>{if(current())report('No se pudo consultar la asignación. Vuelve a tocarla para reintentar.',true)});
+};
+function openAssignmentEditor(id=null,companyId=null,{workId=planningWork,activityId='',onSaved=null,onBack=null,draft=null,verified=null,entryProposal=null}={}){
+ const c=verified||{work_id:workId,contractor_id:companyId||'',entry_date:'',notes:''},newId=crypto.randomUUID();dialogForm(`<form id="controlRowForm"><div class="top"><h2>${id?'Editar selección':'Añadir al control'}</h2><button id="closeTask" type="button" class="light">✕</button></div>${!id?`<label>Obra<select id="controlRowWork" required><option value="">Elige obra</option>${NATIVE_WORKS.filter(w=>!w.archived_at).map(w=>`<option value="${w.id}" ${w.id===c.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>`:''}<label>Proveedor / subcontrata<select id="controlProvider" required><option value="">Selecciona del registro</option>${CONTRACTORS.filter(p=>!p.archived_at||p.id===c.contractor_id).map(p=>`<option value="${p.id}" ${p.id===c.contractor_id?'selected':''}>${esc(p.name)}${p.trade?' · '+esc(p.trade):''}</option>`).join('')}</select></label><button type="button" class="light" id="controlNewCompany">+ Crear en el registro</button><label id="controlActivityLabel" hidden>Actividad del Gantt<select id="controlActivity"></select></label><label id="controlConceptLabel" hidden>Concepto<select id="controlConcept"></select></label><div class="form-pair"><label>Entrada prevista<input id="controlEntry" type="date" value="${esc(String(c.entry_date||'').slice(0,10))}"></label><label id="controlEndLabel" hidden>Fin previsto<input id="controlEnd" type="date" max="2100-12-31"></label></div><label id="controlQuantityLabel" hidden><span id="controlQuantityText">Cantidad prevista</span><input id="controlQuantity" type="number" min="0.001" max="999999999.999" step="0.001"></label><label>Observaciones<textarea id="controlNotes" maxlength="5000">${esc(c.notes||'')}</textarea></label><div id="controlFormError" class="status err" role="status"></div><div class="form-actions"><button class="dark" id="controlSave">Guardar</button>${id?'<button type="button" class="light" id="controlDelete">Retirar asignación</button>':''}</div></form>`);
  const form=$('controlRowForm'),button=$('controlSave'),epoch=sessionEpoch,owner=session?.user?.id;
  const live=()=>!!owner&&session?.user?.id===owner&&sessionEpoch===epoch&&$('controlRowForm')===form;
  if(onBack)$('closeTask').onclick=()=>{if(live()&&!button.disabled)onBack()};
@@ -1523,6 +1557,7 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
   entry.value=draft.entry;
   $('controlNotes').value=draft.notes;
  }
+ if(entryProposal)entry.value=entryProposal.value;
  end.value=draft?.end??originalEnd;quantity.value=draft?.quantity??c.planned_quantity??'';
  function selectedConcept(){
   if(!concept.value)return null;
@@ -1552,13 +1587,13 @@ editWorkContractor=function(id=null,companyId=null,{workId=planningWork,activity
   activity.value=choices.some(item=>item.id===selected)?selected:'';
   $('controlActivityLabel').hidden=!choices.length;activity.disabled=!choices.length;
  }
- loadActivities(draft?.activityId??(activityId||c.activity_id||''));
+ loadActivities(draft?.activityId??(id?(c.activity_id||''):(activityId||'')));
  workField?.addEventListener('change',()=>loadActivities());
  loadConcepts(draft?.conceptId??c.concept_id??'');
  $('controlNewCompany').onclick=()=>{
   if(!live()||button.disabled)return;
   const fields={workId:workField?.value??c.work_id,companyId:provider.value,activityId:activity.value,entry:entry.value,end:end.value,quantity:quantity.value,conceptId:concept.value,notes:$('controlNotes').value};
-  const restore=values=>{if(session?.user?.id===owner&&sessionEpoch===epoch)editWorkContractor(id,companyId,{workId,activityId,onSaved,onBack,draft:values})};
+  const restore=values=>{if(session?.user?.id===owner&&sessionEpoch===epoch)openAssignmentEditor(id,companyId,{workId,activityId,onSaved,onBack,draft:values,verified})};
   editContractor(null,{onCancel:()=>restore(fields),onSaved:company=>restore({...fields,companyId:company.id,conceptId:'',quantity:'',end:''})});
  };
  provider.addEventListener('change',()=>{quantity.value='';end.value='';loadConcepts()});
@@ -1975,4 +2010,4 @@ $('enter').onclick=login;$('logout').onclick=logoutElite;initAccountRecovery();d
 </script><script src="interaction-refinement.js?v=1973a867a21e"></script><script src="work-dashboard.js?v=f32ae61d295d"></script><script src="gantt-contract-pdf.js"></script><script src="gantt-workbench.js?v=7a16a1b414ca"></script><script src="gantt-calendar.js?v=5797740c0d0d"></script>
 <script src="gantt-dependencies.js?v=20261203b"></script>
 <script src="gantt-print.js?v=39f11e9ec160"></script>
-<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=8d2e75f23345"></script><script src="report-history.js?v=eeb15feea662"></script><script src="daily-report.js?v=c775165b19a4"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=1f3a34f14ded"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=5e843820a750"></script><script src="cost-sheet-ui.js?v=24d3471ac398"></script><script src="economic-margin.js?v=865d97628240"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7c70c152bcd5"></script><script src="economic-v1.js?v=0b29fa00ceff"></script><script src="final-package.js?v=59ba2409cfed"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=80378356c8c8"></script></body></html>
+<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=8d2e75f23345"></script><script src="report-history.js?v=eeb15feea662"></script><script src="daily-report.js?v=c775165b19a4"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=1f3a34f14ded"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=5e843820a750"></script><script src="cost-sheet-ui.js?v=24d3471ac398"></script><script src="economic-margin.js?v=865d97628240"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7c70c152bcd5"></script><script src="economic-v1.js?v=0b29fa00ceff"></script><script src="final-package.js?v=1f26c457c96a"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=80378356c8c8"></script></body></html>
