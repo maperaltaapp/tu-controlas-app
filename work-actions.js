@@ -359,23 +359,41 @@ function overlapDatesHTML(overlap){
  const days=ranges.map(([from,to])=>from===to?1:root.TCWorkCalendar.day(to)-root.TCWorkCalendar.day(from)+1).reduce((a,b)=>a+b,0);
  return `<details data-tc-overlap-dates><summary>${days} días laborables coincidentes</summary><ul>${ranges.map(range=>'<li>'+period(range)+'</li>').join('')}</ul></details>`;
 }
+async function currentResourceCalendars(works,owner,read,current){
+ const availability=new Map();
+ if(!owner||!works.length||!root.TCHolidays?.compose||!current())return availability;
+ try{
+  const base=await read('elite_holiday_calendars','user_id=eq.'+encodeURIComponent(owner),'user_id,revision,exceptions');
+  if(base.length>1||base.some(row=>row.user_id!==owner||!Array.isArray(row.exceptions)))throw Error();
+  for(let offset=0;offset<works.length;offset+=40){
+   if(!current())return new Map();
+   const ids=works.slice(offset,offset+40),group=new Set(ids);
+   const plans=await read('elite_work_plans','work_id=in.('+ids.map(encodeURIComponent).join(',')+')&order=work_id.asc','work_id,user_id,working_calendar,phases');
+   for(const plan of plans){
+    if(!group.has(plan.work_id)||plan.user_id!==owner||availability.has(plan.work_id)||!Array.isArray(plan.phases))throw Error();
+    if(!plan.working_calendar)continue;
+    availability.set(plan.work_id,{calendar:root.TCHolidays.compose(plan.working_calendar,base[0]||null),activities:new Set(plan.phases.map(row=>row.id))});
+   }
+  }
+  return availability;
+ }catch{return new Map()}
+}
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
+ const owner=session?.user?.id,epoch=sessionEpoch;
  const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_id,activity_name,concept_id,entry_date,planned_end');
- const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id)),cache=new Map();
- // General reservations may hold a resource outside working days; only refine
- // coincidences for two activity bookings with saved calendars on both works.
+ const active=new Set(NATIVE_WORKS.filter(work=>!work.archived_at).map(work=>work.id));
+ const attached=rows.filter(row=>active.has(row.work_id)),byId=new Map(attached.map(row=>[row.id,row]));
+ const dates=resourceOverlaps(attached,resource);
+ const candidates=dates.flatMap(row=>{const booking=byId.get(row.id);return booking?.activity_id?[booking.work_id]:[]});
+ if(!resource.activity||!candidates.length||epoch!==sessionEpoch||owner!==session?.user?.id)return dates;
+ const scoped=[...new Set([resource.work,...candidates])],fresh=await currentResourceCalendars(scoped,owner,readAll,()=>epoch===sessionEpoch&&owner===session?.user?.id);
  const calendarFor=(work,activity)=>{
-  const plan=planOf(work);
-  if(!plan.working_calendar||!plan.phases?.some(row=>row.id===activity))return null;
-  if(!cache.has(work)){
-   let calendar=null;
-   try{calendar=root.tcCalendarForWork?.(work)||null;}catch{}
-   cache.set(work,calendar);
-  }
-  return cache.get(work);
+  const checked=fresh.get(work);
+  return checked?.activities.has(activity)?checked.calendar:null;
  };
- return resourceOverlaps(rows.filter(row=>active.has(row.work_id)),resource,calendarFor);
+ // When the server calendar cannot be verified, keep the possible conflict by dates.
+ return resourceOverlaps(attached,resource,calendarFor);
 }
 async function assignmentReview(company,target,rows,overlaps=[]){
  if(!rows.length&&!overlaps.length)return null;
