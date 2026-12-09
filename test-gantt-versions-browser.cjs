@@ -1523,6 +1523,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await stagePage.locator('#reminderSummary').click();await stagePage.selectOption('#ownReminder','60');
    await stagePage.fill('#ownReminderAt2','2031-12-09T12:00');
    let stageWrites=0,stageReads=0,written;
+   const refreshRequests=[];
+   const afterStage=url=>written&&url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('unlinked_at')==='is.null';
+   await stagePage.route(afterStage,route=>{
+    refreshRequests.push(['assignments',new URL(route.request().url()).searchParams.get('work_id')]);
+    return route.continue();
+   });
    await stagePage.route(url=>url.pathname.endsWith('/rest/v1/elite_tasks'),async route=>{
     const request=route.request(),method=request.method(),query=new URL(request.url()).searchParams;
     if(method==='POST'&&request.postDataJSON().control_id===movedAssignment.id){
@@ -1533,6 +1539,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
      assert.equal(query.get('work_id'),'eq.'+noGanttWork);assert.equal(query.get('control_id'),'eq.'+movedAssignment.id);
      if(++stageReads===1)return route.fulfill({status:503,json:{message:'No llegó la lectura QA'}});
     }
+    if(method==='GET'&&written&&!query.has('id')&&query.get('order')==='position.asc,created_at.asc,id.asc')refreshRequests.push(['tasks',query.get('work_id')]);
     return route.continue();
    });
    await stagePage.locator('#controlSave').click();
@@ -1540,6 +1547,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await stagePage.locator('#controlStageNotes').inputValue(),'Documentación de prueba QA');
    await stagePage.locator('#controlSave').click();
    await stagePage.locator('#controlStageForm').waitFor({state:'detached'});
+   await stagePage.locator('#sync').filter({hasText:'Etapa y recordatorios guardados.'}).waitFor({state:'attached'});
+   assert.deepEqual(refreshRequests.sort(),[['assignments','eq.'+noGanttWork],['tasks','eq.'+noGanttWork]]);
    assert.equal(stageWrites,1);assert.equal(stageReads,2);
    const stages=await stagePage.evaluate(id=>readAll('elite_tasks','id=eq.'+id),written.id);
    assert.equal(stages.length,1);assert.equal(stages[0].status,'doing');assert.equal(stages[0].remind_minutes,60);
