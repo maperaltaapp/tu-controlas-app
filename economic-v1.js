@@ -6,6 +6,20 @@ const DEMO='__prueba__',DAY=86400000,VALID=n=>typeof n==='number'&&Number.isFini
 const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString().slice(0,10);
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
 const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
+// A legacy daily report can explicitly record progress for the whole work.
+function reportMeasurements(reports,date){
+ const points=new Map(),ambiguous=new Set();
+ for(const r of reports){
+  const at=r.report_date,raw=r.progress_pct;
+  if(typeof at!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(at)||at>date||!Number.isFinite(day(at))||iso(day(at))!==at)continue;
+  const real=typeof raw==='string'&&/^\d{1,3}(?:\.\d{1,2})?$/.test(raw)?Number(raw):raw;
+  if(!VALID(real)||real>100||ambiguous.has(at))continue;
+  if(points.has(at)&&points.get(at).real!==real){points.delete(at);ambiguous.add(at);continue}
+  points.set(at,{date:at,real});
+ }
+ return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
+const lacksActivities=plan=>!leaves(plan.phases||[]).length&&!leaves(plan.baseline||[]).length;
 function physicalMeasurement(plan,date,rows=leaves(plan.phases||[])){
  return summarizeMeasurements(rows,rows.map(r=>observed(r,date)));
 }
@@ -258,7 +272,7 @@ function graph(data,amountScale=null){
  };
  const realPoints=amountScale===null?points.filter(p=>Number.isFinite(p.real)):[];
  const singleReal=realPoints.length===1?realPoints[0]:null;
- const label=amountScale===null?'Curva de avance previsto y real por partidas':'Curva S de costes: Plan inicial, Real acumulado, Plan actualizado y Tendencia CPI';
+ const label=amountScale===null?(data.workMeasurements?'Curva de avance real de la obra':'Curva de avance previsto y real por partidas'):'Curva S de costes: Plan inicial, Real acumulado, Plan actualizado y Tendencia CPI';
  let svg='<div class="ec-plot"><svg class="ec-chart" role="img" aria-label="'+label+'"><title>'+label+'</title>';
  for(const tick of amountScale===null?[0,25,50,75,100]:[0,20,40,60,80,100]){
   const caption=amountScale===null?tick+'%':new Intl.NumberFormat('es-ES',{notation:'compact',maximumFractionDigits:1}).format(amountScale*tick/100)+' €';
@@ -335,7 +349,7 @@ function costInitialReference(original,forecasts,date,margin){
  if(total!==cents(initial.total_cost))return empty;
  return {rows,initial,calendar:v0?.calendar??null,costs};
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -423,11 +437,14 @@ function comparison(title,values,format){
  return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div>${comparisonValue(v,format)}<div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small>${labels[i]}</small></div>`).join('')}</div></section>`;
 }
 function progressCard(data,chart=curve(data.plan,data.date)){
- const {plan,date}=data,measurement=physicalMeasurement(plan,date),actual=measurement.value,target=planned(plan,date);
- const partial=actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
+ const {plan,date}=data,measurement=physicalMeasurement(plan,date),historic=data.reportMeasurements?.length>0;
+ if(historic)chart={points:data.reportMeasurements,trend:[],projection:null,workMeasurements:true};
+ const actual=historic?chart.points.at(-1).real:measurement.value,target=planned(plan,date);
+ const partial=!historic&&actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
  const rows=leaves(plan.phases||[]),measured=measurement.count;
- const last=rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
- const coverage=measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
+ const last=historic?chart.points.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
+ const count=historic?chart.points.length:0;
+ const coverage=historic?(count+(count===1?' medición de parte':' mediciones de partes')):measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
  const milestone=(plan.phases||[]).filter(p=>p.milestone&&p.end>=date&&p.activity_status!=='done').sort((a,b)=>a.end.localeCompare(b.end))[0];
  const hasCurve=chart.points.some(p=>Number.isFinite(p.planned)||Number.isFinite(p.real));
@@ -439,6 +456,7 @@ function progressCard(data,chart=curve(data.plan,data.date)){
  ${hasCurve?`<div class="ec-legend">${target===null?'':'<span><i class="ec-color-blue"></i>Plan · aproximación</span>'}${actual!==null?'<span><i class="ec-color-green"></i>'+ (partial?'Avance confirmado':'Real medido') +'</span>':''}${chart.projection?'<span><i class="ec-color-orange"></i>Tendencia aproximada</span>':''}</div>`:''}
  ${chart.projection?`<p class="ec-source">Fin estimado al 100 %: ${escape(workDateLabel(chart.projection.to))}</p>`:''}
   <p class="ec-source">${coverage}${last?' · Última medición '+escape(workDateLabel(last)):''}</p>
+  ${data.measurementError?'<p class="ec-source" role="status">No se pudieron cargar las mediciones de partes.</p>':''}
   ${milestone?`<p class="ec-source">Próximo hito · ${escape(milestone.name)} · ${escape(workDateLabel(milestone.end))}</p>`:''}
  </section>`;
 }
@@ -689,6 +707,25 @@ async function show(id=DEMO,page='summary'){
   body.innerHTML='<div class="ec-overview">'+data.progressHtml+'<section class="ec-card" data-ec-costs-loading><p role="status">Cargando costes y previsiones…</p></section></div>';
   data.firstProgressCard=body.querySelector('.ec-progress');data.firstProgressPlan=data.plan;
  }
+ // Query only explicit work-level measurements, never notes, resource rows or activity percentages.
+ const history=!demo&&lacksActivities(data.plan)?(async()=>{
+  try{
+   const rows=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(id)+'&report_date=lte.'+date+'&progress_pct=not.is.null&order=report_date.asc,id.asc','id,user_id,work_id,report_date,progress_pct');
+   if(rows.some(r=>r.work_id!==id||r.user_id!==view.owner))throw Error('Mediciones de otra obra.');
+   const readings=reportMeasurements(rows,date);
+   if(validView(view)&&readings.length){data.reportMeasurements=readings;refreshProgress()}
+  }catch{
+   if(validView(view)){
+    data.measurementError=true;refreshProgress();
+    $('ecRetry').hidden=false;
+   }
+  }
+ })():null;
+ function refreshProgress(){
+  data.progressHtml=progressCard(data,chart);
+  const old=$('ecBody').querySelector('.ec-progress');
+  if(old){old.outerHTML=data.progressHtml;if(old===data.firstProgressCard)data.firstProgressCard=$('ecBody').querySelector('.ec-progress')}
+ }
  if(demo){
   data.entries=sample.entries;
   data.forecasts=[
@@ -713,6 +750,7 @@ async function show(id=DEMO,page='summary'){
  toggle.onclick=()=>{if(view.saving)return;showPage(view,view.page==='entry'?'summary':'entry',true)};
  showPage(view,view.page);
  if(page==='weights'&&!demo&&!data.entriesError&&!data.forecastError)openWeightsForm(view,data.plan,data.entries,data.forecasts);
+ await history;
 }
 
 function openWeightsForm(view,plan,entries,forecasts){
