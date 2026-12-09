@@ -1919,7 +1919,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(frozenCosts[0].activity_id,null);
   await page.locator('#closeTask').click();
   await page.evaluate(work=>openPlanning(work),fourDayWork);
-  await page.locator('button[onclick="gNew()"]').click();
+  await page.locator('button[onclick="gNew()"]').first().click();
   const newPart='Partida incorporada después del contrato QA';
   await page.fill('#gvName',newPart);
   await page.locator('#gvNewActivity button.dark').click();
