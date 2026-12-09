@@ -42,7 +42,7 @@ function activePlan(plan,on='9999-12-31'){
  const approved=refs(plan).filter(v=>v.kind==='planned'&&v.status==='approved'&&(!v.approved_date||v.approved_date<=on));
  const version=latest(approved,'planned');
  if(!version||version.legacy)return plan;
- return {...plan,baseline:copy(version.phases),baseline_at:version.approved_date,reference_economic_id:version.economic_id||null,reference_scope:version.scope,reference_version:version.version};
+ return {...plan,baseline:copy(version.phases),baseline_at:version.approved_date,baseline_calendar:version.calendar??null,reference_economic_id:version.economic_id||null,reference_scope:version.scope,reference_version:version.version};
 }
 const api={numbers,refs,latest,match,deviation,insert,durationWeights,activePlan,weightSource};root.TCGanttVersions=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
