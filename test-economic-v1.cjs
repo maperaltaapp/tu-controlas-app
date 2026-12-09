@@ -594,3 +594,16 @@ console.log('PASS: prepared cost distribution matches original daily cents, half
  assert.equal(E.saleSaveState([],[row('a',0,{entry_date:'2026-12-10'})],0,scope),'conflict');
  console.log('PASS price save identity: updated row IDs, exact cents, source and cutoff, and explicit zero.');
 }
+
+{
+ const date='2026-11-30',phase={id:'qa',name:'Excavación',start:'2026-11-01',end:'2026-12-20',weight:100};
+ const readings=[{date:'2026-11-03',percent:0},{date:'2026-11-10',percent:20},{date:'2026-11-20',percent:55}];
+ const normal={baseline_at:'2026-11-01',baseline:[phase],phases:[{...phase,observations:readings}]};
+ const damaged={...normal,phases:[{...phase,observations:[{date:'',percent:91},...readings,{date:'2026-11-29T08:00:00Z',percent:99},{date:'2026-11-31',percent:96}]}]};
+ assert.equal(E.physical(damaged,date),55,'An invalid observation cannot replace the last valid measurement');
+ assert.deepEqual(E.curve(damaged,date),E.curve(normal,date),'An invalid date cannot suppress physical or planned curves');
+ const noReadings={...normal,phases:[{...phase,observations:[{date:'2026-02-30',percent:44},{date:'!',percent:0}]}]};
+ assert.equal(E.physical(noReadings,date),null);
+ assert(E.curve(noReadings,date).points.some(p=>p.planned>0));
+ assert(!E.curve(noReadings,date).points.some(p=>p.real!==null));
+}
