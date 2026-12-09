@@ -26,6 +26,16 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
  setup();gate=deferred();ctx.gate=gate.promise;run('eliteRequest=()=>gate');pending=run('savedCommit([phase],{reschedule:false})');run("mode='tasks'");gate.resolve({});assert.equal(await pending,true);assert.equal(run('mode'),'tasks');assert.equal(run('renderCount'),1);assert.equal(run('planOf("w1").revision'),2);assert.equal(run('G2.busy'),false);assert.equal(run('G2.draft'),null);
  // Errors from a superseded save cannot paint a message into the next account.
  setup();gate=deferred();ctx.gate=gate.promise;run('eliteRequest=()=>gate');pending=run('savedCommit([phase],{reschedule:false})');run("sessionEpoch++;G2.work='w2';G2.message='Nueva cuenta';G2.error=false");gate.reject(Error('old account failure'));assert.equal(await pending,false);assert.equal(run('G2.message'),'Nueva cuenta');assert.equal(run('G2.error'),false);
+ // No resend after transport loss: exact owner/work and persisted phase values are required.
+ setup();run(`writeCounter=0;eliteRequest=async()=>{writeCounter++;throw new TypeError('Se perdió la respuesta')};
+ readAll=async table=>{readCount++;if(table==='elite_work_plans')return [{work_id:'w1',user_id:'owner',revision:2,phases:[{...structuredClone(phase),contractor_id:'approved-company'}]}];if(table==='elite_tasks')return OWN_TASKS.map(row=>({...row,user_id:'owner'}));return NATIVE_WORKS.map(row=>({...row,user_id:'owner'}));}`);
+ assert.equal(await run("savedCommit([{...phase,contractor_id:'approved-company'}],{reschedule:false})"),true);
+ assert.equal(run('writeCounter'),1);assert.equal(run('planOf("w1").revision'),2);assert.equal(run('G2.draft'),null);
+ setup();run(`writeCounter=0;eliteRequest=async()=>{writeCounter++;throw new TypeError('Sin respuesta')};
+ readAll=async table=>{if(table==='elite_work_plans')return [{work_id:'w1',user_id:'owner',revision:2,phases:[{...structuredClone(phase),contractor_id:'changed-company'}]}];if(table==='elite_tasks')return OWN_TASKS.map(row=>({...row,user_id:'owner'}));return NATIVE_WORKS.map(row=>({...row,user_id:'owner'}));}`);
+ assert.equal(await run("savedCommit([{...phase,contractor_id:'approved-company'}],{reschedule:false})"),false);
+ assert.equal(run('writeCounter'),1);assert.equal(run('planOf("w1").revision'),1);
+ assert.equal(run('G2.draft[0].contractor_id'),'approved-company');
  // A form opened for revision 1 cannot submit its old rows over revision 2.
  setup();run("tcCalendarForWork=()=>({anchor:'2026-11-20',weekdays:[1,2,3,4,5],exceptions:[]});tcDependencyFields=()=>'';CONTRACTORS=[];dialogForm=()=>{};gEdit('activity');WORK_PLANS[0].revision=2;writeCount=0;gCommit=async()=>{writeCount++;return true}");await el('gActivityForm').onsubmit({preventDefault(){}});assert.equal(run('writeCount'),0);assert(el('gaError').textContent.includes('La planificación cambió'));
  // V1 Step 2: existing legacy activities must never spawn linked tasks on a passive save.
