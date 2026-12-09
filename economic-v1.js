@@ -526,14 +526,15 @@ function renderSummary(body,data){
 }
 function entryIcon(path){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>'}
 function entryPage(data){
- const f=finance(data.plan,data.entries,data.date),locked=data.demo||data.entriesError||data.forecastError;
+ const f=finance(data.plan,data.entries,data.date),locked=data.demo||data.entriesError||data.forecastError||workFinalized(data.work);
  const rows=f.rows.map(r=>`<tr><th scope="row">${escape(r.name)}</th><td>${inputCell(data,'budget',r.id,r.budget,r.name)}</td><td>${inputCell(data,'actual',r.id,r.actual,r.name)}</td></tr>`).join('');
  return `<section class="ec-card ec-entry" aria-labelledby="ecEntryTitle">
   <button type="button" class="light ec-entry-back" id="ecEntryBack" hidden>← Ingreso de datos</button><h2 id="ecEntryTitle" tabindex="-1">Ingreso de datos</h2>
   <div id="ecEntryMenu" class="ec-entry-actions">
-   ${data.demo?'':`<button type="button" id="ecWorkEdit" class="light">${entryIcon('M4 20h4L20 8l-4-4L4 16zM13 7l4 4')}Datos de la obra</button>`}
+   ${data.demo||data.work.archived_at?'':`<button type="button" id="ecWorkEdit" class="light">${entryIcon('M4 20h4L20 8l-4-4L4 16zM13 7l4 4')}Datos de la obra</button>`}
+   ${!data.demo&&(!data.work.archived_at||workFinalized(data.work))?`<button type="button" id="ecWorkLifecycle" class="light">${workFinalized(data.work)?'Reactivar obra':'Finalizar obra'}</button>`:''}
    ${data.demo?'':`<button type="button" id="ecCompanies" class="light">${entryIcon('M4 20V6l10-3v17m0-11h6v11M2 20h20M8 8h2m-2 4h2')}Empresas asignadas</button>`}
-   <button type="button" id="ecDirects" class="light" data-entry-page="costs">${entryIcon('M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10')}Costes directos</button>
+   <button type="button" id="ecDirects" class="light" data-entry-page="costs"${workFinalized(data.work)?' disabled':''}>${entryIcon('M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10')}Costes directos</button>
    ${data.demo?'':`<button type="button" id="ecReportCosts" class="light"${locked?' disabled':''}>${entryIcon('M5 3h14v18H5zM8 7h8M8 11h8M8 15h5')}Costes de partes</button>`}
    <button type="button" id="ecKEdit" class="light"${locked?' disabled':''}>${entryIcon('M3 7h8m4 0h6M3 17h3m4 0h11M11 4h4v6h-4zM6 14h4v6H6z')}Costes indirectos · factor K</button>
    <button type="button" id="ecWeightsEdit" class="light"${locked||!f.rows.length?' disabled':''}>${entryIcon('M3 19h18M6 15V9m6 6V4m6 11v-4')}Ponderación de partidas</button>
@@ -625,6 +626,9 @@ function showPage(view,page,focus=false){
   if($('ecReportCosts'))$('ecReportCosts').onclick=()=>root.TCExecutionCosts.open(view.id,{guard:()=>validView(view),onSaved:async()=>{if(!validView(view))return;try{const entries=await readEntries(view.id);if(validView(view)){view.data.entries=entries;showPage(view,view.page)}}catch(e){if(validView(view)){$('ecLoadStatus').textContent='No se pudo actualizar el resumen. Actualiza antes de continuar.';$('ecRetry').hidden=false;view.data.entriesError=true}}}});
 
   if($('ecWorkEdit'))$('ecWorkEdit').onclick=()=>{if(validView(view)&&!view.saving)openWorkForm(view.id)};
+  if($('ecWorkLifecycle'))$('ecWorkLifecycle').onclick=event=>{
+   if(validView(view)&&!view.saving&&!view.sheetDirty)setWorkFinalized(view.id,event.currentTarget,()=>validView(view));
+  };
   $('ecEntryBack').onclick=()=>entrySection(view,null,true);
   body.querySelectorAll('[data-entry-page]').forEach(button=>button.onclick=()=>entrySection(view,button.dataset.entryPage,true));
   entrySection(view,view.entrySection||null,false,true);
