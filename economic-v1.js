@@ -4,14 +4,16 @@
 const root=typeof window==='undefined'?globalThis:window;
 const DEMO='__prueba__',DAY=86400000,VALID=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
 const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString().slice(0,10);
+const civilDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(day(s))&&iso(day(s))===s;
+const validObservation=(o,cut)=>!!o&&o.date<=cut&&civilDay(o.date)&&VALID(o.percent)&&o.percent<=100;
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
-const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
+const observed=(row,date)=>(row.observations||[]).filter(o=>validObservation(o,date)).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
 // A legacy daily report can explicitly record progress for the whole work.
 function reportMeasurements(reports,date){
  const points=new Map(),ambiguous=new Set();
  for(const r of reports){
   const at=r.report_date,raw=r.progress_pct;
-  if(typeof at!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(at)||at>date||!Number.isFinite(day(at))||iso(day(at))!==at)continue;
+  if(!civilDay(at)||at>date)continue;
   const real=typeof raw==='string'&&/^\d{1,3}(?:\.\d{1,2})?$/.test(raw)?Number(raw):raw;
   if(!VALID(real)||real>100||ambiguous.has(at))continue;
   if(points.has(at)&&points.get(at).real!==real){points.delete(at);ambiguous.add(at);continue}
@@ -129,7 +131,7 @@ function curve(plan,asOf){
  // Walk each chronological history once, preserving the original order for observations on the same day.
  const measured=new Set(),latest=actual.map(()=>null);
  const histories=actual.map(row=>{
-  const observations=(row.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100);
+  const observations=(row.observations||[]).filter(o=>validObservation(o,asOf));
   if(row.weight>0)for(const entry of observations)measured.add(entry.date);
   return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
  });
@@ -590,7 +592,7 @@ function progressCard(data,chart=curve(data.plan,data.date)){
  const actual=historic?data.reportMeasurements.at(-1).real:measurement.value,target=planned(plan,date);
  const partial=!historic&&actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
  const rows=leaves(plan.phases||[]),measured=measurement.count;
- const last=historic?data.reportMeasurements.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
+ const last=historic?data.reportMeasurements.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>validObservation(o,date)).map(o=>o.date)).sort().at(-1);
  const count=historic?data.reportMeasurements.length:0;
  const coverage=historic?(count+(count===1?' medición de parte':' mediciones de partes')):measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
