@@ -95,7 +95,8 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
  function suggestedActivity(work,date,selected=null){
   const explicit=selected&&activities(work).find(activity=>activity.id===selected);
   if(explicit)return explicit;
-  const scheduled=root.TCDailyActivities?.scheduled(workPlan(work),date)||[];
+  const shared=typeof SHARED_HOLIDAYS==='undefined'?null:SHARED_HOLIDAYS;
+  const scheduled=root.TCDailyActivities?.scheduled(workPlan(work),date,shared)||[];
   return scheduled.length===1?scheduled[0]:null;
  }
  function suggestedCompany(work,date,activity){

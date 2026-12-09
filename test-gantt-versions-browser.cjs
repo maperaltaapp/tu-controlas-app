@@ -709,6 +709,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.locator('#incActivity').inputValue(),'');
    assert.equal(await page.locator('#incCompany').inputValue(),incidentFixture.other,'Never overwrite a manually chosen company');
    await page.locator('#closeTask').click();
+   const savedSchedule=await page.evaluate(work=>{
+    const calendar=planOf(work).working_calendar,shared=SHARED_HOLIDAYS;
+    planOf(work).working_calendar={anchor:'2026-11-18',weekdays:[1,2,3,4,5],exceptions:[]};
+    SHARED_HOLIDAYS={revision:99,exceptions:[{date:'2026-11-18',name:'Festivo común QA',working:false}]};
+    return {calendar,shared};
+   },incidentFixture.work);
+   try{
+    await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+    await selectIncidentDay('2026-11-18');
+    assert.equal(await page.locator('#incActivity').inputValue(),'','Do not suggest work during an account-wide closure');
+    assert.equal(await page.locator('#incCompany').inputValue(),'','No company implied by work on a closed day');
+    await page.selectOption('#incActivity',incidentFixture.first);
+    assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first,'A manually documented exception is still possible');
+    await page.locator('#closeTask').click();
+    await page.evaluate(work=>{planOf(work).working_calendar.exceptions=[{date:'2026-11-18',name:'Apertura excepcional QA',working:true}]},incidentFixture.work);
+    await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+    await selectIncidentDay('2026-11-18');
+    assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
+    assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Local work exception takes priority');
+    await page.locator('#closeTask').click();
+   }finally{
+    await page.evaluate(({work,calendar,shared})=>{planOf(work).working_calendar=calendar;SHARED_HOLIDAYS=shared},{...savedSchedule,work:incidentFixture.work});
+   }
+   console.log('PASS incident suggestions follow account holidays and local work exceptions, with manual choice still available.');
+
   }finally{
    await page.evaluate(plans=>{WORK_PLANS=plans;WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!=='incident-qa-extra-assignment')},incidentFixture.sources);
   }
