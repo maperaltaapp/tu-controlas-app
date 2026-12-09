@@ -65,14 +65,14 @@ function draftPhase(p){
   depends_on:p.depends_on??[],lag_days:p.lag_days??0,duration_days:p.duration_days??null,calendar_anchor:p.calendar_anchor??false,
   ...(Object.hasOwn(p,'dependency_links')?{dependency_links:p.dependency_links}:{})};
 }
-function confirmedNewDraft(plan,intent){
+function confirmedDraft(plan,intent){
  if(!Array.isArray(plan?.reference_versions)||plan.revision!==intent.revision+1)return null;
  const originals=plan.reference_versions.filter(v=>intent.ids.includes(v.id));
  if(orderedJSON(originals)!==intent.originals)return null;
  const added=plan.reference_versions.filter(v=>!intent.ids.includes(v.id));
  if(added.length!==1)return null;
  const [draft]=added;
- return draft.id&&draft.kind===intent.kind&&draft.status==='draft'&&draft.approved_date==null&&
+ return draft.id&&(!intent.id||(draft.id===intent.id&&draft.version===intent.version))&&draft.kind===intent.kind&&draft.status==='draft'&&draft.approved_date==null&&
   Object.keys(intent.meta).every(k=>(draft[k]??null)===(intent.meta[k]??null))&&Array.isArray(draft.phases)&&
   orderedJSON(draft.phases.map(draftPhase))===intent.phases?draft:null;
 }
@@ -94,23 +94,27 @@ async function persistReference(rows,meta=null,approve=false,create=false){const
   throw Error('La planificación cambió. Actualiza antes de volver a aprobar.');
  };
  const intent=approve?{id:v.id,kind,revision:plan.revision,meta,phases:orderedJSON(rows)}:null;
- const requestedDraft=create?orderedJSON({rows,meta}):null;
+ const submittedMeta=meta||{title:v.title,scope:v.scope,reason:v.reason,economic_id:v.economic_id};
+ const requestedDraft=!approve?orderedJSON({rows:rows.map(draftPhase),meta:submittedMeta}):null;
+ const draftKey=create?'create:'+kind:'edit:'+v?.id;
  const pendingDrafts=s.pendingDrafts||(s.pendingDrafts=Object.create(null));
  const readDraft=async pending=>{
   const found=await readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(work)+'&user_id=eq.'+encodeURIComponent(uid()));
   if(!active())return null;
   const [stored]=found;
   if(found.length===1&&stored.work_id===work&&stored.user_id===uid()){
-   if(stored.revision===pending.revision&&orderedJSON(stored.reference_versions||[])===pending.originals)return null;
-   if(confirmedNewDraft(stored,pending))return stored;
+   if(stored.revision===pending.revision&&orderedJSON(stored.reference_versions||[])===pending.before)return null;
+   if(confirmedDraft(stored,pending))return stored;
   }
   throw Error('La planificación cambió. Actualiza antes de volver a guardar el borrador.');
  };
  G2.busy=true;try{
  if(create){const identifiers=new Map(rows.map(p=>[p.id,/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p.id)?p.id:crypto.randomUUID()]));rows=rows.map(p=>({...p,id:identifiers.get(p.id),parent_id:p.parent_id?identifiers.get(p.parent_id)||null:null,depends_on:(p.depends_on||[]).map(id=>identifiers.get(id)),...(p.dependency_links?{dependency_links:p.dependency_links.map(e=>({...e,id:identifiers.get(e.id)}))}:{})}));if(rows.reduce((n,p)=>n+Number(p.weight||0),0)===0)rows=M.durationWeights(rows,TCWorkCalendar,tcCalendarForWork(work));}
  const previous=plan.reference_versions||[];
- const draftIntent=create?{kind,revision:plan.revision,request:requestedDraft,ids:previous.map(x=>x.id),originals:orderedJSON(previous),
-  meta:{title:meta.title,scope:meta.scope||'',reason:meta.reason||'',economic_id:meta.economic_id||null,time_impact:meta.time_impact||'',cost_impact:meta.cost_impact||''},
+ const untouched=create?previous:previous.filter(r=>r.id!==v?.id);
+ const draftIntent=!approve?{kind,id:create?null:v.id,version:create?null:v.version,revision:plan.revision,request:requestedDraft,
+  ids:untouched.map(x=>x.id),originals:orderedJSON(untouched),before:orderedJSON(previous),
+  meta:{title:submittedMeta.title,scope:submittedMeta.scope||'',reason:submittedMeta.reason||'',economic_id:submittedMeta.economic_id||null,time_impact:submittedMeta.time_impact??null,cost_impact:submittedMeta.cost_impact??null},
   phases:orderedJSON(rows.map(draftPhase))}:null;
  let raw=null;
  if(intent&&s.pendingApproval?.id===intent.id){
@@ -118,8 +122,8 @@ async function persistReference(rows,meta=null,approve=false,create=false){const
   if(raw&&!sameApproval(raw.reference_versions.find(r=>r.id===intent.id),intent))throw Error('La aprobación anterior ya existe con datos distintos. Revisa la versión aprobada.');
   s.pendingApproval=null;
  }
- if(draftIntent&&pendingDrafts[kind]){
-  const pending=pendingDrafts[kind];
+ if(draftIntent&&pendingDrafts[draftKey]){
+  const pending=pendingDrafts[draftKey];
   try{raw=await readDraft(pending)}catch(error){
    if(error instanceof TypeError||error.status>=500)throw Error('Borrador sin confirmar. Vuelve a pulsar Guardar para comprobarlo.');
    throw error;
@@ -127,18 +131,18 @@ async function persistReference(rows,meta=null,approve=false,create=false){const
   if(!active())return false;
   if(raw&&requestedDraft!==pending.request)throw Error('El borrador anterior ya existe con datos distintos. Restituye los datos para confirmar lo guardado.');
   if(raw){draftIntent.phases=pending.phases;draftIntent.meta=pending.meta;}
-  delete pendingDrafts[kind];
+  delete pendingDrafts[draftKey];
  }
  if(!raw)try{
-  raw=await eliteRequest('/rest/v1/rpc/tc_save_gantt_reference',{method:'POST',body:JSON.stringify({target_work:work,expected_revision:plan.revision,reference_kind:kind,reference_id:create?null:v?.id,new_phases:rows,reference_meta:meta||{title:v.title,scope:v.scope,reason:v.reason,economic_id:v.economic_id},approve})});
+  raw=await eliteRequest('/rest/v1/rpc/tc_save_gantt_reference',{method:'POST',body:JSON.stringify({target_work:work,expected_revision:plan.revision,reference_kind:kind,reference_id:create?null:v?.id,new_phases:rows,reference_meta:submittedMeta,approve})});
  }catch(error){
   if(!active())return false;
   if(draftIntent&&(error instanceof TypeError||error.status>=500)){
-   pendingDrafts[kind]=draftIntent;
+   pendingDrafts[draftKey]=draftIntent;
    try{raw=await readDraft(draftIntent)}catch(verification){if(!(verification instanceof TypeError)&&!(verification.status>=500))throw verification;}
    if(!active())return false;
    if(!raw)throw Error('Borrador sin confirmar. Vuelve a pulsar Guardar para comprobarlo.');
-   delete pendingDrafts[kind];
+   delete pendingDrafts[draftKey];
   }else{
   if(!intent||!(error instanceof TypeError))throw error;
   s.pendingApproval=intent;
@@ -150,8 +154,8 @@ async function persistReference(rows,meta=null,approve=false,create=false){const
  }
  if(!active())return false;
  const result=Array.isArray(raw)?raw[0]:raw;if(result?.work_id!==work||result.user_id!==uid()||result.revision!==plan.revision+1)throw Error('No se pudo verificar la versión guardada.');
- const created=create?confirmedNewDraft(result,draftIntent):null;if(create&&!created)throw Error('No se pudo verificar el borrador guardado.');
- WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat(result);s.selected=create?created.id:v.id;G2.draft=null;s.revision=result.revision;if(approve||create){s.undo=[];s.redo=[]}gMessage(approve?'Versión aprobada y protegida.':'Versión guardada.');return true;
+ const savedDraft=draftIntent?confirmedDraft(result,draftIntent):null;if(draftIntent&&!savedDraft)throw Error('No se pudo verificar el borrador guardado.');
+ WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat(result);s.selected=savedDraft?.id??v.id;G2.draft=null;s.revision=result.revision;if(approve||create){s.undo=[];s.redo=[]}gMessage(approve?'Versión aprobada y protegida.':'Versión guardada.');return true;
  }finally{if(sessionEpoch===epoch&&state===s){G2.busy=false;gRender()}}}
 const baseCommit=gCommit;gCommit=async function(rows,options={}){if(isUpdated())return baseCommit(rows,options);const s=context(),before=copy(current()?.phases||gRows());try{rows=ElitePlanning.derive(rows);ElitePlanning.validate(rows);if(options.reschedule!==false)rows=TCWorkCalendar.schedule(rows,tcCalendarForWork(G2.work),ElitePlanning);const ok=await persistReference(rows);if(ok&&options.remember!==false){s.undo.push(before);s.redo=[];s.toastUntil=Date.now()+6000;gRender()}return ok}catch(e){gMessage(e.message,true);return false}};
 function revisionForm(approve=false){const s=context(),v=current(),work=G2.work,epoch=sessionEpoch;if(!s.loaded)return;const own=versions();const sources=[{id:'updated',label:'Planificación actualizada',phases:planOf(work).phases},...own.map(x=>({...x,label:versionLabel(x)}))];if(!approve&&v?.status==='draft'){gMessage('Termina el borrador actual antes de crear otra revisión.',true);return}
