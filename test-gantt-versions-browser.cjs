@@ -1106,6 +1106,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }
    assert(!((await progressCard.innerText()).includes('Para ver las curvas')));
   }
+  await page.evaluate(id=>{
+   const phases=[{id:'measured',name:'Medida QA',weight:60,start:'2026-10-01',end:'2026-12-30',observations:[{date:'2026-11-18',percent:57}]},
+    {id:'unmeasured',name:'Sin medir QA',weight:40,start:'2026-10-01',end:'2026-12-30',observations:[]}];
+   portfolioQuery='';
+   WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==id).concat({work_id:id,phases,baseline:[],baseline_at:null});
+   works();
+  },noGanttWork);
+  await page.setViewportSize({width:390,height:900});
+  const partialButton=page.getByRole('button',{name:'Control de Avance de Sin planificación QA: 34,2 % parcial',exact:true});
+  await partialButton.waitFor();
+  await partialButton.click();
+  await progressCard.locator('dt').getByText('Avance confirmado (parcial)',{exact:true}).waitFor();
+  assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'34,2%');
+  await page.setViewportSize({width:1366,height:900});
   await page.evaluate(plans=>{WORK_PLANS=plans},originalPlans);
 
   await page.evaluate(()=>tcOpenEconomy('__prueba__'));
