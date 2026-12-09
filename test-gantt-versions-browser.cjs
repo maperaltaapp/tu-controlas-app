@@ -9,7 +9,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  try{
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
-  const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
+  const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));let restoreText='',restorePrompts=0;
+  page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');
+   if(dialog.type()==='prompt'&&dialog.message().startsWith('Para recuperar la copia,')){restorePrompts++;await dialog.accept(restoreText);}
+   else await dialog.accept();
+  });
   await page.addInitScript(()=>{
    window.qaDialogChecks=[];
    const check=()=>requestAnimationFrame(()=>{
@@ -1675,6 +1679,73 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal((await draggedDates()).lag,0);
   await ganttTouch.detach();
   console.log('PASS Gantt touch at 390 px: tap and move from the center of a short bar, without resizing');
+
+  // Real file picker/download UI, with precisely scoped fictitious backend replies.
+  // The actual SQL round trip and rollback remain covered by test-restore-v4.cjs.
+  const backupFixture=await page.evaluate(()=>{
+   const owner=session.user.id,id='99999999-9999-4999-8999-999999999991';
+   const tables=Object.fromEntries(TCBackupV4.sources.map(([name])=>[name,[]]));
+   tables.elite_works=[{id,name:'Cimentación de prueba âé',user_id:owner}];
+   return {tables,owner_id:owner,exported_at:'2026-12-05T12:00:00Z',counts:Object.fromEntries(Object.entries(tables).map(([name,rows])=>[name,rows.length]))};
+  });
+  const backupRoute=url=>url.pathname.startsWith('/rest/v1/')&&(
+   url.pathname.endsWith('/tc_export_owner_v4')||url.pathname.endsWith('/tc_restore_empty_owner_v4')||
+   url.searchParams.get('select')==='user_id'&&url.searchParams.get('limit')==='1'&&url.searchParams.get('user_id')==='eq.'+backupFixture.owner_id
+  );
+  let destinationOccupied=true,recoveryRequests=0,expectedArchive=null;
+  const recoveryReads=new Set();
+  await page.route(backupRoute,async route=>{
+   const url=new URL(route.request().url()),name=url.pathname.split('/').at(-1);
+   if(name==='tc_export_owner_v4')return route.fulfill({json:backupFixture});
+   if(name==='tc_restore_empty_owner_v4'){
+    recoveryRequests++;assert.deepEqual(route.request().postDataJSON().archive,expectedArchive);
+    return route.fulfill({json:{restored:true,owner_id:backupFixture.owner_id,records:1,tables:23}});
+   }
+   recoveryReads.add(name);
+   return route.fulfill({json:destinationOccupied&&name==='elite_works'?[{user_id:backupFixture.owner_id}]:[]});
+  });
+  try{
+   await page.getByRole('button',{name:'Ajustes',exact:true}).click();
+   await page.evaluate(()=>{
+    // This isolated harness sets only its previous test-session storage key.
+    localStorage.setItem(TCAuth.storageKey,JSON.stringify(session));
+    Object.defineProperty(navigator,'canShare',{configurable:true,value:({files})=>files.length===1&&files[0].type==='application/json'});
+    Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.qaSharedBackup={name:files[0].name,content:await files[0].text()}}});
+   });
+   const downloading=page.waitForEvent('download');
+   await page.getByRole('button',{name:'Exportar mis datos',exact:true}).click();
+   const download=await downloading,localFile=path.join(dir,download.suggestedFilename());
+   await download.saveAs(localFile);
+   const rawBackup=fs.readFileSync(localFile,'utf8');
+   expectedArchive=JSON.parse(rawBackup);
+   assert.equal(expectedArchive.version,4);
+   assert.equal(expectedArchive.owner_id,backupFixture.owner_id);
+   assert.deepEqual(expectedArchive.tables,backupFixture.tables);
+   await page.getByRole('button',{name:'Guardar o compartir esta copia',exact:true}).click();
+   await page.waitForFunction(()=>window.qaSharedBackup);
+   assert.deepEqual(await page.evaluate(()=>window.qaSharedBackup),{name:download.suggestedFilename(),content:rawBackup});
+   const status=async expected=>page.waitForFunction(needle=>document.querySelector('#sync')?.textContent.includes(needle),expected);
+   const choose=async name=>{
+    const selecting=page.waitForEvent('filechooser');
+    await page.getByRole('button',{name,exact:true}).click();
+    await (await selecting).setFiles(localFile);
+   };
+   await choose('Verificar copia');await status('Huella SHA-256 correcta');
+   await choose('Simular recuperación');await status('Cuenta CON DATOS');
+   assert.equal(recoveryReads.size,23);assert.equal(recoveryRequests,0);
+   await choose('Recuperar copia');await status('ya contiene datos');
+   assert.equal(recoveryRequests,0);assert.equal(restorePrompts,0);
+   destinationOccupied=false;
+   await choose('Simular recuperación');await status('Cuenta sin datos');
+   assert.equal(recoveryRequests,0);
+   restoreText='CANCELAR';
+   await choose('Recuperar copia');await status('Recuperación cancelada');
+   assert.equal(recoveryRequests,0);assert.equal(restorePrompts,1);
+   restoreText='RESTAURAR';
+   await choose('Recuperar copia');await status('Recuperación confirmada: 1 registros de 23 tablas');
+   assert.equal(recoveryRequests,1);assert.equal(restorePrompts,2);
+  }finally{await page.unroute(backupRoute);}
+  console.log('PASS backup browser: V4 download/share identical bytes, file chooser, verification, nonempty/simulation/cancel without writes, confirmed RPC mock.');
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
