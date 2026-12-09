@@ -77,14 +77,40 @@ function valuationRows(reports,assignments,raw){
  }
  return rows;
 }
+async function valuationSources(work,owner,read,current){
+ const scope='work_id=eq.'+encodeURIComponent(work), columns='id,user_id,work_id,report_date,updated_at,activities';
+ const [reports,assignments,raw]=await Promise.all([
+  read('elite_daily_reports',scope+'&activities=neq.[]&order=report_date.desc,id.asc',columns),
+  read('elite_work_contractors',scope),read('elite_work_economic_entries',scope)
+ ]);
+ if(!current())return null;
+ const candidates=new Map();
+ function add(rows){
+  for(const row of rows){
+   if(row.work_id!==work||row.user_id!==owner)throw Error('No se pudieron comprobar los partes de la obra.');
+   candidates.set(row.id,row);
+  }
+ }
+ add(reports);
+ // A report may no longer list any activities but still have a valuation that needs to be cancelled.
+ const missing=[...new Set(latest(raw).filter(row=>!row.valuation?.input?.void)
+  .map(row=>row.valuation?.input?.report_id).filter(id=>id&&!candidates.has(id)))];
+ for(let offset=0;offset<missing.length;offset+=40){
+  const ids=missing.slice(offset,offset+40);
+  const related=await read('elite_daily_reports',scope+'&id=in.('+ids.map(encodeURIComponent).join(',')+')&order=report_date.desc,id.asc',columns);
+  if(!current())return null;
+  add(related);
+ }
+ return {reports:[...candidates.values()].sort((a,b)=>b.report_date.localeCompare(a.report_date)||a.id.localeCompare(b.id)),assignments,raw};
+}
 async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===workId&&w.user_id===owner);if(!owner||!session?.access_token||!work||!guard())return;
  const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Costes de partes</h2><button id="closeTask" type="button" class="light">Volver</button></div><div id="costReportBody" role="status">Cargando partes y tarifas…</div></div>');
  const live=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&owner===session?.user?.id&&epoch===sessionEpoch&&guard(),host=dialog.querySelector('#costReportBody');
  const back=()=>{if(live())onSaved();dialog.remove()};dialog.querySelector('#closeTask').onclick=back;dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
  try{
- const [reports,assignments,raw]=await Promise.all([readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(workId)+'&order=report_date.desc'),readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(workId)),readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(workId))]);if(!live())return;
- const rows=valuationRows(reports,assignments,raw);
+ const sources=await valuationSources(workId,owner,readAll,live);if(!sources||!live())return;
+ const {reports,assignments,raw}=sources,rows=valuationRows(reports,assignments,raw);
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const eur=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format;
  const rateEuro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4}).format;
@@ -100,5 +126,5 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  }
  }catch(e){if(live()){host.textContent='No se pudieron cargar los costes. '+e.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(live())open(workId,{guard,onSaved})};host.append(retry)}}
 }
-return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,valuationRows,open};
+return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
 });
