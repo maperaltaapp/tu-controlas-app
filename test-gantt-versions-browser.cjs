@@ -300,9 +300,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(companyId);
   assert.equal(await page.locator('#incFormWork').inputValue(),'');
   await page.fill('#incDescription','Entrega incompleta QA');
+  const incidentRoute=url=>url.pathname.endsWith('/rest/v1/elite_incidents');
+  let incidentPosts=0;
+  await page.route(incidentRoute,async route=>{
+   if(route.request().method()!=='POST')return route.continue();
+   incidentPosts++;
+   const response=await route.fetch();
+   if(!response.ok())return route.fulfill({response});
+   return route.abort('failed');
+  });
   await page.locator('#incSave').click();
   const generalIncident=page.locator('[data-incident]').filter({hasText:'Entrega incompleta QA'});
   await generalIncident.waitFor();
+  assert.equal(incidentPosts,1,'A confirmed incident create never sends a duplicate after response loss');
+  await page.unroute(incidentRoute);
   assert((await generalIncident.innerText()).includes('Sin obra'));
   const incidentId=await generalIncident.getAttribute('data-incident');
   await page.setViewportSize({width:1366,height:900});
@@ -310,8 +321,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await generalIncident.click();
   assert.equal(await page.locator('#incCompany').inputValue(),companyId);
   await page.selectOption('#incStatus','resolved');
+  let incidentPatches=0,confirmReadUnavailable=true;
+  const thisIncident=url=>incidentRoute(url)&&url.searchParams.get('id')==='eq.'+incidentId;
+  await page.route(thisIncident,async route=>{
+   if(route.request().method()==='PATCH'){
+    incidentPatches++;
+    const response=await route.fetch();
+    if(!response.ok())return route.fulfill({response});
+    return route.abort('failed');
+   }
+   if(confirmReadUnavailable)return route.fulfill({status:503,json:{message:'Sin lectura QA'}});
+   return route.continue();
+  });
+  await page.locator('#incSave').click();
+  await page.locator('#incError').filter({hasText:'No se pudo confirmar el guardado'}).waitFor();
+  assert.equal(await page.locator('#incStatus').inputValue(),'resolved');
+  assert.equal(incidentPatches,1);
+  confirmReadUnavailable=false;
   await page.locator('#incSave').click();
   await page.locator('[data-incident="'+incidentId+'"]').filter({hasText:'Resuelta'}).waitFor();
+  assert.equal(incidentPatches,1,'A retry confirms the committed edit by ID without patching it twice');
+  await page.unroute(thisIncident);
+  console.log('PASS incident create and edit recover exact committed records after lost responses without duplicate writes.');
   await page.locator('#incNew').click();
   await page.selectOption('#incCompany',companyId);
   await page.selectOption('#incFormWork',{label:'Obra de prueba A'});
