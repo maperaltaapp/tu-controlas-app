@@ -1260,9 +1260,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const otherDevice=await page.evaluate(({id,updated_at})=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(updated_at),{method:'PATCH',body:JSON.stringify({notes:'Otra revisión QA'})}),before);
    assert.equal(otherDevice.length,1);
    await page.locator('#sheetRetryCell').click();
-   await page.locator('#sheetSaveStatus').getByText(/Copia el borrador/).waitFor();
+   await page.locator('#sheetSaveStatus').filter({hasText:/Copia el borrador/}).waitFor();
    assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
-   assert.equal(await observation.getAttribute('readonly'),'');
+   assert(await observation.evaluate(el=>el.readOnly));
    assert.equal(await page.locator('#sheetRetryCell').count(),0);
    const after=await storedAssignment();
    assert.equal(after.notes,'Otra revisión QA');assert.deepEqual(after.cell_values,before.cell_values);
