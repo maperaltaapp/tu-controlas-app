@@ -1456,6 +1456,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
   await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   const rows=['custom:uno','custom:dos'].map(id=>({id,activity_id:null,name:'Hormigón de prueba',offer:null,initial:null,updated:null}));
+   TCCostSheetUI.importDialog({...seed,rows},{live:()=>true,allowNew:true,apply:result=>{window.qaMappedCost=result;}});
+  });
+  const homonymCsv='Partida;Plan inicial\nHormigon de prueba;100\nMontaje añadido;200\nMontaje añadido;300\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'homonimos-qa.csv',mimeType:'text/csv',buffer:Buffer.from(homonymCsv)});
+  await page.locator('[data-import-target="2"]').waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Repeated source or destination names require a choice');
+  assert.equal(await page.locator('[data-import-target="0"]').inputValue(),'');
+  assert.match(await page.locator('[data-import-target="0"] option[value="custom:dos"]').innerText(),/fila 2/);
+  await page.selectOption('[data-import-target="0"]','custom:dos');
+  await page.selectOption('[data-import-target="1"]','__new__');
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Each duplicate line must be resolved');
+  await page.selectOption('[data-import-target="2"]','__new__');
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaMappedCost.rows.map(row=>row.initial)),[null,100,200,300]);
+  await page.evaluate(()=>delete window.qaMappedCost);
   const importName=await page.locator('.ec-sheet-table tbody th').first().innerText();
   const beforeImport=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork);
   await page.locator('[data-sheet-import]').click();
