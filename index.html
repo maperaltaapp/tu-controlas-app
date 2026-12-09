@@ -1406,9 +1406,40 @@ let WORK_CONTRACTORS=[],controlFilter='all',controlQuery='';
 function readActiveAssignments(query='',columns='*'){
  return readAll('elite_work_contractors','unlinked_at=is.null'+(query?'&'+query:''),columns);
 }
+const pendingAssignmentWithdrawals=new Map();let withdrawalSession=null;
 async function unlinkWorkAssignment(row){
- const id=await eliteRequest('/rest/v1/rpc/tc_unlink_work_assignment',{method:'POST',body:JSON.stringify({target_assignment:row.id,target_work:row.work_id,expected_updated_at:row.updated_at})});
- if(id!==row.id)throw Error('La asignación cambió o la obra se archivó. Actualiza antes de continuar.');
+ const owner=session?.user?.id,epoch=sessionEpoch,sessionKey=JSON.stringify([owner,epoch]);
+ const current=()=>owner&&owner===session?.user?.id&&epoch===sessionEpoch;
+ if(!current()||row.user_id!==owner)throw Error('No se pudo comprobar la asignación. Actualiza antes de continuar.');
+ if(withdrawalSession!==sessionKey){pendingAssignmentWithdrawals.clear();withdrawalSession=sessionKey}
+ const key=JSON.stringify([row.work_id,row.id]);
+ const changed=()=>Error('La asignación cambió o la obra se archivó. Actualiza antes de continuar.');
+ const readCurrent=async()=>{
+  let rows;
+  try{rows=await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(row.id)+'&work_id=eq.'+encodeURIComponent(row.work_id)+'&user_id=eq.'+encodeURIComponent(owner))}
+  catch{throw Error('No se pudo comprobar si se retiró la asignación. Vuelve a intentarlo para comprobarlo.')}
+  if(!current())throw Error('La sesión cambió. Vuelve a entrar.');
+  const found=rows?.length===1?rows[0]:null;
+  return found?.id===row.id&&found.work_id===row.work_id&&found.user_id===owner&&found.updated_at?found:null;
+ };
+ if(pendingAssignmentWithdrawals.has(key)){
+  const expected=pendingAssignmentWithdrawals.get(key),found=await readCurrent();
+  if(found?.unlinked_at){pendingAssignmentWithdrawals.delete(key);return}
+  pendingAssignmentWithdrawals.delete(key);
+  if(!found||found.updated_at!==expected||row.updated_at!==expected)throw changed();
+ }
+ let id;
+ try{id=await eliteRequest('/rest/v1/rpc/tc_unlink_work_assignment',{method:'POST',body:JSON.stringify({target_assignment:row.id,target_work:row.work_id,expected_updated_at:row.updated_at})})}
+ catch(error){
+  if(!current())throw error;
+  pendingAssignmentWithdrawals.set(key,row.updated_at);
+  const found=await readCurrent();
+  if(found?.unlinked_at){pendingAssignmentWithdrawals.delete(key);return}
+  if(!found||found.updated_at!==row.updated_at){pendingAssignmentWithdrawals.delete(key);throw changed()}
+  throw Error('La asignación sigue activa. Podés volver a intentar retirarla.');
+ }
+ if(!current())throw Error('La sesión cambió. Vuelve a entrar.');
+ if(id!==row.id)throw changed();
 }
 const confirmUnlinkAssignment=()=>confirm('¿Retirar esta asignación de la obra? Se conservarán sus etapas, los partes y el historial.');
 const CONTROL_STEPS={mail:'Mail',plans:'Planos',documents:'Documentación',vehicles:'Vehículos',contract:'Contrato',training:'Acción formativa',magda:'Aviso a Magda'};

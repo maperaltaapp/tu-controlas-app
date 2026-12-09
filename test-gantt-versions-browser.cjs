@@ -1464,7 +1464,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   },contextualRow);
   assert.equal(crossOwner,null);
   await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).locator('[data-ec-assignment]').click();
-  await page.getByRole('button',{name:'Retirar asignación',exact:true}).click();
+  const removeRoute=url=>url.pathname.endsWith('/rest/v1/rpc/tc_unlink_work_assignment');
+  const withdrawalRead=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('id')==='eq.'+contextualRow.id&&url.searchParams.has('user_id');
+  let removeWrites=0,withdrawalReads=0;
+  await page.route(withdrawalRead,route=>{
+   if(route.request().method()==='GET'&&++withdrawalReads===1)return route.fulfill({status:503,json:{message:'No llegó la comprobación QA'}});
+   return route.continue();
+  });
+  await page.route(removeRoute,async route=>{
+   const request=route.request().postDataJSON();
+   assert.equal(request.target_assignment,contextualRow.id);
+   assert.equal(request.target_work,contextualRow.work_id);
+   const response=await route.fetch();removeWrites++;
+   assert.equal(await response.json(),contextualRow.id,'The actual withdrawal should commit in the fixture');
+   await route.fulfill({status:503,json:{message:'No llegó la respuesta QA'}});
+  });
+  try{
+   const withdraw=page.getByRole('button',{name:'Retirar asignación',exact:true});
+   await withdraw.click();
+   await page.locator('#controlFormError').filter({hasText:'No se pudo comprobar si se retiró la asignación'}).waitFor({timeout:4500});
+   assert((await contextualAssignments())[0].unlinked_at,'Only the response was lost');
+   await withdraw.click();
+   await page.locator('#controlRowForm').waitFor({state:'detached',timeout:4500});
+  }finally{await page.unroute(removeRoute);await page.unroute(withdrawalRead)}
+  assert.equal(removeWrites,1);assert.equal(withdrawalReads,2);
+  console.log('PASS assignment withdrawal: two lost responses, read before repeating, one write, retained history.');
   const withdrawn=page.locator('#ecCompanyList details');
   await withdrawn.locator('summary').click();
   await withdrawn.getByText('Proveedor contextual QA',{exact:false}).waitFor();
