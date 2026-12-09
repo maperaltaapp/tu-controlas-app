@@ -122,16 +122,24 @@ function importDialog(input,{live,allowNew,apply}){
   if(!Number.isInteger(header)||header< -1||header>=source.length){status.textContent='Revisa la fila de encabezados.';return}
   const names=new Map();for(const row of input.rows){const key=library.key(row.name);names.set(key,names.has(key)?null:row.id)}
   let invalid=0;
+  const sourceNames=new Map();
   for(const row of source.slice(header+1)){
    const name=String(row[mapping.name]??'').trim();if(!name||/^(total|subtotal|iva|base imponible|suma)( |$)/.test(library.key(name)))continue;
    const values=Object.fromEntries(model.columns.map(k=>[k,mapping[k]<0?null:library.number(row[mapping[k]])]));
    if(assigned.some(k=>String(row[mapping[k]]??'').trim()&&values[k]===null)){invalid++;continue}
    if(assigned.every(k=>values[k]===null))continue;
-   candidates.push({name,values,target:names.get(library.key(name))||(allowNew?'__new__':'')});
+   const key=library.key(name);
+   sourceNames.set(key,(sourceNames.get(key)||0)+1);
+   candidates.push({name,key,values,target:''});
   }
   if(invalid){status.textContent=(invalid===1?'Hay una fila':'Hay '+invalid+' filas')+' con importes no interpretables. Corrige el archivo o las columnas antes de aplicar.';return}
   if(!candidates.length||candidates.length>200){status.textContent='Se necesitan entre una y 200 partidas interpretables.';return}
-  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+input.rows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.name)+'</option>').join('')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  for(const row of candidates){
+   // A repeated name does not authorize creating a second accounting line.
+   row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&sourceNames.get(row.key)===1?'__new__':'';
+  }
+  const optionsForRows=input.rows.map((row,index)=>({id:row.id,label:row.name+(names.get(library.key(row.name))===null?' · fila '+(index+1):'')}));
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;checkTargets()});checkTargets();
  }
  function result(){

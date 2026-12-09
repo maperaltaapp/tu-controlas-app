@@ -51,5 +51,25 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  choose.value='0';choose.onchange();
  assert.equal(apply.disabled,false);
  assert.equal(calls.length,callsBefore,'Switching preview tabs never writes to the ledger');
+ const base=ctx.TCCostSheet.seed({date:'2026-11-24'}).input;
+ const input={...base,rows:[
+  {id:'custom:one',activity_id:null,name:'Hormigón',offer:20,initial:null,updated:null},
+  {id:'custom:two',activity_id:null,name:'Hormigón',offer:21,initial:null,updated:null}
+ ]};
+ let homonymDraft;
+ ctx.TCCostSheetUI.importDialog(input,{live:()=>true,allowNew:true,apply:result=>homonymDraft=result});
+ const homonyms=document.getElementById('taskDialog'),importFile=homonyms.querySelector('[data-sheet-file]');
+ ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['Partida','Plan inicial'],['Hormigon','100'],['Montaje','200'],['montaje','300']]}];
+ Object.defineProperty(importFile,'files',{value:[{name:'mismos-nombres.csv',size:200}]});
+ await importFile.onchange({target:importFile});
+ const targets=[...homonyms.querySelectorAll('[data-import-target]')];
+ assert.deepEqual(targets.map(target=>target.value),['','','']);
+ assert.match(targets[0].textContent,/Hormigón · fila 1/);assert.match(targets[0].textContent,/Hormigón · fila 2/);
+ assert.equal(homonyms.querySelector('[data-import-apply]').disabled,true);
+ for(const [target,value] of targets.map((target,i)=>[target,['custom:two','__new__','__new__'][i]])){target.value=value;target.onchange();}
+ assert.equal(homonyms.querySelector('[data-import-apply]').disabled,false);
+ homonyms.querySelector('[data-import-apply]').onclick();
+ assert.deepEqual(Array.from(homonymDraft.rows,row=>[row.offer,row.initial]),[[20,null],[21,100],[null,200],[null,300]]);
+ assert.equal(calls.length,callsBefore,'Resolving repetitions changes only the draft.');
  console.log('PASS: worksheet single save, explicit draft import, null totals, lost-response idempotent retry, cut-date/manual reset and stale account/read/write isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
