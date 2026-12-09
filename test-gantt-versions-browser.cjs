@@ -2559,7 +2559,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const backupFixture=await backupPage.evaluate(()=>{
    const owner=session.user.id,id='99999999-9999-4999-8999-999999999991';
    const tables=Object.fromEntries(TCBackupV4.sources.map(([name])=>[name,[]]));
-   tables.elite_works=[{id,name:'Cimentación de prueba âé',user_id:owner}];
+   const second='99999999-9999-4999-8999-999999999992';
+   tables.elite_works=[{id,name:'Cimentación de prueba âé',user_id:owner},{id:second,name:'Segunda obra de prueba QA',user_id:owner}];
+   tables.elite_daily_reports=[{id:'99999999-9999-4999-8999-999999999993',work_id:id,user_id:owner,report_date:'2026-11-29'}];
+   tables.elite_tasks=[{id:'99999999-9999-4999-8999-999999999994',work_id:second,user_id:owner,title:'Tarea QA'}];
    return {tables,owner_id:owner,exported_at:'2026-12-05T12:00:00Z',counts:Object.fromEntries(Object.entries(tables).map(([name,rows])=>[name,rows.length]))};
   });
   const backupRoute=url=>url.pathname.startsWith('/rest/v1/')&&(
@@ -2573,7 +2576,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    if(name==='tc_export_owner_v4')return route.fulfill({json:backupFixture});
    if(name==='tc_restore_empty_owner_v4'){
     recoveryRequests++;assert.deepEqual(route.request().postDataJSON().archive,expectedArchive);
-    return route.fulfill({json:{restored:true,owner_id:backupFixture.owner_id,records:1,tables:23}});
+    return route.fulfill({json:{restored:true,owner_id:backupFixture.owner_id,records:4,tables:23}});
    }
    recoveryReads.add(name);
    return route.fulfill({json:destinationOccupied&&name==='elite_works'?[{user_id:backupFixture.owner_id}]:[]});
@@ -2608,7 +2611,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await backupPage.waitForFunction(el=>!el.disabled&&!el.value,input);
 
    };
+   const verificationRequests=[];
+   const duringVerification=request=>{if(new URL(request.url()).pathname.startsWith('/rest/v1/'))verificationRequests.push(request.url())};
+   backupPage.on('request',duringVerification);
    await choose('Verificar copia');await status('Huella SHA-256 correcta');
+   const scope=backupPage.getByRole('combobox',{name:'Ver obra en la copia'});
+   const preview=backupPage.locator('#tcBackupWorks [role=status]');
+   await scope.selectOption({label:'Cimentación de prueba âé'});
+   assert.equal(await preview.innerText(),'Partes: 1. No se ha restaurado ningún dato.');
+   await scope.selectOption({label:'Segunda obra de prueba QA'});
+   assert.equal(await preview.innerText(),'Tareas: 1. No se ha restaurado ningún dato.');
+   assert.equal(recoveryReads.size,0,'Checking one work does not read the destination');
+   assert.equal(recoveryRequests,0,'Checking one work cannot restore');
+   backupPage.off('request',duringVerification);
+   assert.deepEqual(verificationRequests,[],'Verifying and viewing a work never sends the file or reads Supabase');
    await choose('Simular recuperación');await status('Cuenta CON DATOS');
    assert.equal(recoveryReads.size,23);assert.equal(recoveryRequests,0);
    await choose('Recuperar copia');await status('ya contiene datos');
@@ -2620,7 +2636,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await choose('Recuperar copia');await status('Recuperación cancelada');
    assert.equal(recoveryRequests,0);assert.equal(restorePrompts,1);
    restoreText='RESTAURAR';
-   await choose('Recuperar copia');await status('Recuperación confirmada: 1 registros de 23 tablas');
+   await choose('Recuperar copia');await status('Recuperación confirmada: 4 registros de 23 tablas');
    assert.equal(recoveryRequests,1);assert.equal(restorePrompts,2);
   }finally{await backupPage.close();}
   assert.deepEqual(backupErrors,[]);
