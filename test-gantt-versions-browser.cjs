@@ -1807,6 +1807,79 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await ganttTouch.detach();
   console.log('PASS Gantt touch at 390 px: tap and move from the center of a short bar, without resizing');
 
+  // Four nonconsecutive days, including Sunday, with an existing report in the same week.
+  const fourDayWorkName='Cuatro jornadas no consecutivas QA';
+  await page.evaluate(()=>openWorkForm());
+  await page.locator('#workName').fill(fourDayWorkName);
+  await page.locator('#workSave').click();
+  await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(name=>NATIVE_WORKS.some(row=>row.name===name),fourDayWorkName);
+  const fourDayWork=await page.evaluate(name=>NATIVE_WORKS.find(row=>row.name===name)?.id,fourDayWorkName);
+  assert(fourDayWork);
+  const dates=['2026-10-19','2026-10-21','2026-10-23','2026-10-25'],occupiedDay='2026-10-20';
+  const startFourDayReport=async(day,name)=>{
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:fourDayWork,day});
+   await page.locator('#dailyManual').click();
+   await page.fill('#daName0',name);
+  };
+  const fourDayReports=()=>page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),fourDayWork);
+  await page.setViewportSize({width:390,height:844});
+  await startFourDayReport(occupiedDay,'Parte anterior QA');
+  await page.fill('#daPercent0','5');
+  await page.fill('#daNote0','Registro anterior intacto');
+  await page.locator('#dailySave').click();
+  await page.locator('#dailyForm').waitFor({state:'detached'});
+  const [beforeFour]=await fourDayReports();assert.equal(beforeFour.report_date,occupiedDay);
+  await startFourDayReport(dates[3],'Prueba de cuatro jornadas');
+  await page.locator('#dailyBatch').click();
+  const fourButton=day=>page.locator('[data-batch-date-button="'+day+'"]');
+  const fourField=(day,key)=>page.locator('[data-batch-date="'+day+'"][data-batch-field="'+key+'"]');
+  assert(await fourButton(occupiedDay).isDisabled(),'The occupied day cannot enter the new batch');
+  assert.match(await fourButton(occupiedDay).innerText(),/Ya tiene parte/);
+  for(const day of dates.slice(0,3))await fourButton(day).click();
+  assert.deepEqual(await page.locator('[data-batch-date-button][aria-pressed=true]').evaluateAll(buttons=>buttons.map(b=>b.dataset.batchDateButton)),dates);
+  for(const [i,day] of dates.entries()){
+   assert.equal(await fourField(day,'progress_pct').inputValue(),'','Do not copy an accumulated measurement to every day');
+   await fourField(day,'progress_pct').fill(String((i+1)*10));
+   await fourField(day,'workers').fill(String(i+1));
+   await fourField(day,'observations').fill('Jornada '+(i+1));
+  }
+  for(const [day,quantity] of [[dates[0],'2.5'],[dates[3],'1.25']]){
+   await fourField(day,'contractor_id').selectOption(companyId);
+   await fourField(day,'concept_id').selectOption({label:'Bomba estacionaria QA · h'});
+   await fourField(day,'actual_quantity').fill(quantity);
+  }
+  await fourField(dates[1],'contractor_id').selectOption(anotherCompany.id);
+  assert.deepEqual(await fourDayReports(),[beforeFour],'Draft cannot write any reports');
+  await page.locator('#dailyBatchSave').click();
+  await page.locator('#dailyBatchForm').waitFor({state:'detached'});
+  const allFour=await fourDayReports(),savedFour=allFour.filter(row=>row.batch_id);
+  assert.deepEqual(savedFour.map(row=>row.report_date),dates);
+  assert.equal(new Set(savedFour.map(row=>row.batch_id)).size,1);
+  assert.deepEqual(allFour.find(row=>row.report_date===occupiedDay),beforeFour);
+  const dayFacts=rows=>rows.map(({activities:[a]})=>[a.progress_pct,a.workers,a.observations,a.contractor_id??null,a.concept_unit??null,a.actual_quantity??null]);
+  assert.deepEqual(dayFacts(savedFour),[
+   [10,1,'Jornada 1',companyId,'h',2.5],
+   [20,2,'Jornada 2',anotherCompany.id,null,null],
+   [30,3,'Jornada 3',null,null,null],
+   [40,4,'Jornada 4',companyId,'h',1.25],
+  ]);
+  const historyPart=id=>page.locator('[data-report-id="'+id+'"]');
+  await historyPart(savedFour[1].id).click();
+  await page.locator('#daNote0').fill('Solo se corrige el miércoles');
+  await page.locator('#dailySave').click();
+  await page.locator('#dailyForm').waitFor({state:'detached'});
+  const afterFour=await fourDayReports(),updatedFour=afterFour.find(row=>row.id===savedFour[1].id);
+  assert.equal(updatedFour.activities[0].observations,'Solo se corrige el miércoles');
+  assert.deepEqual(afterFour.filter(row=>row.id!==updatedFour.id),allFour.filter(row=>row.id!==updatedFour.id),'Other days remain exactly as saved');
+  assert.equal(updatedFour.batch_id,savedFour[1].batch_id);
+  assert.equal(updatedFour.activities[0].progress_pct,20);
+  assert.match(await historyPart(savedFour[3].id).locator('.tc-report-resources').innerText(),/1,25\s*h/);
+  await historyPart(updatedFour.id).click();
+  assert.equal(await page.locator('#daNote0').inputValue(),'Solo se corrige el miércoles');
+  await page.locator('#closeTask').click();
+  console.log('PASS four nonconsecutive report days: occupied day excluded, Sunday included, separate resources, targeted edit and history');
+
   // The contextual delete leaves files alone and runs on a disposable test work.
   const deleteName='Obra desechable de prueba QA';
   await page.evaluate(()=>openWorkForm());
