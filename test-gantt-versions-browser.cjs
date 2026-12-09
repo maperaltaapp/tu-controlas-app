@@ -1936,6 +1936,38 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await fourField(day,'actual_quantity').fill(quantity);
   }
   await fourField(dates[1],'contractor_id').selectOption(anotherCompany.id);
+  const batchLink=company=>page.locator('[data-batch-link-company="'+company+'"]');
+  const batchDraftValues=()=>page.locator('#dailyBatchForm').evaluate(form=>({
+   dates:[...form.querySelectorAll('[data-batch-date-button][aria-pressed=true]')].map(button=>button.dataset.batchDateButton),
+   fields:[...form.querySelectorAll('input,select,textarea')].map(el=>[el.id||el.dataset.batchField,el.value])
+  }));
+  const valuesBeforeLink=await batchDraftValues();
+  assert.equal(await batchLink(companyId).count(),1,'One optional link even when two days use the same company');
+  assert.equal(await batchLink(anotherCompany.id).count(),1);
+  const batchLinkRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+  let linkWrites=0,linkPayload;
+  await page.route(batchLinkRoute,async route=>{
+   if(route.request().method()==='POST'){linkWrites++;linkPayload=route.request().postDataJSON()}
+   await route.continue();
+  });
+  try{
+   const confirmation=page.locator('#tcGeneralCompanyLink');
+   await batchLink(companyId).click();
+   await confirmation.getByRole('button',{name:'Volver al lote'}).waitFor();
+   await page.keyboard.press('Escape');
+   assert.equal(linkWrites,0);
+   assert.deepEqual(await batchDraftValues(),valuesBeforeLink);
+   await batchLink(companyId).click();
+   await confirmation.locator('#tcGeneralLinkSave').click();
+   await page.locator('#dailyBatchForm').waitFor();
+   assert.equal(linkWrites,1);assert.equal(linkPayload.work_id,fourDayWork);
+   assert.equal(linkPayload.contractor_id,companyId);assert.equal(linkPayload.activity_id,null);
+   assert.equal(linkPayload.entry_date,null);assert.equal(linkPayload.concept_id,null);
+   assert.deepEqual(await batchDraftValues(),valuesBeforeLink,'Keep range, days, notes, measurements, companies, resources and quantities');
+   assert.equal(await batchLink(companyId).count(),0);
+   assert.equal(await batchLink(anotherCompany.id).count(),1);
+   assert.equal(await fourField(dates[0],'contractor_id').locator('option:checked').evaluate(el=>el.parentElement.label),'Empresas vinculadas a esta obra');
+  }finally{await page.unroute(batchLinkRoute)}
   assert.deepEqual(await fourDayReports(),[beforeFour],'Draft cannot write any reports');
   await page.locator('#dailyBatchSave').click();
   await page.locator('#dailyBatchForm').waitFor({state:'detached'});
@@ -1978,17 +2010,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   try{await page.locator('#controlRowForm').waitFor({state:'detached',timeout:7000})}
   catch(error){throw Error('Asignación general: '+await page.locator('#controlFormError').textContent(),{cause:error})}
   const savedResource=()=>page.evaluate(work=>readAll('elite_work_contractors','work_id=eq.'+work),fourDayWork);
-  const [unplannedAssignment]=await savedResource();
+  const withResource=await savedResource();
+  assert.equal(withResource.length,2,'A general link and a specific resource are distinct');
+  const unplannedAssignment=withResource.find(row=>row.concept_id);
   assert.equal(unplannedAssignment.activity_id,null);
   await page.evaluate(work=>tcOpenEconomy(work,'entry'),fourDayWork);
   await page.locator('#ecCompanies').click();
-  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList [data-ec-terms="'+unplannedAssignment.id+'"]').click();
   await page.fill('#tcTermsPrice','40.125');
   await page.fill('#tcTermsDate','2026-10-01');
   await page.fill('#tcTermsNote','Tarifa vigente antes de tener Gantt');
   await page.locator('#tcTermsSave').click();
   await page.getByText('Revisiones (1)',{exact:true}).waitFor();
-  const [beforePlanning]=await savedResource();
+  const beforePlanning=(await savedResource()).find(row=>row.id===unplannedAssignment.id);
   assert.equal(beforePlanning.economic_terms[0].price,40.125);
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
@@ -2022,10 +2056,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   try{await page.locator('#controlRowForm').waitFor({state:'detached',timeout:7000})}
   catch(error){throw Error('Vinculación a partida: '+await page.locator('#controlFormError').textContent(),{cause:error})}
   const afterPlanning=await savedResource();
-  assert.equal(afterPlanning.length,1,'Planning does not copy the existing assignment');
-  assert.equal(afterPlanning[0].id,beforePlanning.id);
-  assert.equal(afterPlanning[0].activity_id,partId);
-  assert.deepEqual(afterPlanning[0].economic_terms,beforePlanning.economic_terms);
+  assert.equal(afterPlanning.length,2,'Planning does not copy either relationship');
+  const plannedResource=afterPlanning.find(row=>row.id===beforePlanning.id);
+  assert.equal(plannedResource.activity_id,partId);
+  assert.deepEqual(plannedResource.economic_terms,beforePlanning.economic_terms);
+  assert.deepEqual(afterPlanning.find(row=>row.id===linkPayload.id),withResource.find(row=>row.id===linkPayload.id),'The general link remains unchanged');
   assert.deepEqual(await costHistory(),frozenCosts,'Linking a planned activity never reclassifies past expenses');
   await page.evaluate(work=>tcOpenEconomy(work,'entry'),fourDayWork);
   await page.locator('#ecReportCosts').click();
