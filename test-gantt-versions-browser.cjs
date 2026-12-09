@@ -1474,6 +1474,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-import-apply]').click();
   assert.deepEqual(await page.evaluate(()=>window.qaMappedCost.rows.map(row=>row.initial)),[null,100,200,300]);
   await page.evaluate(()=>delete window.qaMappedCost);
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaHeaderCost=result;}});
+  });
+  const shiftedHeaders='Partida;Plan inicial;Plan actualizado;Oferta\nConcepto;Coste planificado actualizado;Coste planificado;Oferta\nExcavación;140;100;90\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'cabeceras-qa.csv',mimeType:'text/csv',buffer:Buffer.from(shiftedHeaders)});
+  const headerField=page.locator('[data-import-header]');
+  await headerField.fill('0');await headerField.press('Tab');
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Without headings, columns must be selected manually');
+  await headerField.fill('2');await headerField.press('Tab');
+  assert.equal(await page.locator('[data-import-col="updated"]').inputValue(),'1');
+  assert.equal(await page.locator('[data-import-col="initial"]').inputValue(),'2');
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaHeaderCost.rows.map(({offer,initial,updated})=>[offer,initial,updated])),[[90,100,140]]);
+  await page.evaluate(()=>delete window.qaHeaderCost);
   const importName=await page.locator('.ec-sheet-table tbody th').first().innerText();
   const beforeImport=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork);
   await page.locator('[data-sheet-import]').click();
