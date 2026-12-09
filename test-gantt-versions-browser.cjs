@@ -3088,6 +3088,39 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }finally{await ganttCompany.unroute(saveRoutes)}
    console.log('PASS operational Gantt save confirmed after lost response without writing twice; activity, linked task and company match.');
 
+   const planReads=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+fixture.work;
+   let committedRetry=0,blockedReads=0,badConnection=true;
+   await ganttCompany.route(saveRoutes,async route=>{
+    const response=await route.fetch();
+    if(!response.ok())return route.fulfill({response});
+    committedRetry++;await route.abort('failed');
+   });
+   await ganttCompany.route(planReads,async route=>{
+    if(committedRetry&&badConnection){blockedReads++;return route.abort('failed')}
+    return route.continue();
+   });
+   try{
+    await ganttCompany.evaluate(id=>gEdit(id),fixture.activity);
+    await ganttCompany.locator('#gaName').fill('Reintento tras perder respuesta y lectura QA');
+    await ganttCompany.locator('#gActivityForm button.dark').click();
+    await ganttCompany.locator('#gaError').filter({hasText:'No se pudo confirmar el guardado'}).waitFor();
+    assert.equal(await ganttCompany.locator('#gaName').inputValue(),'Reintento tras perder respuesta y lectura QA');
+    assert.equal(committedRetry,1);
+    assert(blockedReads>0);
+    await ganttCompany.locator('#gActivityForm #closeTask').click();
+    const retry=ganttCompany.getByRole('button',{name:'Reintentar guardado',exact:true});
+    await retry.click();
+    await ganttCompany.waitForFunction(()=>!G2.busy&&G2.message.startsWith('No se pudo confirmar el guardado'));
+    assert.equal(committedRetry,1,'A second unavailable read still does not write');
+    badConnection=false;
+    await retry.click();
+    await ganttCompany.locator('#gSaveState').filter({hasText:'Guardado confirmado tras recuperar la conexión'}).waitFor();
+    assert.equal(committedRetry,1,'Explicit retry verifies a prior commit but does not write again');
+    assert.deepEqual(await ganttCompany.evaluate(({work,activity})=>[planOf(work).revision,planOf(work).phases.find(row=>row.id===activity).name,G2.draft],fixture),[beforeEdit+2,'Reintento tras perder respuesta y lectura QA',null]);
+   }finally{await ganttCompany.unroute(planReads);await ganttCompany.unroute(saveRoutes)}
+   console.log('PASS Gantt manual retry after both save response and readback fail: subsequent exact verification, one committed write.');
+
+
   }finally{await ganttCompany.close()}
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);

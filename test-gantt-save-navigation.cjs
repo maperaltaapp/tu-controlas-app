@@ -7,7 +7,7 @@ ctx.window=ctx;vm.runInContext(fs.readFileSync(__dirname+'/work-calendar.js','ut
 vm.runInContext(fs.readFileSync(__dirname+'/gantt-overlap-save.js','utf8'),ctx);
 run('savedCommit=gCommit');ctx.addEventListener=()=>{};ctx.document.addEventListener=()=>{};vm.runInContext(fs.readFileSync(__dirname+'/gantt-workbench.js','utf8'),ctx);
 ctx.phase={id:'activity',task_id:'task',name:'Actividad',start:'2026-11-20',end:'2026-11-21',level:1,weight:100,depends_on:[],lag_days:0,observations:[],economic_observations:[],budget:null,activity_status:'pending'};
-const setup=()=>run("sessionEpoch=0;session={access_token:'fixture',user:{id:'owner'}};mode='gantts';G2.work='w1';G2.busy=false;G2.saveToken=null;G2.draft=null;G2.undo=[];G2.message='';G2.error=false;NATIVE_WORKS=[{id:'w1',name:'Obra',execution_state:'execution',start_date:'2026-11-20',end_date:'2026-11-21'}];WORK_PLANS=[{work_id:'w1',revision:1,phases:[structuredClone(phase)]}];OWN_TASKS=[{id:'task',work_id:'w1',title:'Actividad',stage:'Gantt',status:'pending',start_at:'2026-11-20T12:00Z',due_at:'2026-11-21T12:00Z',updated_at:'2026-11-20T12:00Z'}];renderCount=0;readCount=0;gRender=()=>{renderCount++};readAll=async table=>{readCount++;if(table==='elite_work_plans')return [{work_id:'w1',revision:2,phases:[structuredClone(phase)]}];if(table==='elite_tasks')return OWN_TASKS;return NATIVE_WORKS}");
+const setup=()=>run("sessionEpoch=0;session={access_token:'fixture',user:{id:'owner'}};mode='gantts';G2.work='w1';G2.busy=false;G2.saveToken=null;G2.draft=null;G2.unconfirmed.clear();G2.undo=[];G2.message='';G2.error=false;NATIVE_WORKS=[{id:'w1',name:'Obra',execution_state:'execution',start_date:'2026-11-20',end_date:'2026-11-21'}];WORK_PLANS=[{work_id:'w1',revision:1,phases:[structuredClone(phase)]}];OWN_TASKS=[{id:'task',work_id:'w1',title:'Actividad',stage:'Gantt',status:'pending',start_at:'2026-11-20T12:00Z',due_at:'2026-11-21T12:00Z',updated_at:'2026-11-20T12:00Z'}];renderCount=0;readCount=0;gRender=()=>{renderCount++};readAll=async table=>{readCount++;if(table==='elite_work_plans')return [{work_id:'w1',revision:2,phases:[structuredClone(phase)]}];if(table==='elite_tasks')return OWN_TASKS;return NATIVE_WORKS}");
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
 (async()=>{
  // Session ends while the write is in flight: no old reads or state resurrection.
@@ -36,6 +36,41 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
  assert.equal(await run("savedCommit([{...phase,contractor_id:'approved-company'}],{reschedule:false})"),false);
  assert.equal(run('writeCounter'),1);assert.equal(run('planOf("w1").revision'),1);
  assert.equal(run('G2.draft[0].contractor_id'),'approved-company');
+ assert.equal(await run('savedCommit(gRows(),{reschedule:false})'),false);
+ assert.equal(run('writeCounter'),1,'A later retry cannot write over a differing saved company');
+ // Initial readback fails too: a changed draft cannot bypass the pending intent, and later retry only reads a committed save.
+ setup();run(`writeCounter=0;readbackUnavailable=true;remoteRevision=2;
+ eliteRequest=async()=>{writeCounter++;throw new TypeError('Se perdió la respuesta')};
+ readAll=async table=>{
+  if(readbackUnavailable)throw new TypeError('Sin conexión');
+  if(table==='elite_work_plans')return [{work_id:'w1',user_id:'owner',revision:remoteRevision,phases:[structuredClone(phase)]}];
+  if(table==='elite_tasks')return OWN_TASKS.map(row=>({...row,user_id:'owner'}));
+  return NATIVE_WORKS.map(row=>({...row,user_id:'owner'}));
+ };`);
+ assert.equal(await run('savedCommit([phase],{reschedule:false})'),false);
+ assert.equal(run('G2.unconfirmed.size'),1);
+ assert.equal(await run("savedCommit([{...phase,name:'Otro cambio'}],{reschedule:false})"),false);
+ assert.equal(run('writeCounter'),1);
+ assert.equal(await run('savedCommit(gRows(),{reschedule:false})'),false);
+ assert.equal(run('writeCounter'),1);
+ run('readbackUnavailable=false');
+ assert.equal(await run('savedCommit(gRows(),{reschedule:false})'),true);
+ assert.equal(run('writeCounter'),1);
+ assert.equal(run('G2.unconfirmed.size'),0);
+ assert.equal(run('G2.undo.length'),1);
+ // If the original did not commit, exactly one new write follows an explicit retry and verified original revision.
+ setup();run(`writeCounter=0;remoteRevision=1;
+ eliteRequest=async()=>{writeCounter++;if(writeCounter===1)throw new TypeError('Sin conexión');remoteRevision=2;return {}};
+ readAll=async table=>{
+  if(table==='elite_work_plans')return [{work_id:'w1',user_id:'owner',revision:remoteRevision,phases:[structuredClone(phase)]}];
+  if(table==='elite_tasks')return OWN_TASKS.map(row=>({...row,user_id:'owner'}));
+  return NATIVE_WORKS.map(row=>({...row,user_id:'owner'}));
+ };`);
+ assert.equal(await run('savedCommit([phase],{reschedule:false})'),false);
+ assert.equal(run('writeCounter'),1);
+ assert.equal(await run('savedCommit(gRows(),{reschedule:false})'),true);
+ assert.equal(run('writeCounter'),2);
+ assert.equal(run('planOf("w1").revision'),2);
  // A form opened for revision 1 cannot submit its old rows over revision 2.
  setup();run("tcCalendarForWork=()=>({anchor:'2026-11-20',weekdays:[1,2,3,4,5],exceptions:[]});tcDependencyFields=()=>'';CONTRACTORS=[];dialogForm=()=>{};gEdit('activity');WORK_PLANS[0].revision=2;writeCount=0;gCommit=async()=>{writeCount++;return true}");await el('gActivityForm').onsubmit({preventDefault(){}});assert.equal(run('writeCount'),0);assert(el('gaError').textContent.includes('La planificación cambió'));
  // V1 Step 2: existing legacy activities must never spawn linked tasks on a passive save.
