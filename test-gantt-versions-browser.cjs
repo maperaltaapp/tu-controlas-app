@@ -2517,6 +2517,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await historicalPage.unroute(projected);
    await historicalPage.evaluate(()=>openFollowup());
    console.log('PASS aggregate physical history: confirmed 0 and 45 percent without Gantt, costs do not block and planned work stays independent.');
+   await historicalPage.evaluate(()=>openWorkForm());
+   await historicalPage.locator('#workName').fill('Tendencia física sin Gantt QA');
+   await historicalPage.locator('#workSave').click();await historicalPage.locator('#workForm').waitFor({state:'detached'});
+   const {work,finish}=await historicalPage.evaluate(async()=>{
+    const work=NATIVE_WORKS.find(row=>row.name==='Tendencia física sin Gantt QA').id;
+    const today=TCWorkCalendar.day(planningToday()),date=offset=>TCWorkCalendar.date(today+offset);
+    const reports=[[-5,50],[-3,60],[-1,75]];
+    for(const [offset,percent] of reports)await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id:crypto.randomUUID(),work_id:work,report_date:date(offset),notes:'Avance reciente QA',progress_pct:percent,labor:[],machines:[],incidents:[]})});
+    return {work,finish:date(3)};
+   });
+   await historicalPage.evaluate(id=>tcOpenEconomy(id),work);
+   const wholeCurve=historicalPage.locator('.ec-progress');
+   await wholeCurve.getByText('3 mediciones de partes',{exact:false}).waitFor();
+   assert.equal((await wholeCurve.locator('dd').first().innerText()).replace(/\s/g,''),'75%');
+   const actualPath=wholeCurve.locator('path[data-series="recorded"]');
+   assert.match(await actualPath.getAttribute('d'),/ C/);
+   assert.equal(await wholeCurve.locator('path[data-series="cpi"]').getAttribute('stroke-dasharray'),'5 5');
+   assert.equal(await wholeCurve.locator('path[data-series="planned"],circle').count(),0);
+   assert.equal(await historicalPage.locator('.ec-cost path[data-series="cpi"]').count(),0);
+   await wholeCurve.getByText('Fin estimado al 100 %: '+await historicalPage.evaluate(date=>workDateLabel(date),finish),{exact:true}).waitFor();
+   console.log('PASS physical projection without Gantt: 75% measured remains separate from estimated finish. No cost or planned series invented.');
+
 
    const dateAt=i=>new Date(Date.parse('2026-01-01T00:00:00Z')+i*86400000).toISOString().slice(0,10);
    const archive=Array.from({length:124},(_,i)=>({id:'synthetic-'+(i+1),work_id:historical.work_id,user_id:historical.user_id,report_date:dateAt(i),notes:'Jornada ficticia '+(i+1),activities:[]}));
