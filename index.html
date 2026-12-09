@@ -275,7 +275,7 @@ let OWN_TASKS=[],ownLoadError='',taskSource='all',editingTask=null,refreshPromis
 const PUSH_FN=BASE+'/functions/v1/elite-notifications';
 let sessionEpoch=0,authManager=null,SHARED_HOLIDAYS=null;
 function sessionViewEnded(message='Tu sesión caducó. Vuelve a entrar.'){
- session=null;sessionEpoch++;SHARED_HOLIDAYS=null;DATA=[];OWN_TASKS=[];NATIVE_WORKS=[];WORK_PLANS=[];CONTRACTORS=[];WORK_CONTRACTORS=[];CHECKLIST_ITEMS=[];portfolioQuery='';workArchive=false;nativeReady=false;mode='tasks';
+ session=null;sessionEpoch++;SHARED_HOLIDAYS=null;DATA=[];OWN_TASKS=[];NATIVE_WORKS=[];WORK_PLANS=[];CONTRACTORS=[];WORK_CONTRACTORS=[];CHECKLIST_ITEMS=[];portfolioQuery='';workArchive=workReview=false;nativeReady=false;mode='tasks';
  if(typeof G2!=='undefined'){G2.work=null;G2.draft=null;G2.undo=[];G2.busy=false;G2.saveToken=null;G2.selected=null;G2.message='';G2.error=false;}closeTaskDialog();$('content').innerHTML='';$('app').classList.add('hidden');$('login').classList.remove('hidden');$('loginStatus').textContent=message;$('tcHead').hidden=true;$('eliteMenu').hidden=true;window.tcClearOperationalState?.();
 }
 function sessionClient(){return authManager??=TCAuth.create({storage:localStorage,fetch:(...args)=>fetch(...args),base:BASE,key:KEY,getSession:()=>session,setSession:value=>{const changed=session?.user?.id&&value?.user?.id&&session.user.id!==value.user.id;if(changed)sessionViewEnded('La cuenta cambió en otra pestaña.');session=value;if(changed){show();load();}},onExpired:()=>sessionViewEnded(),locks:navigator.locks})}
@@ -396,7 +396,7 @@ async function logoutElite(){const previous=session;localStorage.removeItem(TCAu
 }
 
 // Datos nativos de obras y tareas.
-let NATIVE_WORKS=[],nativeReady=false,workArchive=false,portfolioQuery='',taskPriority='all',taskWork='all',editorChecks=[];
+let NATIVE_WORKS=[],nativeReady=false,workArchive=false,workReview=false,portfolioQuery='',taskPriority='all',taskWork='all',editorChecks=[];
 const FIELD_NAMES={title:'Nombre',description:'Notas',start_at:'Inicio',due_at:'Vencimiento',status:'Estado',completed:'Finalización',priority:'Prioridad',labels:'Etiquetas',checklists:'Checklist',deleted_at:'Archivo',stage:'Etapa',recurrence:'Repetición',remind_minutes:'Antelación del recordatorio',remind_at:'Día y hora del recordatorio',extra_remind_at:'Recordatorios adicionales',name:'Nombre',start_date:'Inicio de obra',end_date:'Fin de obra',archived_at:'Archivo',progress:'Avance',chat_url:'Chat',work_id:'Obra',execution_state:'Estado de obra'};
 const STATUS_NAMES={pending:'Pendiente',doing:'En curso',blocked:'Bloqueada',done:'Finalizada'};
 const PRIORITY_NAMES={low:'Baja',normal:'Normal',high:'Alta',urgent:'Urgente'};
@@ -440,6 +440,8 @@ function workFinalized(work){
  return Number.isFinite(archived)&&archived===finished;
 }
 const workPortfolioGroup=work=>workFinalized(work)?'finished':workState(work);
+function openWorkStatusReview(){workArchive=false;workReview=true;works();}
+function openWorkPortfolio(){workArchive=workReview=false;works();}
 let draggedStateGroup=null;
 function workStateOrderKey(){return session?.user?.id?'tc.workStateOrder.v1.'+session.user.id:null}
 function workStateOrder(){
@@ -481,7 +483,7 @@ function renderWorkCard(w){const cards=w.cards.filter(c=>!c.closed),p=measuredWo
 function renderWorkStateGroups(ws,prices=new Map()){
  const order=workStateOrder(),occupied=new Set(ws.map(workPortfolioGroup)),visible=order.filter(state=>occupied.has(state));
  return [...order,'','finished'].map(state=>{
-  const rows=ws.filter(w=>workPortfolioGroup(w)===state),execution=state==='execution',label=state==='finished'?'Obras finalizadas':WORK_STATES[state]||'Sin clasificar';
+  const rows=ws.filter(w=>workPortfolioGroup(w)===state),execution=state==='execution',label=state==='finished'?'Obras finalizadas':WORK_STATES[state]||'Pendientes de estado';
   if(!Object.hasOwn(WORK_STATES,state)&&!rows.length)return '';
   const index=visible.indexOf(state);
   const moves=Object.hasOwn(WORK_STATES,state)?`<span class="tc-phase-actions"><span class="tc-phase-grip" draggable="true" ondragstart="startStateGroupDrag(event,'${state}')" ondragend="endStateGroupDrag()" title="Arrastrar fase" aria-hidden="true">⠿</span><button type="button" data-state-move="${state}:-1" aria-label="Subir ${esc(label)}" onclick="moveWorkStateGroup('${state}',-1)" ${index<=0?'disabled':''}>↑</button><button type="button" data-state-move="${state}:1" aria-label="Bajar ${esc(label)}" onclick="moveWorkStateGroup('${state}',1)" ${index<0||index===visible.length-1?'disabled':''}>↓</button></span>`:'';
@@ -600,14 +602,17 @@ async function inspectBackupFile(input){
  finally{input.value='';input.disabled=false}
 }
 function controlPanelTabs(advance){
- return `<nav class="tc-panel-tabs" aria-label="Panel de Control"><button type="button" class="${advance?'light':'dark'}" ${advance?'':'aria-current="page"'} onclick="workArchive=false;works()">Obras</button>
+ return `<nav class="tc-panel-tabs" aria-label="Panel de Control"><button type="button" class="${advance?'light':'dark'}" ${advance?'':'aria-current="page"'} onclick="openWorkPortfolio()">Obras</button>
   <button type="button" class="${advance?'dark':'light'}" ${advance?'aria-current="page"':''} id="tcAdvanceTab" onclick="tcOpenEconomy()">Control de Avance</button></nav>`;
 }
 function works(){
  mode='works';selectSection('works');workDetailId=null;$('title').textContent='Panel de Control';
- DATA=nativeBoards(true);const ws=DATA.filter(w=>workArchive?!!w.archived_at&&!workFinalized(w):!w.archived_at||workFinalized(w));
+ DATA=nativeBoards(true);
+ const awaiting=DATA.filter(w=>!w.archived_at&&!workState(w));
+ if(workReview&&!awaiting.length)workReview=false;
+ const ws=workReview?awaiting:DATA.filter(w=>workArchive?!!w.archived_at&&!workFinalized(w):!w.archived_at&&!!workState(w)||workFinalized(w));
  $('content').innerHTML=`<div class="tc-portfolio"><div class="tc-tool-sticky">${controlPanelTabs(false)}
- ${workArchive?'<div class="portfolio-heading"><h2>Obras archivadas anteriormente</h2><button class="light" onclick="workArchive=false;works()">Volver a Obras</button></div>':''}
+ ${workArchive||workReview?`<div class="portfolio-heading"><h2>${workArchive?'Obras archivadas anteriormente':'Asignar estado'}</h2><button class="light" onclick="openWorkPortfolio()">Volver a Obras</button></div>`:awaiting.length?`<div class="portfolio-heading"><button class="light" id="workReviewPending" onclick="openWorkStatusReview()">Revisar obras sin estado (${awaiting.length})</button></div>`:''}
  <div class="task-toolbar portfolio-search"><input type="search" id="portfolioQuery" aria-label="Buscar obra" placeholder="Buscar obra, número o fecha"><button class="dark" onclick="openWorkForm()">+ Obra</button></div>
  </div><div id="portfolioRows"></div><small id="priceState" role="status"></small></div>`;
  const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id;
@@ -928,7 +933,7 @@ async function setWorkFinalized(id,button,guard){
   if(epoch!==sessionEpoch||owner!==session?.user?.id)return;
   NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===id&&row.updated_at===work.updated_at?saved:row);
   DATA=nativeBoards();
-  if(current()){workArchive=false;works();statusMessage(reactivating?'Obra reactivada.':'Obra finalizada.');}
+  if(current()){openWorkPortfolio();statusMessage(reactivating?'Obra reactivada.':'Obra finalizada.');}
  }catch(error){if(current())statusMessage(error.message,true);}
  finally{if(current())button.disabled=false;}
 }
@@ -1474,7 +1479,7 @@ function toolButton([section,label,path],showLabel){
 $('tcNav').innerHTML=tcTools.slice(0,-1).map(tool=>toolButton(tool,true)).join('');
 $('tcHead').innerHTML=tcTools.slice(-1).map(tool=>toolButton(tool,true)).join('');
 
-function openSettings(){if(!session?.access_token||!nativeReady)return;mode='settings';selectSection('settings');workDetailId=null;$('content').innerHTML=`<section class="panel"><h2>Ajustes</h2><h3>Copias de mis datos</h3><div class="tc-settings-actions"><button class="light" id="exportClientData" onclick="exportOwnData()" title="Descargar JSON de datos estructurados propios">Exportar mis datos</button><button class="light" type="button" onclick="document.getElementById('backupCheckInput').click()">Verificar copia</button><input id="backupCheckInput" type="file" accept=".json,application/json" hidden onchange="inspectBackupFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreSimulateInput').click()" title="Comprobar la copia y la cuenta sin modificar datos">Simular recuperación</button><input id="restoreSimulateInput" type="file" accept=".json,application/json" hidden onchange="simulateRestoreFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreApplyInput').click()" title="Recuperar copias V3 o V4 en una cuenta vacía">Recuperar copia</button><input id="restoreApplyInput" type="file" accept=".json,application/json" hidden onchange="restoreOwnDataFile(this)"></div><div id="tcBackupShare"></div>${NATIVE_WORKS.some(w=>w.archived_at&&!workFinalized(w))?'<h3>Historial de obras</h3><button class="light" type="button" onclick="workArchive=true;works()">Obras archivadas anteriormente</button>':''}<h3>Avisos</h3><button class="light" onclick="showNotificationSettings()">Configurar recordatorios</button><button class="light" onclick="tcShowCapacity()">Revisar coincidencias de subcontratas</button><section id="tcBetaVersion" class="tc-beta-version"></section></section>`;const betaHost=$('tcBetaVersion'),epoch=sessionEpoch,owner=session?.user?.id;if(typeof TCBetaStatus!=='undefined')TCBetaStatus.mount(betaHost,{guard:()=>betaHost===$('tcBetaVersion')&&epoch===sessionEpoch&&owner===session?.user?.id});else betaHost.textContent='Datos de versión no disponibles.';}
+function openSettings(){if(!session?.access_token||!nativeReady)return;mode='settings';selectSection('settings');workDetailId=null;$('content').innerHTML=`<section class="panel"><h2>Ajustes</h2><h3>Copias de mis datos</h3><div class="tc-settings-actions"><button class="light" id="exportClientData" onclick="exportOwnData()" title="Descargar JSON de datos estructurados propios">Exportar mis datos</button><button class="light" type="button" onclick="document.getElementById('backupCheckInput').click()">Verificar copia</button><input id="backupCheckInput" type="file" accept=".json,application/json" hidden onchange="inspectBackupFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreSimulateInput').click()" title="Comprobar la copia y la cuenta sin modificar datos">Simular recuperación</button><input id="restoreSimulateInput" type="file" accept=".json,application/json" hidden onchange="simulateRestoreFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreApplyInput').click()" title="Recuperar copias V3 o V4 en una cuenta vacía">Recuperar copia</button><input id="restoreApplyInput" type="file" accept=".json,application/json" hidden onchange="restoreOwnDataFile(this)"></div><div id="tcBackupShare"></div>${NATIVE_WORKS.some(w=>w.archived_at&&!workFinalized(w))?'<h3>Historial de obras</h3><button class="light" type="button" onclick="workReview=false;workArchive=true;works()">Obras archivadas anteriormente</button>':''}<h3>Avisos</h3><button class="light" onclick="showNotificationSettings()">Configurar recordatorios</button><button class="light" onclick="tcShowCapacity()">Revisar coincidencias de subcontratas</button><section id="tcBetaVersion" class="tc-beta-version"></section></section>`;const betaHost=$('tcBetaVersion'),epoch=sessionEpoch,owner=session?.user?.id;if(typeof TCBetaStatus!=='undefined')TCBetaStatus.mount(betaHost,{guard:()=>betaHost===$('tcBetaVersion')&&epoch===sessionEpoch&&owner===session?.user?.id});else betaHost.textContent='Datos de versión no disponibles.';}
 $('tcHead').insertAdjacentHTML('beforeend','<button type="button" data-section="settings" aria-label="Ajustes" title="Ajustes" onclick="openSettings()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h10m6 0h2"/><circle cx="10" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg><span>Ajustes</span></button>');
 
 
@@ -1565,7 +1570,7 @@ function bindHoldActions(){
 bindHoldActions();
 
 function toggleEliteMenu(){const menu=$('eliteMenu');menu.hidden=!menu.hidden;$('eliteBrand').setAttribute('aria-expanded',String(!menu.hidden))}
-function eliteNavigate(section){$('eliteMenu').hidden=true;$('eliteBrand').setAttribute('aria-expanded','false');if(section==='tasks'){taskQuery='';taskPriority=taskWork=taskSource='all';tasks('all')}else if(section==='works'){workArchive=false;mode='works';works()}else if(section==='calendar'){mode='calendar';calendar()}else if(section==='suppliers')openContractorDirectory();else if(section==='contractors'||section==='checklist')openChecklist(null);else if(section==='followup')openFollowup();else if(section==='ai'){mode='tasks';tasks('all')}else openPlanningWorks()}
+function eliteNavigate(section){$('eliteMenu').hidden=true;$('eliteBrand').setAttribute('aria-expanded','false');if(section==='tasks'){taskQuery='';taskPriority=taskWork=taskSource='all';tasks('all')}else if(section==='works')openWorkPortfolio();else if(section==='calendar'){mode='calendar';calendar()}else if(section==='suppliers')openContractorDirectory();else if(section==='contractors'||section==='checklist')openChecklist(null);else if(section==='followup')openFollowup();else if(section==='ai'){mode='tasks';tasks('all')}else openPlanningWorks()}
 const previousSelectSection=selectSection;
 selectSection=function(name){previousSelectSection(name);const labels={tasks:'Mis tareas',works:'Panel de Control',calendar:'Calendario',contractors:'Checklist',checklist:'Checklist',followup:'Partes',gantts:'Gantt'};$('eliteSection').textContent=labels[name]||'';document.querySelectorAll('#eliteMenu button,#tcNav button,#tcHead button,.global-navigation button').forEach(b=>b.setAttribute('aria-current',b.dataset.section===name?'page':'false'))};
 
