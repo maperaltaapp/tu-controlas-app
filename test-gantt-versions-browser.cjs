@@ -141,11 +141,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#gvVersion').inputValue(),protectedView);
   await page.selectOption('#gvKind','updated');
   const workForWeights=await page.evaluate(()=>G2.work);
+  const weightsFixture=await page.evaluate(work=>({day:planningToday(),id:TCGantt.leaves(planOf(work).phases).find(p=>!p.milestone).id,reference:TCGanttVersions.activePlan(planOf(work),planningToday()).reference_version}),workForWeights);
+  assert.equal(weightsFixture.reference,1,'This work has a formal Planificación V1');
+  const weightsForecastRoute=url=>url.pathname.endsWith('/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+workForWeights;
+  await page.route(weightsForecastRoute,route=>route.fulfill({json:[{
+   id:'qa-sheet-after-weights',as_of:weightsFixture.day,created_at:weightsFixture.day+'T08:00:00Z',snapshot_type:'worksheet',
+   worksheet_meta:{actual_cost:0,remaining_cost:1000,totals:{offer:900,initial:950,updated:1000},input:{
+    actual_mode:'manual',includes_indirect:{offer:false,initial:false,updated:false},
+    rows:[{activity_id:weightsFixture.id,offer:900,initial:950,updated:1000}]
+   }}
+  }]}));
   await page.evaluate(work=>tcOpenEconomy(work,'weights'),workForWeights);
   await page.locator('[data-w-index="0"]').fill('20');await page.locator('[data-w-index="0"]').dispatchEvent('change');
   assert((await page.locator('#ecWeightsTotal').innerText()).includes('100,00'));
   await page.click('#ecWeightsSave');await page.waitForFunction(()=>!document.querySelector('#ecWeightsForm'));
   assert.equal(await page.evaluate(work=>TCGantt.leaves(planOf(work).phases).find(p=>!p.milestone).weight,workForWeights),20);
+  await page.locator('#ecEntryToggle').click();
+  assert.equal(await page.locator('.ec-progress .ec-source').first().innerText(),'Planificación V1','The approved reference survives a save in the same open view');
+  await page.locator('#ecParts summary').click();
+  assert.equal((await page.locator('#ecParts tbody tr').first().locator('td').nth(1).innerText()).replace(/\s/g,''),'20%','The economic cutoff must use the same newly saved operating values, not the snapshot at opening');
+  assert.equal(await page.evaluate(work=>JSON.stringify(planOf(work).reference_versions),workForWeights),protectedBefore);
+  await page.unroute(weightsForecastRoute);
   await page.evaluate(work=>openPlanning(work),workForWeights);
   await page.evaluate(id=>gSelectRow(id),created.id);await page.click('[data-g-action=delete]');await page.waitForFunction(id=>!gRows().some(p=>p.id===id),created.id);await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(id=>gRows().some(p=>p.id===id),created.id);assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).task_id,created.id),created.task_id);
   await page.locator('[data-gv-collapse]').first().click();assert(await page.locator('.g-grid-row[hidden]').count()>0);
