@@ -25,20 +25,38 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec("alter table elite_works add column archived_at timestamptz; alter table elite_work_economic_entries alter column work_id type uuid using work_id::uuid; alter table elite_work_economic_entries add column kind text,add column entry_date date;");
   await db.query("insert into elite_works(id,user_id,name) values($1,$2,'A'),($3,$4,'B')",[WA,A,WB,B]);
   await db.exec(fs.readFileSync('client-snapshot-v4.sql','utf8'));
+  await db.exec(fs.readFileSync('client-snapshot-v3.sql','utf8'));
   await db.exec(fs.readFileSync('restore-empty-owner-v4-scoped.sql','utf8')+'\ngrant execute on function public.tc_restore_empty_owner_v4(jsonb) to authenticated;');
   await db.exec(fs.readFileSync('drafts/certificado-acumulado-prototipo.sql','utf8'));
   await db.exec(fs.readFileSync('drafts/certificado-copia-v5-prototipo.sql','utf8'));
-  const R1='aaaa1111-1111-4111-8111-111111111111',R2='aaaa2222-2222-4222-8222-222222222222',RB='bbbb3333-3333-4333-8333-333333333333';
-  await db.query("insert into tc_certification_checkpoints(id,work_id,user_id,cutoff,revision,amount,recorded_at) values($1,$2,$3,'2026-11-24',1,42000,'2026-11-25T10:00:00Z'),($4,$2,$3,'2026-12-01',2,61000,'2026-12-02T10:00:00Z'),($5,$6,$7,'2026-11-24',1,27000,'2026-11-25T10:00:00Z')",[R1,WA,A,R2,RB,WB,B]);
+  await db.exec(fs.readFileSync('drafts/certificado-transicion-prototipo.sql','utf8'));
+  await db.exec(fs.readFileSync('drafts/certificado-escritura-prototipo.sql','utf8'));
   const asA=()=>db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");
   const snapshot=async version=>(await db.query('select public.tc_export_owner_v'+version+'() data')).rows[0].data;
-  await asA();const v4=await snapshot(4),v5=await snapshot(5);
+  await asA();const v4=await snapshot(4);assert.equal((await snapshot(3)).version,3);
+  await db.exec('reset role');
+  await db.query("insert into elite_work_economic_entries(id,work_id,user_id,kind,amount,entry_date) values('legacy-cert',$1,$2,'certified',42000,'2026-11-24')",[WA,A]);
+
+  const R1='aaaa1111-1111-4111-8111-111111111111',R2='aaaa2222-2222-4222-8222-222222222222',RB='bbbb3333-3333-4333-8333-333333333333';
+  await db.query("insert into tc_certification_checkpoints(id,work_id,user_id,cutoff,revision,amount,recorded_at) values($1,$2,$3,'2026-11-24',1,42000,'2026-11-25T10:00:00Z'),($4,$2,$3,'2026-12-01',2,61000,'2026-12-02T10:00:00Z'),($5,$6,$7,'2026-11-24',1,27000,'2026-11-25T10:00:00Z')",[R1,WA,A,R2,RB,WB,B]);
+  await asA();const v5=await snapshot(5);
+  assert.equal((await db.query("select has_table_privilege('authenticated','public.tc_certification_checkpoints','INSERT') allowed")).rows[0].allowed,false);
+  assert.equal((await db.query("select prosecdef from pg_proc where oid='public.tc_record_certification_checkpoint(uuid,date,numeric,uuid,integer)'::regprocedure")).rows[0].prosecdef,false);
+  assert.equal((await db.query("select prosecdef from pg_proc where oid='tc_certification_internal.tc_record_certification_checkpoint(uuid,date,numeric,uuid,integer)'::regprocedure")).rows[0].prosecdef,true);
+
+  for(const old of [3,4])await assert.rejects(snapshot(old),/copia completa/);
+  // Fixture owner grants match the existing editor updates, while the fence preserves its old row.
+  await db.exec('reset role; grant update on elite_works to authenticated; create policy owner_write on elite_works for update to authenticated using(auth.uid()=user_id) with check(auth.uid()=user_id);');
+  await asA();
+  await assert.rejects(db.query("update elite_work_economic_entries set amount=61000 where id='legacy-cert'"),/historial fechado/);
+  assert.equal((await db.query("select amount::float8 amount from elite_work_economic_entries where id='legacy-cert'")).rows[0].amount,42000);
+
   assert.equal(Object.keys(v4.tables).length,23);assert.equal(Object.keys(v5.tables).length,24);
   assert.equal(v5.counts.tc_certification_checkpoints,2);
   assert.deepEqual(v5.tables.tc_certification_checkpoints.map(c=>c.id),[R1,R2]);
   const restore=(version,archive)=>db.query('select public.tc_restore_empty_owner_v'+version+'($1::jsonb) result',[JSON.stringify(archive)]);
   await assert.rejects(restore(5,v5),/ya tiene/);
-  const wipeA=async()=>{await db.exec('reset role');await db.query('delete from elite_works where user_id=$1',[A]);await asA();};
+  const wipeA=async()=>{await db.exec('reset role');await db.query('delete from elite_work_economic_entries where user_id=$1',[A]);await db.query('delete from elite_works where user_id=$1',[A]);await asA();};
   await wipeA();
   const invalid=structuredClone(v5);invalid.tables.tc_certification_checkpoints[1].work_id=WB;
   await assert.rejects(restore(5,invalid),/foreign key constraint/i);
@@ -47,15 +65,49 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   const wrongOwner=structuredClone(v5);wrongOwner.tables.tc_certification_checkpoints[0].user_id=B;
   await assert.rejects(restore(5,wrongOwner),/otro propietario/);
   const found=(await restore(5,v5)).rows[0].result;
-  assert.equal(found.restored,true);assert.equal(found.certification_checkpoints,2);assert.equal(found.tables,24);assert.equal(found.records,3);
+  assert.equal(found.restored,true);assert.equal(found.certification_checkpoints,2);assert.equal(found.tables,24);assert.equal(found.records,4);
   const received=await snapshot(5);
   assert.deepEqual(received.tables,v5.tables,'Every original field, certification ID, date and revision is preserved');
   assert.equal((await db.query("select tc_certified_at_cut($1,'2026-11-24')::float8 amount",[WA])).rows[0].amount,42000);
+  const Cert=require('../certification-editor-draft.js'),{parseHTML}=require('linkedom');
+  const {document}=parseHTML('<main id="cert"></main>'),host=document.querySelector('#cert');
+  let writes=0,drop=true,v5Ready=true,saveObserved=null;
+  async function request(url,options={}){
+   const body=options.body?JSON.parse(options.body):{};
+   if(url.includes('tc_certification_features'))return v5Ready?(await db.query('select tc_certification_features() result')).rows[0].result:null;
+   if(url.includes('tc_certified_at_cut'))return (await db.query('select tc_certified_at_cut($1,$2)::float8 amount',[body.target_work,body.target_cutoff])).rows[0].amount;
+   if(url.includes('tc_record_certification_checkpoint')){
+    writes++;const params=[body.target_work,body.target_cutoff,body.total,body.request_id,body.expected_revision];
+    const value=(await db.query('select tc_record_certification_checkpoint($1,$2,$3,$4,$5) result',params)).rows[0].result;
+    if(drop){drop=false;throw new TypeError('Se perdió la respuesta');}
+    return value;
+   }
+   if(url.includes('tc_certification_checkpoints?'))return (await db.query('select work_id,user_id,revision from tc_certification_checkpoints where work_id=$1 order by revision desc limit 1',[WA])).rows;
+   throw Error('Ruta no esperada en prueba local: '+url);
+  }
+  const opts={request,owner:A,work:WA,today:'2026-12-09',cut:'2026-11-24',guard:()=>host.isConnected,onSaved:value=>{saveObserved=value},newId:()=> 'bbbb4444-4444-4444-8444-444444444444'};
+  await Cert.mount(host,opts);
+  const day=host.querySelector('[data-cert-date]'),amount=host.querySelector('[data-cert-amount]'),button=host.querySelector('[data-cert-save]'),status=host.querySelector('[data-cert-status]');
+  assert.equal(amount.value,'42000');
+  day.value='2026-12-04';day.onchange();
+  for(let i=0;i<50&&button.disabled;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(amount.value,'61000');
+  amount.value='58000';await button.onclick();
+  assert.match(status.textContent,/sin confirmar/i);assert.equal(writes,1);assert(amount.disabled);
+  await button.onclick();
+  assert.equal(writes,2);assert.equal(saveObserved.revision,3);assert.equal(saveObserved.amount,58000);
+  assert.equal((await db.query("select count(*)::int n from tc_certification_checkpoints where work_id=$1",[WA])).rows[0].n,3);
+  assert.equal(await Cert.at(request,WA,'2026-12-01'),61000);
+  assert.equal(await Cert.at(request,WA,'2026-12-04'),58000);
+  v5Ready=false;await Cert.mount(host,opts);
+  assert(host.querySelector('[data-cert-save]').disabled);
+  await host.querySelector('[data-cert-save]').onclick();assert.equal(writes,2,'Without the V5 capability the editor never writes');
+
   await wipeA();
   assert.equal((await restore(4,v4)).rows[0].result.restored,true);
   assert.equal((await snapshot(5)).counts.tc_certification_checkpoints,0,'A genuine previous-format archive remains recoverable');
   await db.exec('reset role');
   assert.equal((await db.query('select amount::float8 amount from tc_certification_checkpoints where id=$1',[RB])).rows[0].amount,27000);
-  console.log('PASS PROTOTIPO: V5 conserva dos certificados exactos y 23 tablas anteriores; V4 compatible, fallo tardío revierte todo y la otra cuenta no cambia.');
+  console.log('PASS PROTOTIPO: V5 conserva dos certificados exactos y 23 tablas anteriores; V4 compatible al recuperar, exportación antigua y edición insegura bloqueadas, fallo tardío revierte todo.');
  }finally{await db.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

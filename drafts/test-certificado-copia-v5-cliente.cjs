@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
-const V5=require('./certificado-copia-v5-cliente.js');
+const V5=require('../certification-backup-v5-draft.js');
 const owner='11111111-1111-4111-8111-111111111111',work='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333';
 const keys=V5.sources.map(([key])=>key),table='tc_certification_checkpoints';
 const data={format:'tu-controlas-structured-export',version:5,owner_id:owner,exported_at:'2026-12-09T08:00:00Z',tables:Object.fromEntries(keys.map(k=>[k,[]])),counts:Object.fromEntries(keys.map(k=>[k,0]))};

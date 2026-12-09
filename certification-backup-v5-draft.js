@@ -1,5 +1,5 @@
 /* Prototipo local de validación de la copia V5. No conectado a la beta. */
-(function(root,factory){const common=typeof module==='object'&&module.exports;const api=factory(root,common?require('../client-backup-v4.js'):root.TCBackupV4);if(common)module.exports=api;else root.TCBackupV5Draft=api;})(typeof window==='undefined'?globalThis:window,function(root,V4){
+(function(root,factory){const common=typeof module==='object'&&module.exports;const api=factory(root,common?require('./client-backup-v4.js'):root.TCBackupV4);if(common)module.exports=api;else root.TCBackupV5Draft=api;})(typeof window==='undefined'?globalThis:window,function(root,V4){
 'use strict';
 const key='tc_certification_checkpoints', MAX_ROWS=120000,MAX_BYTES=60*1024*1024;
 const sources=Object.freeze([...V4.sources,[key,'id']]);
@@ -43,7 +43,8 @@ async function build({userId,read,guard=()=>{}}){
  snapshot.integrity={algorithm:'SHA-256',sha256:await digest(snapshot)};guard();
  const json=JSON.stringify(snapshot);
  if(new TextEncoder().encode(json).byteLength>MAX_BYTES)throw Error('Copia demasiado grande.');
- return {snapshot,json,records:count};
+ const filename='tu-controlas-copia-'+new Date(exported_at).toISOString().replace(/[:.]/g,'-')+'-'+snapshot.integrity.sha256.slice(0,12)+'.json';
+ return {snapshot,json,records:count,filename};
 }
 async function verify(snapshot,userId){
  check(snapshot,userId);
@@ -52,5 +53,5 @@ async function verify(snapshot,userId){
   throw Error('La comprobación de integridad no coincide.');
  return true;
 }
-return {sources,build,check,verify};
+return {sources,build,check,verify,download:(result,config)=>V4.download(result,config)};
 });

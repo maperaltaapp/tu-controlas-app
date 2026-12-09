@@ -2982,6 +2982,95 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS company registration from a Gantt activity preserves the draft and assigns only after explicit save.');
   }finally{await ganttCompany.close()}
 
-  assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
+  const certPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await certPage.addInitScript(()=>{window.TC_CERTIFICATION_DRAFT=true});
+   await certPage.goto('http://127.0.0.1:'+port);
+   await certPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const fixture=await certPage.evaluate(()=>({work:NATIVE_WORKS.find(row=>!row.archived_at).id,owner:session.user.id}));
+   const oldCut='2026-11-24',newCut='2026-12-01',rows=[],lookups=[],writes=[];
+   let available=true,backupFixtures=null,restoredDraft=0;
+   certPage.on('dialog',dialog=>dialog.type()==='prompt'?dialog.accept('RESTAURAR'):dialog.accept());
+   const sheet={id:'certification-cut-prototype',as_of:oldCut,created_at:'2026-11-24T14:00:00Z',snapshot_type:'worksheet',worksheet_meta:{
+    total:null,actual_cost:null,remaining_cost:null,totals:{offer:null,initial:null,updated:null},
+    input:{actual_mode:'manual',manual_actual:null,includes_indirect:{offer:false,initial:false,updated:false},rows:[]}
+   }};
+   await certPage.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
+    const req=route.request(),url=new URL(req.url()),name=url.pathname.split('/').at(-1);
+    if(name==='tc_cost_forecast_snapshots'&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[sheet]});
+    if(name==='tc_certification_features')return route.fulfill({json:available?{certification_checkpoint:1,backup_version:5}:{}});
+    if(name==='tc_export_owner_v5')return route.fulfill({json:backupFixtures});
+    if(name==='tc_restore_empty_owner_v5'){
+     const archive=req.postDataJSON().archive;assert.equal(archive.version,5);
+     assert.deepEqual(archive.tables.tc_certification_checkpoints,rows);restoredDraft++;
+     return route.fulfill({json:{restored:true,records:2,tables:24,owner_id:fixture.owner}});
+    }
+    if(url.searchParams.get('select')==='user_id'&&url.searchParams.get('limit')==='1'&&url.searchParams.get('user_id')==='eq.'+fixture.owner)return route.fulfill({json:[]});
+
+    if(name==='tc_certified_at_cut'){
+     const p=req.postDataJSON();assert.equal(p.target_work,fixture.work);lookups.push(p.target_cutoff);
+     const known=rows.filter(r=>r.cutoff<=p.target_cutoff).sort((a,b)=>b.cutoff.localeCompare(a.cutoff)||b.revision-a.revision);
+     return route.fulfill({json:known[0]?.amount??42000});
+    }
+    if(name==='tc_certification_checkpoints')return route.fulfill({json:rows.slice(-1)});
+    if(name==='tc_record_certification_checkpoint'){
+     const p=req.postDataJSON();writes.push(p);
+     const saved={work_id:fixture.work,user_id:fixture.owner,id:p.request_id,cutoff:p.target_cutoff,amount:p.total,revision:p.expected_revision+1,recorded_at:'2026-12-09T08:00:00Z'};
+     rows.push(saved);return route.fulfill({json:saved});
+    }
+    return route.continue();
+   });
+   const open=()=>certPage.evaluate(work=>tcOpenEconomy(work),fixture.work);
+   const summaryAmount=certPage.locator('.ec-metric').filter({hasText:'Certificado acumulado'}).locator('strong');
+   const editor=async()=>{await certPage.locator('#ecEntryToggle').click();await certPage.locator('#ecContractValues').click();};
+   await open();await summaryAmount.filter({hasText:/42\.000/}).waitFor();assert.equal(lookups.at(-1),oldCut);
+   await editor();
+   const cut=certPage.locator('[data-cert-date]'),amount=certPage.locator('[data-cert-amount]'),save=certPage.locator('[data-cert-save]'),status=certPage.locator('[data-cert-status]');
+   assert.equal(await certPage.locator('[data-cost-kind="certified"]').count(),0,'The old editor is not offered under the draft flag');
+   await certPage.waitForFunction(()=>!document.querySelector('[data-cert-save]').disabled);
+   assert.equal(await cut.inputValue(),oldCut);assert.equal(await amount.inputValue(),'42000');
+   await cut.fill(newCut);await cut.dispatchEvent('change');
+   await certPage.waitForFunction(()=>!document.querySelector('[data-cert-save]').disabled);
+   await amount.fill('61000');await save.click();
+   await status.filter({hasText:'Certificación guardada.'}).waitFor();
+   assert.equal(writes.length,1);assert.equal(writes[0].target_cutoff,newCut);
+   await certPage.locator('#ecEntryToggle').click();
+   await summaryAmount.filter({hasText:/42\.000/}).waitFor();
+   assert.equal(lookups.at(-1),oldCut,'The summary follows the worksheet cut, not the most recently edited date');
+   await editor();await cut.fill(newCut);await cut.dispatchEvent('change');
+   await certPage.waitForFunction(()=>!document.querySelector('[data-cert-save]').disabled);
+   assert.equal(await amount.inputValue(),'61000');
+   available=false;await open();await certPage.getByText('No se pudo consultar la certificación.',{exact:true}).waitFor();
+   assert.equal(await summaryAmount.innerText(),'Sin datos');
+   await editor();await status.filter({hasText:'No se pudo consultar la certificación.'}).waitFor();assert(await save.isDisabled());
+   assert.equal(writes.length,1,'Without the V5 capability, editing is unavailable.');
+   available=true;
+   const sources=require('./certification-backup-v5-draft.js').sources.map(([name])=>name);
+   const tables=Object.fromEntries(sources.map(name=>[name,[]]));
+   tables.elite_works=[{id:fixture.work,user_id:fixture.owner,name:'Copia certificación QA'}];
+   tables.tc_certification_checkpoints=rows;
+   backupFixtures={format:'tu-controlas-structured-export',version:5,owner_id:fixture.owner,exported_at:'2026-12-09T08:00:00Z',tables,counts:Object.fromEntries(sources.map(n=>[n,tables[n].length]))};
+   await certPage.evaluate(()=>{localStorage.setItem(TCAuth.storageKey,JSON.stringify(session));openSettings();});
+   const downloaded=certPage.waitForEvent('download');
+   await certPage.getByRole('button',{name:'Exportar mis datos',exact:true}).click();
+   const download=await downloaded,copy=path.join(dir,download.suggestedFilename());
+   await download.saveAs(copy);const bytes=JSON.parse(fs.readFileSync(copy,'utf8'));
+   assert.equal(bytes.version,5);assert.deepEqual(bytes.tables.tc_certification_checkpoints,rows);
+   const selectFile=async(name,message)=>{
+    const chooser=certPage.waitForEvent('filechooser');
+    await certPage.getByRole('button',{name,exact:true}).click();
+    await (await chooser).setFiles(copy);
+    await certPage.waitForFunction(value=>document.querySelector('#sync')?.textContent.includes(value),message);
+   };
+   await selectFile('Verificar copia','Huella SHA-256 correcta');
+   await selectFile('Simular recuperación','Cuenta sin datos');
+   assert.equal(restoredDraft,0);
+   await selectFile('Recuperar copia','Recuperación confirmada: 2 registros de 24 tablas');
+   assert.equal(restoredDraft,1);
+
+   console.log('PASS certification draft in browser: explicit date, no old editor, correct summary cutoff, and fail closed without V5.');
+  }finally{await certPage.close()}
+
+    assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
