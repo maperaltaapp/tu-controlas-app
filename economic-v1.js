@@ -1006,21 +1006,31 @@ function openWeightsForm(view,plan,entries,forecasts){
  if(!currentLeaves.length){statusMessage('Primero crea las partidas del Gantt.',true);return}
  let weights=base.weights&&base.weights.length===currentLeaves.length?[...base.weights]:[...originalWeights];
  let method=base.source==='manual'?'manual':'cost';
- const costSnapshot=weightLib.derive(current,entries,forecasts,on,false);
+ let costSnapshot=weightLib.derive(current,entries,forecasts,on,false);
+ const economicSources=['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'];
+ if(!economicSources.includes(costSnapshot.source)){
+  const calendar=tcCalendarForWork(view.id);
+  const durationValues=currentLeaves.map(p=>root.TCWorkCalendar.duration(p,calendar));
+  if(durationValues.every(n=>Number.isFinite(n)&&n>=0)&&durationValues.some(n=>n>0)){
+   costSnapshot={source:'duration',weights:weightLib.allocate(durationValues)};
+   if(base.source!=='manual'){weights=[...costSnapshot.weights];method='duration'}
+  }
+ }
+ const automaticAvailable=!!costSnapshot.weights&&[...economicSources,'duration'].includes(costSnapshot.source);
  const formatter=n=>new Intl.NumberFormat('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
- const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td>'+((base.costs||[])[i]===undefined?'—':euro(base.costs[i]))+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Ponderación de '+escape(p.name)+'"></td></tr>').join('');
- const message=base.source==='unavailable'?'Sin ponderación automática':'';
- dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div>'+(message?'<p class="small">'+escape(message)+'</p>':'')+'<div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste previsto</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Recalcular por costes</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
+ const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Ponderación de '+escape(p.name)+'"></td></tr>').join('');
+ const message=!automaticAvailable?'Sin ponderación automática':'';
+ dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div>'+(message?'<p class="small">'+escape(message)+'</p>':'')+'<div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Volver a automático</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
  const form=$('ecWeightsForm');if(!form)return;const inputs=[...form.querySelectorAll('[data-w-index]')];
  const alive=()=>validView(view)&&$('ecWeightsForm')===form&&planOf(view.id).revision===current.revision;
  const messageEl=$('ecWeightsError');
  const render=()=>{
   inputs.forEach((field,i)=>field.value=formatter(weights[i]).replace(',','.'));
   $('ecWeightsTotal').textContent=formatter(weights.reduce((a,b)=>a+b,0))+' %';
-  $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':'Cálculo automático';
-  const unavailable=weights.some(w=>!Number.isFinite(w)||w<0);
+  $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':method==='duration'?'Duración laboral':'Cálculo por costes';
+  const unavailable=weights.some(w=>!Number.isFinite(w)||w<0||w>100)||weights.reduce((n,w)=>n+Math.round(w*100),0)!==10000||method!=='manual'&&!automaticAvailable;
   $('ecWeightsSave').disabled=unavailable;
-  messageEl.textContent=unavailable?'Las ponderaciones deben estar entre 0 y 100 %.':'';
+  messageEl.textContent=unavailable?'Las ponderaciones deben sumar 100 % y estar entre 0 y 100 %.':'';
  };
  inputs.forEach((field,i)=>field.onchange=()=>{
   if(!alive())return;
@@ -1030,18 +1040,17 @@ function openWeightsForm(view,plan,entries,forecasts){
    weights=weightLib.proportionalAdjust(weights,i,requested);method='manual';render();
   }catch(err){messageEl.textContent=err.message;field.value=formatter(weights[i]).replace(',','.')}
  });
- $('ecWeightsReset').disabled=!['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'].includes(costSnapshot.source);
+ $('ecWeightsReset').disabled=!automaticAvailable;
  $('ecWeightsReset').onclick=()=>{
   if(!alive())return;
-  if(!['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'].includes(costSnapshot.source)||!costSnapshot.weights)return;
-  weights=[...costSnapshot.weights];method='cost';render();
+  if(!automaticAvailable)return;
+  weights=[...costSnapshot.weights];method=costSnapshot.source==='duration'?'duration':'cost';render();
  };
  render();
  form.onsubmit=async e=>{
   e.preventDefault();if(!alive()||view.saving)return;
   let next;
   try{
-   if(weights.some(w=>w<=0))throw Error('No se puede guardar una partida ejecutable con ponderación cero en el Gantt actual.');
    next=weightLib.apply(current,currentLeaves,weights,method);
    next=ElitePlanning.derive(next);ElitePlanning.validate(next);
    if((current.phases||[]).some(p=>!p.task_id&&!p.is_group&&!current.phases.some(c=>c.parent_id===p.id))
