@@ -279,7 +279,7 @@ root.tcSheetCell=async(id,key,value,field=null)=>{if(busy)return;const providers
  if(providers&&key==='entry_date'&&row.concept_id){
   if(value===String(row.entry_date||'').slice(0,10))return;
   renderChecklist();
-  editWorkContractor(row.id,null,{draft:{workId:row.work_id,companyId:row.contractor_id,activityId:row.activity_id||'',conceptId:row.concept_id,entry:value,end:String(row.planned_end||'').slice(0,10),quantity:row.planned_quantity??'',notes:row.notes||''}});
+  editWorkContractor(row.id,null,{entryProposal:{value,original:String(row.entry_date||'').slice(0,10)}});
   return;
  }
  busy=true;lockSheet(true);try{if(key==='title'&&!value.trim())throw Error('El elemento necesita nombre.');if(key==='completed_at')await writeRow(row,{completed_at:value?new Date().toISOString():null},false,c);else if(key.startsWith('col_'))await writeRow(row,{cell_values:{...row.cell_values,[key]:String(value)}},providers,c);else if(['title','notes','due_date','entry_date'].includes(key))await writeRow(row,{[key]:value||(['due_date','entry_date'].includes(key)?null:'')},providers,c)}catch(e){

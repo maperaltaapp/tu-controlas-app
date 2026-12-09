@@ -1224,7 +1224,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal((await storedAssignment()).entry_date,'2026-12-05','No assignment write before explicit save');
   await page.locator('#closeTask').click();
   assert.equal(await inlineEntry.inputValue(),'2026-12-05');
+  const deviceEdit=await page.evaluate(({id,updated_at})=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(updated_at),{method:'PATCH',body:JSON.stringify({notes:'Nota guardada desde otro dispositivo QA'})}),assignmentBeforeDate);
+  assert.equal(deviceEdit.length,1);
   await editInline();
+  await page.locator('#controlNotes').waitFor();
+  assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-04','The intended inline date remains in the draft');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Nota guardada desde otro dispositivo QA','Unrelated current fields are not replaced with stale inline data');
   await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
   await page.locator('#controlSave').click();
   await page.locator('#controlRowForm').waitFor({state:'detached'});
@@ -1234,6 +1239,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(movedAssignment.incident_review.availability_count,1);
   assert.equal(Number(movedAssignment.planned_quantity),2.5);
   assert.equal(movedAssignment.planned_end,assignmentBeforeDate.planned_end);
+  assert.equal(movedAssignment.notes,'Nota guardada desde otro dispositivo QA');
   assert.equal(await resourceRow.count(),1);
   await page.setViewportSize({width:1366,height:900});
   await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
@@ -1255,7 +1261,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.screenshot({path:path.join(dir,'empresas-asignadas-390.png')});
   await page.setViewportSize({width:1366,height:900});
 
-  await page.locator('#ecCompanyList').getByRole('button').filter({hasText:'Bomba estacionaria QA'}).click();
+  const editFromControl=page.locator('#ecCompanyList').getByRole('button').filter({hasText:'Bomba estacionaria QA'});
+  const exactEditorRead=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('id')==='eq.'+movedAssignment.id&&url.searchParams.has('user_id');
+  const failExactEditorRead=route=>route.fulfill({status:503,json:{message:'Sin lectura QA'}});
+  await page.route(exactEditorRead,failExactEditorRead);
+  await editFromControl.click();
+  await page.locator('[data-assignment-editor-status]').filter({hasText:'No se pudo consultar la asignación'}).waitFor();
+  assert.equal(await page.locator('#controlRowForm').count(),0,'Do not edit cached data after an unavailable read');
+  await page.unroute(exactEditorRead,failExactEditorRead);
+  await editFromControl.click();
+  await page.locator('#controlRowForm').waitFor();
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Nota guardada desde otro dispositivo QA');
   assert.equal(await page.locator('#controlActivity').isVisible(),false);
   await page.selectOption('#controlConcept','');
   await sameNotice.getByText(/^Incidencias detectadas/).waitFor({timeout:4000});
