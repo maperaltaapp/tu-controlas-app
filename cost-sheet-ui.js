@@ -240,15 +240,24 @@ function importDialog(input,{live,allowNew,apply}){
   if(!Number.isInteger(header)||header< -1||header>=source.length){status.textContent='Revisa la fila de encabezados.';return}
   const names=new Map();for(const row of input.rows){const key=library.key(row.name);names.set(key,names.has(key)?null:row.id)}
   let invalid=0;
-  const sourceNames=new Map();
-  for(const row of source.slice(header+1)){
-   const name=String(row[mapping.name]??'').trim();if(!name||/^(total|subtotal|iva|base imponible|suma)( |$)/.test(library.key(name)))continue;
+  const sourceNames=new Map(),unnamed=[];
+  for(let i=header+1;i<source.length;i++){
+   const row=source[i],name=String(row[mapping.name]??'').trim();
+   if(!name){
+    if(assigned.some(k=>String(row[mapping[k]]??'').trim()!==''))unnamed.push(i+1);
+    continue;
+   }
+   if(/^(total|subtotal|iva|base imponible|suma)( |$)/.test(library.key(name)))continue;
    const values=Object.fromEntries(model.columns.map(k=>[k,mapping[k]<0?null:library.number(row[mapping[k]])]));
    if(assigned.some(k=>String(row[mapping[k]]??'').trim()&&values[k]===null)){invalid++;continue}
    if(assigned.every(k=>values[k]===null))continue;
    const key=library.key(name);
    sourceNames.set(key,(sourceNames.get(key)||0)+1);
    candidates.push({name,key,values,target:''});
+  }
+  if(unnamed.length){
+   status.textContent='Hay importes sin partida en '+(unnamed.length===1?'la fila ':'las filas ')+unnamed.slice(0,8).join(', ')+(unnamed.length>8?' y '+(unnamed.length-8)+' más':'')+'. Completa los nombres en el archivo antes de aplicar.';
+   return;
   }
   if(invalid){status.textContent=(invalid===1?'Hay una fila':'Hay '+invalid+' filas')+' con importes no interpretables. Corrige el archivo o las columnas antes de aplicar.';return}
   if(!candidates.length||candidates.length>200){status.textContent='Se necesitan entre una y 200 partidas interpretables.';return}
