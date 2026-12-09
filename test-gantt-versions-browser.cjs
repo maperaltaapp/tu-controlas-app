@@ -1452,7 +1452,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
   const savedSheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),cutoffWork);
   assert.equal(savedSheet.as_of,'2026-11-26');assert.equal(savedSheet.worksheet_meta.actual_cost,40000);assert.equal(savedSheet.worksheet_meta.totals.updated,105000);assert.equal(savedSheet.worksheet_meta.remaining_cost,65000);assert(savedSheet.created_at);
-  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();
+  const checkGanttCut=async date=>{
+   const before=await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork);
+   await page.evaluate(work=>openPlanning(work),cutoffWork);
+   await page.locator('.gv-reference-menu summary').click();
+   await page.getByText('Coste previsto actualizado · '+date,{exact:true}).waitFor({timeout:8000});
+   await page.locator('#gvCloseCompare').click();
+   await page.locator('#gPrintButton').click();
+   await page.locator('#gpForm > button.light').click();
+   const [economicPrint]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);
+   const bytes=fs.readFileSync(await economicPrint.path(),'latin1');
+   assert(bytes.includes('Costes: '+date),'PDF must identify the same economic date as the Gantt');
+   assert(!bytes.includes('Sin costes vinculados'),'A saved worksheet with updated costs is not an absent estimate');
+   assert(bytes.includes('/Count 1'));
+   await page.locator('#closeTask').click();
+   assert.equal(await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork),before);
+  };
+  await checkGanttCut('2026-11-26');
+  await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+  await page.locator('#ecForecast>summary').click();
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
   assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
   await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
@@ -1514,6 +1532,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal((await page.locator('.ec-cost [data-cost-key="updated"] dd').innerText()).replace(/\s/g,''),'99.000€','Keep the closing amount even without a verified timeline');
   assert.equal(await page.locator('.ec-cost path[data-series="updated"]').count(),0,'Manual aggregate must not fabricate a phased trajectory');
   const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,45000,'Manual checkpoint never duplicates actual ledger expenses');
+  await checkGanttCut('2026-11-24');
+  console.log('PASS Gantt PDF economic cutoff: both saved worksheet revisions match the screen without changing planned dates');
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
