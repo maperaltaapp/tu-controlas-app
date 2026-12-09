@@ -57,12 +57,25 @@ function scheduleFraction(calendar,rows){
   return (datesIndex.get(date)-first)/duration;
  };
 }
+function plannedSchedule(plan,rows,fraction){
+ if(!plan.baseline_at||!rows.length)return ()=>null;
+ // A plotted reference never changes over its dates. Validate coverage and prepare positive rows once.
+ const contributing=[];let totalWeight=0;
+ for(const row of rows){
+  const weight=row.weight;
+  if(!VALID(weight))return ()=>null;
+  totalWeight+=weight;
+  if(weight>0)contributing.push({row,weight});
+ }
+ if(Math.abs(totalWeight-100)>.01)return ()=>null;
+ fraction??=scheduleFraction(plan.baseline_calendar??plan.working_calendar,contributing.map(entry=>entry.row));
+ return date=>{
+  const total=contributing.reduce((n,{row,weight})=>n+weight*fraction(row,date),0);
+  return Number.isFinite(total)?total:null;
+ };
+}
 function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
- if(!plan.baseline_at||!rows.length||!rows.every(r=>VALID(r.weight))||Math.abs(rows.reduce((n,r)=>n+r.weight,0)-100)>.01)return null;
- const contributing=rows.filter(r=>r.weight>0);
- fraction=fraction||scheduleFraction(plan.baseline_calendar??plan.working_calendar,contributing);
- const total=contributing.reduce((n,r)=>n+r.weight*fraction(r,date),0);
- return Number.isFinite(total)?total:null;
+ return plannedSchedule(plan,rows,fraction)(date);
 }
 function curve(plan,asOf){
  const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline];
@@ -74,7 +87,7 @@ function curve(plan,asOf){
   return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
  });
  const from=Math.min(...rows.map(r=>day(r.start)-1),...Array.from(measured,day)),to=Math.max(day(asOf),...rows.map(r=>day(r.end)));
- const fraction=scheduleFraction(plan.baseline_calendar??plan.working_calendar,baseline.filter(r=>r.weight>0)),points=[];
+ const plannedAt=plannedSchedule(plan,baseline),points=[];
  if(to-from<=3660)for(let n=from;n<=to;n++){
   const date=iso(n);
   let m=null;
@@ -87,7 +100,7 @@ function curve(plan,asOf){
    }
    m=summarizeMeasurements(actual,latest);
   }
-  points.push({date,planned:planned(plan,date,fraction,baseline),real:m?.value??null,partial:!!m&&!m.complete});
+  points.push({date,planned:plannedAt(date),real:m?.value??null,partial:!!m&&!m.complete});
  }
  const samples=points.filter(p=>p.real!==null&&!p.partial);
  // Smooth each interior observation towards the local slope, respecting unequal intervals.
@@ -97,7 +110,7 @@ function curve(plan,asOf){
   return {date:p.date,real:(p.real+a.real+(b.real-a.real)*t)/2};
  });
  const estimate=progressTrend(samples,asOf,from);
- if(estimate.projection)for(let n=to+1;n<=day(estimate.projection.to);n++)points.push({date:iso(n),planned:planned(plan,iso(n),fraction,baseline),real:null});
+ if(estimate.projection)for(let n=to+1;n<=day(estimate.projection.to);n++){const date=iso(n);points.push({date,planned:plannedAt(date),real:null});}
  return {points,trend:[...trend,...estimate.trend.slice(1)],projection:estimate.projection};
 }
 // Extrapolate only from three comparable, confirmed readings and a positive pace.
