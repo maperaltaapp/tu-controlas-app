@@ -2520,6 +2520,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await historicalPage.evaluate(()=>openWorkForm());
    await historicalPage.locator('#workName').fill('Tendencia física sin Gantt QA');
    await historicalPage.locator('#workSave').click();await historicalPage.locator('#workForm').waitFor({state:'detached'});
+   await historicalPage.waitForFunction(()=>NATIVE_WORKS.some(row=>row.name==='Tendencia física sin Gantt QA'));
    const {work,finish}=await historicalPage.evaluate(async()=>{
     const work=NATIVE_WORKS.find(row=>row.name==='Tendencia física sin Gantt QA').id;
     const today=TCWorkCalendar.day(planningToday()),date=offset=>TCWorkCalendar.date(today+offset);
