@@ -288,6 +288,15 @@ function resourceOverlaps(rows,{id,work,activity,concept,from,to}={},calendarFor
  }).sort((a,b)=>a.from.localeCompare(b.from)||a.id.localeCompare(b.id));
 }
 root.tcResourceOverlaps=resourceOverlaps;
+function overlapDatesHTML(overlap){
+ const ranges=overlap.calendarKey?JSON.parse(overlap.calendarKey):[[overlap.from,overlap.to]];
+ const time=date=>`<time datetime="${esc(date)}">${esc(workDateLabel(date))}</time>`;
+ const period=([from,to])=>from===to?time(from):time(from)+' → '+time(to);
+ const name=overlap.calendarKey?'Días laborables coincidentes':'Coincidencia por fechas';
+ if(ranges.length<=3)return `<span data-tc-overlap-dates aria-label="${name}">${ranges.map(period).join(' · ')}</span>`;
+ const days=ranges.map(([from,to])=>from===to?1:root.TCWorkCalendar.day(to)-root.TCWorkCalendar.day(from)+1).reduce((a,b)=>a+b,0);
+ return `<details data-tc-overlap-dates><summary>${days} días laborables coincidentes</summary><ul>${ranges.map(range=>'<li>'+period(range)+'</li>').join('')}</ul></details>`;
+}
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||!resource.to||resource.from>resource.to)return [];
  const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_id,activity_name,concept_id,entry_date,planned_end');
@@ -413,7 +422,7 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
     const incidents=rows.length?`<strong>${resolvedOnly?'Antecedentes resueltos':'Incidencias detectadas'} (${rows.length})</strong>${assignmentIncidentList(rows)}`:'';
     const availability=overlaps.length?`<strong>Posible conflicto de disponibilidad</strong><ul>${overlaps.map(row=>{
      const work=NATIVE_WORKS.find(item=>item.id===row.work_id)?.name;
-     return `<li>${esc([work,row.activity_name].filter(Boolean).join(' · '))} · ${workDateLabel(row.from)} → ${workDateLabel(row.to)}</li>`;
+     return `<li>${esc([work,row.activity_name].filter(Boolean).join(' · '))} <div>${overlapDatesHTML(row)}</div></li>`;
     }).join('')}</ul><p class="small">El mismo recurso coincide en estas fechas. Confirma la disponibilidad con la empresa.</p>`:'';
     panel.innerHTML=`${incidents}${availability}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;
    }
