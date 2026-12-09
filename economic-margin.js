@@ -66,7 +66,7 @@ function worksheetInitialBaseline(v0,records,date){
    found.set(item.activity_id,cents);
   }
   if(expected===null||found.size!==ids.size||[...found.values()].reduce((sum,n)=>sum+n,0)!==expected)continue;
-  return {id:r.id+':initial-v0',as_of:r.as_of,total_cost:expected/100,activity_costs:[...found].map(([activity_id,amount])=>({activity_id,amount:amount/100})),cost_includes_indirect:m.input.includes_indirect?.initial??null,_worksheetV0:true};
+  return {id:r.id+':initial-v0',as_of:r.as_of,total_cost:expected/100,forecast_revenue:explicitAmount(m.sale_total),activity_costs:[...found].map(([activity_id,amount])=>({activity_id,amount:amount/100})),cost_includes_indirect:m.input.includes_indirect?.initial??null,_worksheetV0:true};
  }
  return null;
 }

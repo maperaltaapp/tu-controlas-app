@@ -2595,6 +2595,57 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS optional company link from Incidencias: no Gantt required, no write on cancel, drafts preserve report/activity and no implicit incident change.');
   }finally{await incidentPage.close()}
 
+  const costBars=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await costBars.goto('http://127.0.0.1:'+port);
+   await costBars.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const fixture=await costBars.evaluate(()=>{
+    const work=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA').id;
+    const phase={id:'v0-bars-qa',name:'Excavación QA',start:'2026-10-19',end:'2026-12-20',level:1,weight:100,observations:[]};
+    const v0={id:'cost-bars-v0',kind:'planned',title:'V0',version:0,status:'approved',scope:'Inicial',approved_date:'2026-10-19',economic_id:'cost-bars-initial',phases:[phase]};
+    const v1={...v0,id:'cost-bars-v1',title:'V1',version:1,scope:'Ampliado',approved_date:'2026-11-18',economic_id:'cost-bars-revision',phases:[{...phase,end:'2026-12-23'}]};
+    WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat({...planOf(work),work_id:work,phases:v1.phases,reference_versions:[v0,v1]});
+    return {work,phase,v0,v1};
+   });
+   const base={id:fixture.v0.economic_id,snapshot_type:'baseline',as_of:'2026-10-19',total_cost:94000,forecast_revenue:118000,cost_includes_indirect:false,activity_costs:[{activity_id:fixture.phase.id,amount:94000}]};
+   const revision={...base,id:fixture.v1.economic_id,as_of:'2026-11-18',total_cost:113000,forecast_revenue:140000,activity_costs:[{activity_id:fixture.phase.id,amount:113000}]};
+   const sheet={id:'cost-bars-sheet-qa',as_of:'2026-11-26',created_at:'2026-11-26T14:00:00Z',snapshot_type:'worksheet',worksheet_meta:{
+    planning:{reference_id:fixture.v1.id,reference_version:1,reference_scope:fixture.v1.scope},sale_total:140000,actual_cost:40000,remaining_cost:75000,totals:{offer:110000,initial:113000,updated:115000},
+    input:{actual_mode:'manual',includes_indirect:{offer:false,initial:false,updated:false},rows:[{activity_id:fixture.phase.id,offer:110000,initial:113000,updated:115000}]}
+   }};
+   let stored=[base,revision,sheet],writes=0;
+   await costBars.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(request.method()!=='GET')writes++;
+    if(url.pathname.endsWith('/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:stored});
+    if(url.pathname.endsWith('/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[]});
+    await route.continue();
+   });
+   const open=()=>costBars.evaluate(work=>tcOpenEconomy(work),fixture.work);
+   const chart=costBars.locator('.compare-pair');
+   const item=(heading,position)=>chart.locator('section').filter({has:costBars.getByRole('heading',{name:heading,exact:true})}).locator('.compare-bars>div').nth(position);
+   const amount=async (heading,position)=>(await item(heading,position).locator('b').innerText()).replace(/\s/g,'');
+   await open();await chart.waitFor();
+   assert.equal(await amount('Costes',1),'94.000€');
+   assert.equal(await amount('Márgenes',1),'20,3%');
+   assert.equal(await amount('Costes',2),'115.000€');
+   assert.equal(await amount('Márgenes',2),'17,9%');
+   assert.match(await costBars.locator('[data-cost-key="planned"] dd').innerText(),/94\.000/);
+   await costBars.locator('#ecIndirects summary').click();
+   assert.match(await costBars.locator('#ecIndirects .ec-indirect-version').nth(1).innerText(),/Planificación V0/);
+   stored=[{...base,forecast_revenue:null},revision,sheet];
+   await open();await chart.waitFor();
+   assert.equal(await amount('Costes',1),'94.000€');
+   assert.equal(await amount('Márgenes',1),'—');
+   stored=[revision,sheet];
+   await open();await chart.waitFor();
+   assert.equal(await amount('Costes',1),'—');
+   assert.equal(await amount('Márgenes',1),'—');
+   assert.equal(await amount('Costes',2),'115.000€');
+   assert.equal(writes,0,'Rendering different references does not alter registered amounts');
+   console.log('PASS Plan inicial bars use exact V0 cost and its own sale, while an unlinked V1 cannot replace it.');
+  }finally{await costBars.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
