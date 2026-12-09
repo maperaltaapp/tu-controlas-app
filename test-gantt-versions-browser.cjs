@@ -1904,7 +1904,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByText('Revisiones (1)',{exact:true}).waitFor();
   const [beforePlanning]=await savedResource();
   assert.equal(beforePlanning.economic_terms[0].price,40.125);
-  await page.evaluate(work=>tcOpenEconomy(work,'entry'),fourDayWork);
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
   await page.locator('#ecReportCosts').click();
   const historicReportRow=page.locator('.tc-report-cost-row').filter({hasText:/19\/10\/2026/});
   await historicReportRow.getByRole('button',{name:'Valorar',exact:true}).click();
