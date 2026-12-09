@@ -45,6 +45,21 @@ function plannedCost(assignment,activity){
  const pricing=typeof module==='object'&&module.exports?require('./execution-costs.js'):root.TCExecutionCosts;
  try{return pricing.amount(quantity,first.price)}catch{return null}
 }
+function plannedActivityCost(assignments,workId,activity){
+ if(!workId||!activity?.id||activity.milestone)return null;
+ const seen=new Set();let total=0;
+ for(const row of assignments){
+  if(row.work_id!==workId||row.activity_id!==activity.id||row.unlinked_at)continue;
+  if(!row.id)return null;
+  if(seen.has(row.id))continue;
+  seen.add(row.id);
+  const cost=plannedCost(row,activity);
+  if(cost===null)return null;
+  total+=cents(cost);
+  if(total>1e12)return null;
+ }
+ return seen.size?total/100:null;
+}
 function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===assignment.work_id);
  if(!owner||!session?.access_token||!work||work.user_id!==owner||assignment.user_id!==owner||!guard())return;
@@ -108,5 +123,5 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
   }catch(error){if(current())field('tcTermsError').textContent=error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
  };
 }
-return {UNITS,validate,forDate,plannedCost,allocationTotals,open};
+return {UNITS,validate,forDate,plannedCost,plannedActivityCost,allocationTotals,open};
 });

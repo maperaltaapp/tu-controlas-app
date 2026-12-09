@@ -1976,6 +1976,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#closeTask').click();
   console.log('PASS contract continuity: Checklist resource is linked once to Gantt, retaining the original tariff and historic valuation');
 
+  // Two real test assignments use different units; do not show a partial total.
+  const secondResource=await page.evaluate(async({work,activity})=>{
+   const send=(table,body,method='POST',query='')=>eliteRequest('/rest/v1/'+table+query,{method,headers:{Prefer:'return=representation'},body:JSON.stringify(body)});
+   const company=crypto.randomUUID(),concept=crypto.randomUUID(),id=crypto.randomUUID();
+   await send('elite_contractors',{id:company,name:'Topografía QA sin tarifa',kind:'supplier',catalog:[{id:concept,name:'Replanteo QA',kind:'service',unit:'servicio',active:true}]});
+   const [created]=await send('elite_work_contractors',{id,work_id:work,activity_id:activity,contractor_id:company,concept_id:concept,name:'Topografía QA sin tarifa',kind:'supplier',planned_quantity:2});
+   return {id,updated_at:created.updated_at};
+  },{work:fourDayWork,activity:partId});
+  await page.evaluate(async work=>{openPlanning(work);await tcGanttAwaitReferences();await refreshControls()},fourDayWork);
+  await page.evaluate(id=>tcGanttActivityResources(id),partId);
+  await page.locator('[data-gantt-resource="'+secondResource.id+'"]').waitFor();
+  assert.equal(await page.locator('[data-gantt-resource-estimate]').count(),0,'An unpriced resource suppresses the incomplete total');
+  await page.locator('#closeTask').click();
+  await page.evaluate(async row=>{
+   await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:[{id:crypto.randomUUID(),mode:'unit',unit:'servicio',price:125,valid_from:'2026-10-01',reference:'',note:'Tarifa de replanteo QA'}]})});
+   await refreshControls();
+  },secondResource);
+  await page.evaluate(id=>tcGanttActivityResources(id),partId);
+  const activityCost=page.locator('[data-gantt-resource-estimate]');
+  assert.match(await activityCost.innerText({timeout:5000}),/731,50\s*€/);
+  assert.equal(await page.locator('[data-gantt-resource]').count(),2);
+  assert.deepEqual(await costHistory(),frozenCosts,'A total based on estimates creates no actual cost');
+  await page.locator('#closeTask').click();
+  console.log('PASS unit-resource activity total: hours plus service, no incomplete amount and no ledger writes');
+
   // Use a named calendar from another work without copying its anchor or modifying the source.
   const createCalendarWork=async (name,start)=>{
    await page.evaluate(()=>openWorkForm());

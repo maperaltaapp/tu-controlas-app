@@ -19,6 +19,11 @@ assert.equal(T.plannedCost({...planned,concept_unit:'m²',planned_quantity:20,ec
 assert.equal(T.plannedCost({...planned,concept_unit:'jornal',planned_quantity:3,economic_terms:[{...one,unit:'jornal',price:110}]}),330);
 assert.equal(T.plannedCost({...planned,planned_end:null,entry_date:null,activity_id:'leaf'},{id:'leaf',start:'2026-11-06',end:'2026-11-09'}),100.31);
 assert.equal(T.plannedCost({...planned,planned_end:'2026-11-31'}),null);
+const part={id:'leaf',start:'2026-11-06',end:'2026-11-09'},linked={...planned,id:'linked',work_id:WA,activity_id:part.id},secondResource={...linked,id:'second',concept_id:'other',concept_unit:'jornal',planned_quantity:3,economic_terms:[{...one,unit:'jornal',price:110}]};
+assert.equal(T.plannedActivityCost([linked,linked,secondResource,{...secondResource,work_id:WB},{...linked,id:'general',activity_id:null},{...linked,id:'old',unlinked_at:'2026-11-09T12:00Z'}],WA,part),430.31);
+assert.equal(T.plannedActivityCost([linked,{...secondResource,economic_terms:[]}],WA,part),null,'No incomplete total');
+assert.equal(T.plannedActivityCost([{...linked,economic_terms:[{...one,price:0}]}],WA,part),0);
+assert.equal(T.plannedActivityCost([],WA,part),null);
 (async()=>{const db=new PGlite();try{
 await db.exec(`create role anon;create role authenticated;create schema auth;create schema elite_private;create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;
 create table public.elite_works(id uuid primary key,user_id uuid not null,archived_at timestamptz);
