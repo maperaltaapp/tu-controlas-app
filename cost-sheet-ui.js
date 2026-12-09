@@ -15,10 +15,21 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
   const after=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
   if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Los datos cambiaron durante la carga. Vuelve a cargar.');
   const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),busy:false,contractCut:null};
+  const eligibleUnits=a=>a.activity_id&&a.economic_terms?.some(t=>t.mode==='unit');
+  const currentBalances=async(asOf,checkAssignments=false)=>{
+   const hasUnits=assignments.some(eligibleUnits);
+   const scoped=async table=>{
+    const rows=await readAll(table,'work_id=eq.'+encodeURIComponent(workId));
+    if(rows.some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('No se pudieron verificar los datos de esta obra.');
+    return rows;
+   };
+   const [reports,fresh]=hasUnits?await Promise.all([scoped('elite_daily_reports'),checkAssignments?scoped('elite_work_contractors'):assignments]):[[],assignments];
+   return model.contractBalances({assignments:fresh,entries,rows:state.input.rows,date:asOf,activities:plan.phases,reports});
+  };
   render();
   function render(){
    if(!live())return;
-   host.innerHTML=`<form class="ec-cost-sheet" novalidate><fieldset class="ec-sheet-fields"><legend class="sr-only">Planilla de costes directos</legend><div class="ec-sheet-top"><label>Fecha de corte<input data-sheet-date type="date" min="1900-01-01" max="${esc(date)}" value="${esc(state.date)}" required></label><div><span class="ec-sheet-label">Precio de venta</span><strong data-sheet-sale></strong></div></div><div class="ec-sheet-tools"><button type="button" class="light" data-sheet-import>Importar Excel/PDF</button>${assignments.some(a=>a.economic_terms?.some(t=>t.activity_allocations?.length))?'<button type="button" class="light" data-sheet-contracts>Revisar contratos</button>':''}${model.leaves(plan.phases).length?'':'<button type="button" class="light" data-sheet-add>+ Partida</button>'}</div><div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Partida</span></th>${model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')}</tr></thead><tbody>${state.input.rows.map((r,i)=>`<tr><th scope="row">${r.activity_id?esc(r.name):`<input data-sheet-name="${i}" aria-label="Nombre de partida ${i+1}" maxlength="500" value="${esc(r.name)}">${state.input.rows.length>1?`<button type="button" class="ec-sheet-remove" data-sheet-remove="${i}">Quitar</button>`:''}`}</th>${model.columns.map(k=>`<td><input data-sheet-row="${i}" data-sheet-column="${k}" type="text" inputmode="decimal" aria-label="${labels[k]} · ${esc(r.name)}" value="${r[k]===null?'':esc(r[k])}" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr><th>Total</th>${model.columns.map(k=>'<td data-sheet-total="'+k+'"></td>').join('')}</tr></tfoot></table></div><div class="ec-sheet-actual"><label>Coste real acumulado<select data-sheet-mode><option value="records"${state.input.actual_mode==='records'?' selected':''}>De los registros al corte</option><option value="manual"${state.input.actual_mode==='manual'?' selected':''}>Acumulado manual al corte</option></select></label><label>Real acumulado (€)<input data-sheet-actual type="text" inputmode="decimal" autocomplete="off"></label><div><span class="ec-sheet-label">Pendiente estimado</span><strong data-sheet-remaining></strong></div></div>${prepared.warnings.length?'<p class="small">'+prepared.warnings.map(esc).join(' ')+'</p>':''}<p class="status err" data-sheet-status role="status" aria-live="polite"></p><button class="dark" data-sheet-save type="submit">Guardar</button></fieldset></form><details class="ec-sheet-history"><summary>Historial de costes</summary>${historyHTML(records)}</details>`;
+   host.innerHTML=`<form class="ec-cost-sheet" novalidate><fieldset class="ec-sheet-fields"><legend class="sr-only">Planilla de costes directos</legend><div class="ec-sheet-top"><label>Fecha de corte<input data-sheet-date type="date" min="1900-01-01" max="${esc(date)}" value="${esc(state.date)}" required></label><div><span class="ec-sheet-label">Precio de venta</span><strong data-sheet-sale></strong></div></div><div class="ec-sheet-tools"><button type="button" class="light" data-sheet-import>Importar Excel/PDF</button>${assignments.some(a=>eligibleUnits(a)||a.economic_terms?.some(t=>t.activity_allocations?.length))?'<button type="button" class="light" data-sheet-contracts>Revisar contratos</button>':''}${model.leaves(plan.phases).length?'':'<button type="button" class="light" data-sheet-add>+ Partida</button>'}</div><div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Partida</span></th>${model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')}</tr></thead><tbody>${state.input.rows.map((r,i)=>`<tr><th scope="row">${r.activity_id?esc(r.name):`<input data-sheet-name="${i}" aria-label="Nombre de partida ${i+1}" maxlength="500" value="${esc(r.name)}">${state.input.rows.length>1?`<button type="button" class="ec-sheet-remove" data-sheet-remove="${i}">Quitar</button>`:''}`}</th>${model.columns.map(k=>`<td><input data-sheet-row="${i}" data-sheet-column="${k}" type="text" inputmode="decimal" aria-label="${labels[k]} · ${esc(r.name)}" value="${r[k]===null?'':esc(r[k])}" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr><th>Total</th>${model.columns.map(k=>'<td data-sheet-total="'+k+'"></td>').join('')}</tr></tfoot></table></div><div class="ec-sheet-actual"><label>Coste real acumulado<select data-sheet-mode><option value="records"${state.input.actual_mode==='records'?' selected':''}>De los registros al corte</option><option value="manual"${state.input.actual_mode==='manual'?' selected':''}>Acumulado manual al corte</option></select></label><label>Real acumulado (€)<input data-sheet-actual type="text" inputmode="decimal" autocomplete="off"></label><div><span class="ec-sheet-label">Pendiente estimado</span><strong data-sheet-remaining></strong></div></div>${prepared.warnings.length?'<p class="small">'+prepared.warnings.map(esc).join(' ')+'</p>':''}<p class="status err" data-sheet-status role="status" aria-live="polite"></p><button class="dark" data-sheet-save type="submit">Guardar</button></fieldset></form><details class="ec-sheet-history"><summary>Historial de costes</summary>${historyHTML(records)}</details>`;
    const form=host.querySelector('form'),find=s=>form.querySelector(s);
    const dirty=()=>{state.operation=crypto.randomUUID();onDirty()};
    form.querySelectorAll('[data-sheet-row]').forEach(input=>input.oninput=()=>{dirty();state.input.rows[+input.dataset.sheetRow][input.dataset.sheetColumn]=input.value.trim().replace(',','.');recalculate()});
@@ -29,14 +40,22 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
    find('[data-sheet-mode]').onchange=event=>{dirty();state.input.actual_mode=event.target.value;state.input.manual_actual=null;syncActual();recalculate()};
    find('[data-sheet-actual]').oninput=event=>{dirty();state.input.manual_actual=event.target.value.trim().replace(',','.');recalculate()};
    find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){state.input=input;dirty();render()}}})};
-   if(find('[data-sheet-contracts]'))find('[data-sheet-contracts]').onclick=()=>{
+   if(find('[data-sheet-contracts]'))find('[data-sheet-contracts]').onclick=async()=>{
     if(!live()||state.busy)return;
-    if(state.date!==date||state.input.actual_mode!=='records'){find('[data-sheet-status]').textContent='Usa el corte de hoy y el real de los registros.';return}
-    const balances=model.contractBalances({assignments,entries,rows:state.input.rows,date:state.date});
-    if(!balances.length){find('[data-sheet-status]').textContent='No hay reparto vigente en las partidas de este corte.';return}
-    contractDialog(balances,state.input,{live,apply:input=>{
-     if(live()&&!state.busy){state.input=input;state.contractCut=state.date;dirty();render()}
-    }});
+    const status=find('[data-sheet-status]'),request=state.operation,button=find('[data-sheet-contracts]');
+    if(state.date!==date||state.input.actual_mode!=='records'){status.textContent='Usa el corte de hoy y el real de los registros.';return}
+    button.disabled=true;
+    try{
+     const balances=await currentBalances(state.date);
+     if(!live()||!form.isConnected||request!==state.operation||state.busy)return;
+     if(!balances.length){status.textContent='No hay contratos aplicables a las partidas de este corte.';return}
+     contractDialog(balances,state.input,{live,apply:input=>{
+      if(live()&&!state.busy&&request===state.operation){
+       state.input=input;state.contractCut=state.date;state.contractBalances=JSON.stringify(balances);dirty();render();
+      }
+     }});
+    }catch(error){if(live()&&form.isConnected)status.textContent=error.message}
+    finally{button.disabled=false}
    };
    form.onsubmit=save;syncActual();recalculate();bindHistory(host,records);
    function syncActual(){const el=find('[data-sheet-actual]');el.readOnly=state.input.actual_mode==='records';el.value=state.input.actual_mode==='manual'?(state.input.manual_actual??''):''}
@@ -53,6 +72,10 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
     }catch(e){find('[data-sheet-status]').textContent=e.message;return}
     state.busy=true;onBusy(true);find('fieldset').disabled=true;find('[data-sheet-status]').textContent='Guardando…';
     try{
+     if(state.contractBalances&&assignments.some(eligibleUnits)){
+      const fresh=await currentBalances(state.date,true);if(!live())return;
+      if(JSON.stringify(fresh)!==state.contractBalances)throw Error('Cambiaron los partes o los contratos. Revisa la propuesta antes de guardar.');
+     }
      const saved=await rpc('tc_save_cost_sheet',{operation_id:state.operation,target_work:workId,cutoff:state.date,expected_context:state.context,sheet_input:input});if(!live())return;
      if(!saved||saved.id!==state.operation||saved.work_id!==workId||saved.user_id!==owner||saved.as_of!==state.date||JSON.stringify(saved.worksheet_meta?.input)!==JSON.stringify(input)){
       // jsonb key order differs from JavaScript; compare the canonical shape below.

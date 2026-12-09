@@ -60,3 +60,28 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.equal(sheet.contractBalances({assignments,entries,rows,date:'2026-07-02'})[0]?.pending,1000);
  assert.equal(sheet.contractBalances({assignments,entries,rows,date:'2026-07-03'}).length,0);
 }
+
+{
+ const date='2026-12-07',day='2026-12-05',stamp='2026-12-05T10:00:00Z',rows=[{activity_id:'a',name:'A',offer:800,initial:900,updated:123}];
+ const rate={id:'rate-1',mode:'unit',unit:'h',price:10,valid_from:'2026-12-01'};
+ const a={id:'x',activity_id:'a',contractor_id:'co',concept_id:'res',concept_unit:'h',planned_quantity:100,entry_date:'2026-12-01',planned_end:'2026-12-31',economic_terms:[rate]};
+ const report={id:'r',report_date:day,updated_at:stamp,activities:[{activity_id:'a',contractor_id:'co',concept_id:'res',concept_unit:'h',actual_quantity:40}]};
+ const valuation={id:'v',entry_date:day,kind:'accrual',activity_id:'a',amount:400,valuation:{input:{report_id:'r',terms_id:'rate-1',expected_report:stamp,assignment_id:'x',activity_key:['g','a','co','res'],void:false,covered:false},snapshot:{quantity:40,unit:'h',price:10}}};
+ const args={assignments:[a],entries:[valuation],rows,date,reports:[report]},get=(patch={})=>sheet.contractBalances({...args,...patch})[0];
+ assert.deepEqual(get(),{id:'a',name:'A',actual:400,pending:600});
+ assert.deepEqual(sheet.withContractBalances({rows,actual_mode:'records'},[get()],{a:'25'}).rows[0],{...rows[0],updated:1025});
+ const invoice={id:'i',kind:'actual',activity_id:'a',amount:400,entry_date:day},covered={...valuation,valuation:{...valuation.valuation,input:{...valuation.valuation.input,covered:true,covered_by:'i'}}};
+ assert.deepEqual(get({entries:[invoice,covered]}),get(),'An exact confirmed invoice counts once');
+ for(const patch of [
+  {entries:[]},{entries:[covered]},{entries:[{...invoice,amount:300},covered]},
+  {entries:[invoice,valuation]},
+  {reports:[{...report,updated_at:'2026-12-05T11:00:00Z'}]},
+  {reports:[report,{...report,id:'unvalued'}]},
+  {reports:[{...report,activities:[{...report.activities[0],actual_quantity:40.001}]}]},
+  {assignments:[{...a,planned_quantity:39}]},
+  {assignments:[{...a,unlinked_at:date}]},
+  {assignments:[{...a,economic_terms:[rate,{...rate,id:'future',valid_from:'2026-12-18',price:11}]}]},
+ ])assert.equal(get(patch)?.pending,null,'An ambiguous unit commitment does not become an amount');
+ assert.equal(get({reports:[report,{...report,id:'future',report_date:'2026-12-08'}]}).pending,600);
+ console.log('PASS: unit balance needs exact valued quantities, period and rate; exact invoice counts once');
+}

@@ -20,9 +20,40 @@ function calculation(input,entries,date){
  if(actual!==null&&amounts.updated!==null&&amounts.updated<actual)throw Error('El plan actualizado no puede ser menor que el coste real acumulado.');
  return {totals:amounts,actual_cost:actual,remaining_cost:actual===null||amounts.updated===null?null:(cents(amounts.updated)-cents(actual))/100,sale_total:sale(entries,date)};
 }
+// A unit allowance is not consumed by physical progress or by an unvalued report.
+function unitRemaining(a,activity,date,reportGroups,active,execution,terms,past,covered){
+ const plan=terms.unitPlan(a,activity);
+ if(!plan||date<plan.from||date>plan.to)return null;
+ const relevant=active.filter(e=>e.valuation.input.assignment_id===a.id);
+ const groups=reportGroups.filter(({group})=>group.key[2]===a.contractor_id&&group.key[3]===a.concept_id&&(group.key[0]==='m'||group.key[1]===a.activity_id));
+ // A fallback name, missing valuation, changed report or ambiguous assignment prevents proposing a balance.
+ if(!groups.length||groups.length!==relevant.length)return null;
+ const matched=new Set();let consumed=0;
+ for(const {report,group} of groups){
+  if(group.key[0]!=='g'||group.unit!==plan.unit||group.quantity===null||report.report_date<plan.from)return null;
+  const valuations=relevant.filter(e=>e.valuation.input.report_id===report.id&&JSON.stringify(e.valuation.input.activity_key)===JSON.stringify(group.key));
+  if(valuations.length!==1)return null;
+  const e=valuations[0],{input,snapshot}=e.valuation;
+  const expected=execution.rateFor(a.economic_terms,report.report_date);
+  if(matched.has(e.id)||e.activity_id!==a.activity_id||e.entry_date!==report.report_date||!Number.isFinite(Date.parse(input.expected_report))||Date.parse(input.expected_report)!==Date.parse(report.updated_at)||!expected?.id||expected.id!==input.terms_id||(snapshot?.mode??'unit')!=='unit'||snapshot?.unit!==plan.unit||Number(snapshot.price)!==plan.price||Number(snapshot.quantity)!==group.quantity||![true,false].includes(input.covered))return null;
+  if(input.covered){
+   const invoice=past.find(row=>row.kind==='actual'&&row.id===input.covered_by&&row.activity_id===a.activity_id);
+   if(!invoice||cents(invoice.amount)!==covered.get(invoice.id))return null;
+  }
+  matched.add(e.id);consumed+=Math.round(group.quantity*1000);
+ }
+ try{
+  execution.amount(plan.quantity,plan.price);
+  const remaining=Math.round(plan.quantity*1000)-consumed;
+  return remaining<0?null:cents(execution.amount(remaining/1000,plan.price));
+ }catch{return null}
+}
 // Build a pending commitment from each approved split at this cut, never from budget or activity progress.
-function contractBalances({assignments=[],entries=[],rows=[],date}){
+function contractBalances({assignments=[],entries=[],rows=[],date,activities=[],reports=[]}){
  const execution=typeof module==='object'&&module.exports?require('./execution-costs.js'):window.TCExecutionCosts;
+ const terms=typeof module==='object'&&module.exports?require('./company-contract-terms.js'):window.TCCompanyTerms;
+ const phases=new Map(activities.map(a=>[a.id,a]));
+ const reportGroups=reports.filter(r=>r.report_date<=date).flatMap(report=>execution.groups(report).map(group=>({report,group})));
  const rowIds=new Set(rows.map(r=>r.activity_id).filter(Boolean));
  const past=entries.filter(e=>e.entry_date<=date),replaced=new Set(past.filter(e=>e.kind==='accrual').map(e=>e.valuation?.input?.previous_id).filter(Boolean));
  const active=past.filter(e=>e.kind==='accrual'&&!replaced.has(e.id)&&e.valuation?.input?.void===false);
@@ -37,8 +68,17 @@ function contractBalances({assignments=[],entries=[],rows=[],date}){
  for(const a of assignments){
   if(selected.has(a.id)||!execution.assignmentActiveOn(a,date))continue;
   selected.add(a.id);
-  const t=(a.economic_terms||[]).filter(t=>t.valid_from<=date).sort((a,b)=>a.valid_from.localeCompare(b.valid_from)).at(-1);
-  if(t?.mode!=='fixed'||!t.activity_allocations?.length)continue;
+  const t=execution.rateFor(a.economic_terms,date);
+  if(t?.mode==='unit'&&rowIds.has(a.activity_id)){
+   const id=a.activity_id,n=unitRemaining(a,phases.get(id),date,reportGroups,active,execution,terms,past,covered);
+   if(n===null||past.some(e=>e.kind==='actual'&&(e.activity_id==null||e.activity_id===id)&&(cents(e.amount)||0)>(covered.get(e.id)||0)))reviews.add(id);
+   else credit(pending,id,n);
+   continue;
+  }
+  if(t?.mode!=='fixed'||!t.activity_allocations?.length){
+   if(rowIds.has(a.activity_id)&&a.concept_id&&a.economic_terms?.length)reviews.add(a.activity_id);
+   continue;
+  }
   const allocations=new Map(t.activity_allocations.map(r=>[r.activity_id,cents(r.amount)]));
   const settled=active.filter(e=>e.valuation.input.assignment_id===a.id&&e.valuation.snapshot?.mode==='fixed');
   const historic=settled.some(e=>!allocations.has(e.activity_id));

@@ -109,4 +109,62 @@ async function checkFixedContract(reconciled){
   console.log(reconciled?'PASS: reconciled invoice counted once; 40,000 € actual + 65,000 € remaining = 105,000 € forecast':'PASS: save and reload of 20,000 € split, no accrual from splitting, overflow protection, screenshots '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 }
-(async()=>{await checkFixedContract(false);await checkFixedContract(true)})().catch(err=>{console.error(err);process.exit(1)});
+async function checkUnitContract(){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tc-unit-browser-')),port=4225,WORK='33333333-3333-4333-8333-333333333333';
+ assert.equal(spawnSync(process.execPath,['qa-gantt-prepare.cjs'],{encoding:'utf8'}).status,0);
+ const server=spawn(process.execPath,['qa-gantt-server.cjs'],{env:{...process.env,PORT:String(port),TC_GANTT_FIXED_SPLIT_LOCAL:'1',TC_GANTT_QA_DATA:path.join(dir,'data')}});let stderr='',browser;server.stderr.on('data',d=>stderr+=d);
+ try{
+  await new Promise((ok,no)=>{const t=setTimeout(()=>no(Error(stderr)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(t);ok()}});server.on('exit',code=>no(Error(code+': '+stderr)))});
+  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'chromium',args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
+  const page=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  const faults=[];page.on('pageerror',e=>faults.push(String(e)));
+  await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);
+  const a=await page.evaluate(async work=>{
+   const assignment=(await readAll('elite_work_contractors','work_id=eq.'+work)).find(r=>r.name==='Contrata reparto QA'),plan=planOf(work);
+   const p=plan.phases.find(row=>!row.is_group&&!row.milestone);
+   const day=offset=>new Date(Date.parse(planningToday()+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
+   await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+assignment.id+'&updated_at=eq.'+encodeURIComponent(assignment.updated_at),{method:'PATCH',body:JSON.stringify({activity_id:p.id,planned_quantity:100,entry_date:day(-3),planned_end:day(4),economic_terms:[{id:crypto.randomUUID(),mode:'unit',unit:'servicio',price:10,valid_from:day(-3),reference:'',note:'Tarifa QA'}]})});
+   const add=async report_day=>eliteRequest('/rest/v1/rpc/elite_save_daily_activities',{method:'POST',body:JSON.stringify({target_report:crypto.randomUUID(),target_work:work,report_day,expected_updated_at:null,expected_plan_revision:(await readAll('elite_work_plans','work_id=eq.'+work))[0].revision,new_activities:[{activity_id:p.id,activity_name:p.name,contractor_id:assignment.contractor_id,concept_id:assignment.concept_id,progress_pct:0,observations:'QA',workers:0,machines:0,actual_quantity:40}]})});
+   await add(day(-2));
+   window.addUnvaluedForTest=()=>add(day(-1));
+   tcOpenEconomy(work,'entry');
+   return p.id;
+  },WORK);
+  await page.locator('#ecDirects').click();await page.locator('[data-sheet-contracts]').click();
+  const forecast=page.locator('#tcCostSplitDraft');
+  await forecast.getByText('Por conciliar',{exact:true}).waitFor();
+  assert.equal(await forecast.getByRole('button',{name:'Aplicar al borrador',exact:true}).isEnabled(),false);
+  await forecast.getByRole('button',{name:'Volver',exact:true}).click();
+  await page.locator('#ecEntryBack').click();
+  await page.locator('#ecReportCosts').click();await page.getByRole('button',{name:'Valorar',exact:true}).click();
+  await page.selectOption('#costValueCovered','false');await page.click('#costValueSave');
+  await page.getByRole('button',{name:'Revisar valoración',exact:true}).waitFor();
+  await page.locator('#taskDialog #closeTask').click();await page.locator('#ecDirects').click();
+  await page.locator('[data-sheet-contracts]').click();
+  assert.match(await forecast.locator('dl').innerText(),/400\s*€/);
+  assert.match(await forecast.locator('dl').innerText(),/600\s*€/);
+  await forecast.locator('[data-contract-extra]').fill('25');
+  await forecast.getByRole('button',{name:'Aplicar al borrador',exact:true}).click();
+  const updated=page.getByRole('textbox',{name:/Plan actualizado · /}).first();
+  assert.equal(await updated.inputValue(),'1025');
+  for(const col of ['offer','initial','updated'])await page.locator('[data-sheet-column="'+col+'"]').evaluateAll(els=>els.filter(e=>!e.value).forEach(e=>{e.value='0';e.dispatchEvent(new Event('input',{bubbles:true}))}));
+  const persisted=()=>page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet'),WORK);
+  assert.equal((await persisted()).length,0);
+  await page.locator('[data-sheet-save]').click();
+  await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  const [worksheet]=await persisted();
+  assert.equal(worksheet.worksheet_meta.input.rows.find(r=>r.activity_id===a).updated,1025);
+  assert.equal(worksheet.worksheet_meta.actual_cost,400);
+  assert.equal(worksheet.worksheet_meta.remaining_cost,625);
+  await page.locator('.ec-cost-sheet').waitFor();await page.locator('[data-sheet-contracts]').click();
+  await forecast.locator('[data-contract-extra]').fill('50');
+  await forecast.getByRole('button',{name:'Aplicar al borrador',exact:true}).click();
+  await page.evaluate(()=>window.addUnvaluedForTest());
+  await page.locator('[data-sheet-save]').click();
+  await page.getByText('Cambiaron los partes o los contratos. Revisa la propuesta antes de guardar.',{exact:true}).waitFor();
+  assert.equal((await persisted()).length,1);
+  assert.deepEqual(faults,[]);
+  console.log('PASS: unit forecast persists 400 actual + 600 commitment + 25 other, rejects an unvalued or newer report');
+ }finally{if(browser)await browser.close();server.kill()}
+}
+(async()=>{await checkFixedContract(false);await checkFixedContract(true);await checkUnitContract()})().catch(err=>{console.error(err);process.exit(1)});
