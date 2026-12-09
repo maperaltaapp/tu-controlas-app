@@ -2329,7 +2329,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert(await historicalPage.locator('[data-ec-costs-loading]').isVisible(),'Economic ledger must not block measured physical history');
    }finally{releaseLedger();await historicalPage.unroute(ledger)}
    await historicalPage.evaluate(()=>window.qaHistoryAdvance);
-   await historicalPage.evaluate(()=>tcOpenEconomy(NATIVE_WORKS.find(w=>w.name==='Obra de prueba A').id));
+   await historicalPage.evaluate(()=>{
+    const planned=NATIVE_WORKS.find(w=>!w.archived_at&&planOf(w.id)?.phases.some(p=>!p.is_group&&!p.milestone));
+    if(!planned)throw Error('Missing work with Gantt in isolated QA');
+    return tcOpenEconomy(planned.id);
+   });
    assert.equal(projectedReads,1,'A work with Gantt never requests old aggregate progress');
    await historicalPage.unroute(projected);
    await historicalPage.evaluate(()=>openFollowup());
