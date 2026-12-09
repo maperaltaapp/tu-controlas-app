@@ -5,6 +5,7 @@ assert.equal(T.validate(one),one);assert.equal(T.forDate([one,two],'2026-11-30')
 assert.throws(()=>T.validate({...one,valid_from:'2026-02-31'}));assert.throws(()=>T.validate({...one,price:-1}));assert.throws(()=>T.validate({...one,mode:'fixed',unit:'h'}));assert.throws(()=>T.validate({...one,note:''}));T.validate({...one,mode:'fixed',unit:'contrato',price:1000});
 const planned={concept_id:'qa-resource',concept_unit:'h',planned_quantity:2.5,entry_date:'2026-11-06',planned_end:'2026-11-09',economic_terms:[one,two]};
 assert.equal(T.plannedCost(planned),100.31);
+assert.equal(T.plannedCost({...planned,entry_date:'2026-11-06T00:00:00.000Z',planned_end:'2026-11-09T00:00:00.000Z'}),100.31);
 assert.equal(T.plannedCost({...planned,planned_end:two.valid_from}),null,'Do not silently spread a quantity across rates');
 assert.equal(T.plannedCost({...planned,planned_end:two.valid_from,economic_terms:[one,{...two,price:one.price}]}),100.31,'A revision without a price or unit change is compatible');
 assert.equal(T.plannedCost({...planned,entry_date:'2026-10-31'}),null,'No estimate if the contract has no rate at the start');

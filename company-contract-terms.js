@@ -35,9 +35,9 @@ function plannedCost(assignment,activity){
  const terms=assignment.economic_terms||[],unit=assignment.concept_unit,quantity=assignment.planned_quantity;
  if(assignment.unlinked_at||!assignment.concept_id||!UNITS.includes(unit)||quantity==null||String(quantity).trim()===''||Number(quantity)<=0||Number(quantity)>999999999.999)return null;
  const phase=assignment.activity_id&&assignment.activity_id===activity?.id?activity:null;
- const from=assignment.entry_date||phase?.start,to=assignment.planned_end||phase?.end;
- const isDate=date=>{if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;const d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date};
- if(!isDate(from)||!isDate(to)||from>to)return null;
+ const day=value=>{const match=typeof value==='string'&&value.match(/^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/);if(!match)return null;const date=match[1],d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date?date:null};
+ const from=day(assignment.entry_date||phase?.start),to=day(assignment.planned_end||phase?.end);
+ if(!from||!to||from>to)return null;
  const first=forDate(terms,from);
  if(first?.mode!=='unit'||first.unit!==unit||!Number.isFinite(first.price))return null;
  const changes=[...new Set(terms.map(term=>term.valid_from).filter(date=>date>from&&date<=to))];
