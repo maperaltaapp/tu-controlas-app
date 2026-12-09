@@ -1035,6 +1035,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
   await page.locator('#tcTermsEditor summary').click();
   await page.fill('#tcTermsPrice','40.125');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Tarifa para partes QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (3)',{exact:true}).waitFor();
+  const plannedCostCard=page.locator('[data-terms-planned]');
+  const plannedFixture=await storedAssignment();
+  assert.equal(await page.evaluate(data=>TCCompanyTerms.plannedCost(data),plannedFixture),100.31,JSON.stringify(plannedFixture));
+  assert.match(await plannedCostCard.innerText({timeout:5000}),/Coste previsto del recurso[\s\S]*100,31/);
+  assert.equal(await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).length,noGanttWork),0,'Planned quantity and tariff alone cannot create a cost entry');
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   const costReport=editedLot.at(-1);
   await page.evaluate(id=>editDailyReport(id),costReport.id);

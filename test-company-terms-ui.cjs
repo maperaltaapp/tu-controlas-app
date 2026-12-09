@@ -24,5 +24,9 @@ function reset(){ctx.assignment={id:'assignment',user_id:A,work_id:work,name:'Em
  assert.equal(future.querySelector('time').getAttribute('datetime'),'2099-01-01');
  assert.equal(get('tcTermsEditor').hasAttribute('open'),false);
  assert.equal(dialog.querySelector('.tc-terms-history').hasAttribute('open'),false);
+ run("Object.assign(assignment,{concept_id:'bomba',concept_unit:'h',planned_quantity:6,entry_date:'2026-12-01',planned_end:'2026-12-06'});TCCompanyTerms.open(assignment)");
+ assert.match(get('taskDialog').querySelector('[data-terms-planned]').textContent,/Coste previsto del recurso.*270,00/);
+ run("assignment.planned_end='2099-01-02';TCCompanyTerms.open(assignment)");
+ assert.equal(get('taskDialog').querySelector('[data-terms-planned]'),null);
  console.log('PASS: terms verify returned keys independent of JSONB ordering, reject old forms and concurrent revisions, and ignore late cross-account responses.');
 })().catch(e=>{console.error(e);process.exit(1)});

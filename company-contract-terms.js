@@ -30,6 +30,21 @@ function validate(item){
  return item;
 }
 function forDate(items,date){return (items||[]).map((item,i)=>({item,i})).filter(({item})=>item.valid_from<=date).sort((a,b)=>a.item.valid_from.localeCompare(b.item.valid_from)||a.i-b.i).at(-1)?.item||null}
+function plannedCost(assignment,activity){
+ // Quantities have no day-by-day split. A change of rate or unit inside the interval cannot be priced safely.
+ const terms=assignment.economic_terms||[],unit=assignment.concept_unit,quantity=assignment.planned_quantity;
+ if(assignment.unlinked_at||!assignment.concept_id||!UNITS.includes(unit)||quantity==null||String(quantity).trim()===''||Number(quantity)<=0||Number(quantity)>999999999.999)return null;
+ const phase=assignment.activity_id&&assignment.activity_id===activity?.id?activity:null;
+ const day=value=>{const match=typeof value==='string'&&value.match(/^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.000)?Z)?$/);if(!match)return null;const date=match[1],d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date?date:null};
+ const from=day(assignment.entry_date||phase?.start),to=day(assignment.planned_end||phase?.end);
+ if(!from||!to||from>to)return null;
+ const first=forDate(terms,from);
+ if(first?.mode!=='unit'||first.unit!==unit||!Number.isFinite(first.price))return null;
+ const changes=[...new Set(terms.map(term=>term.valid_from).filter(date=>date>from&&date<=to))];
+ if(changes.some(date=>{const rate=forDate(terms,date);return rate.mode!=='unit'||rate.unit!==unit||rate.price!==first.price}))return null;
+ const pricing=typeof module==='object'&&module.exports?require('./execution-costs.js'):root.TCExecutionCosts;
+ try{return pricing.amount(quantity,first.price)}catch{return null}
+}
 function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===assignment.work_id);
  if(!owner||!session?.access_token||!work||work.user_id!==owner||assignment.user_id!==owner||!guard())return;
@@ -47,8 +62,10 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const description=item=>(item.mode==='fixed'?'Precio cerrado: ':'Tarifa: ')+amount(item);
  const effective=(item,label,key)=>`<div class="tc-terms-rate" data-terms-rate="${key}"><dt>${label}</dt><dd><strong>${esc(amount(item))}</strong><time datetime="${esc(item.valid_from)}">Desde ${esc(workDateLabel(item.valid_from))}</time></dd></div>`;
  const activity=assignment.activity_id?partNames.get(assignment.activity_id):null;
+ const planned=!work.archived_at?plannedCost(assignment,phases.find(p=>p.id===assignment.activity_id)):null;
+ const plannedSummary=planned===null?'':`<div class="tc-terms-rate" data-terms-planned><dt>Coste previsto del recurso</dt><dd><strong>${esc(money(planned))}</strong></dd></div>`;
  const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p>${item.activity_allocations?.length?`<details><summary>Reparto</summary><ul>${item.activity_allocations.map(r=>`<li>${esc(partNames.get(r.activity_id)||'Partida retirada')} · ${esc(money(r.amount))}</li>`).join('')}</ul></details>`:''}</li>`).reverse().join('');
- const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm"><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
+ const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}${plannedSummary}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm"><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
  const field=id=>dialog.querySelector('#'+id);let saving=false;
  const current=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&session?.user?.id===owner&&sessionEpoch===epoch&&!!session?.access_token&&guard();
  const back=()=>{if(current()){if(!saving){if(onBack)onBack();else dialog.remove()}}else dialog.remove()};
@@ -91,5 +108,5 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
   }catch(error){if(current())field('tcTermsError').textContent=error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
  };
 }
-return {UNITS,validate,forDate,allocationTotals,open};
+return {UNITS,validate,forDate,plannedCost,allocationTotals,open};
 });
