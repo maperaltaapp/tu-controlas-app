@@ -481,7 +481,11 @@ function workState(w){return Object.hasOwn(WORK_STATES,w.execution_state)?w.exec
 function workStateOptions(w){return fieldOptions({'':'Elige el estado…',...WORK_STATES},workState(w))}
 function renderWorkCard(w){const cards=w.cards.filter(c=>!c.closed),p=measuredWorkProgress(w);return `<article class="work" draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><button class="work-open" onclick="if(Date.now()>workDragClickUntil)detail('${w.id}')"><h3>${esc(w.name)}</h3><div class="small">Inicio: ${workDateLabel(w.start_date)}<br>Fin: ${workDateLabel(w.end_date)}<br>Pendientes con fecha: <b>${cards.filter(c=>!taskDone(c)&&validTaskDate(c)).length}</b></div>${p==null?'<div class="small">Sin mediciones</div>':`<div class="bar"><i style="width:${p}%"></i></div><div class="small">${planningNumber(p)}% avance físico</div>`}</button>${desktopWorkTasks(cards)}</article>`}
 const portfolioProgressLabel=(value,partial=false)=>value===null?'Sin mediciones':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(value)+' %'+(partial?' parcial':'');
-function renderWorkStateGroups(ws,prices=new Map(),reports=new Map(),pendingReports=new Set()){
+function portfolioPriceLabel(prices,id,state){
+ if(prices.has(id))return new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(prices.get(id));
+ return state==='failed'?'Pendiente de cargar':state==='loading'?'Cargando…':'—';
+}
+function renderWorkStateGroups(ws,prices=new Map(),reports=new Map(),pendingReports=new Set(),priceLoadState='idle'){
  const order=workStateOrder(),occupied=new Set(ws.map(workPortfolioGroup)),visible=order.filter(state=>occupied.has(state));
  return [...order,'','finished'].map(state=>{
   const rows=ws.filter(w=>workPortfolioGroup(w)===state),execution=state==='execution',label=state==='finished'?'Obras finalizadas':WORK_STATES[state]||'Pendientes de estado';
@@ -489,7 +493,7 @@ function renderWorkStateGroups(ws,prices=new Map(),reports=new Map(),pendingRepo
   const index=visible.indexOf(state);
   const moves=Object.hasOwn(WORK_STATES,state)?`<span class="tc-phase-actions"><span class="tc-phase-grip" draggable="true" ondragstart="startStateGroupDrag(event,'${state}')" ondragend="endStateGroupDrag()" title="Arrastrar fase" aria-hidden="true">⠿</span><button type="button" data-state-move="${state}:-1" aria-label="Subir ${esc(label)}" onclick="moveWorkStateGroup('${state}',-1)" ${index<=0?'disabled':''}>↑</button><button type="button" data-state-move="${state}:1" aria-label="Bajar ${esc(label)}" onclick="moveWorkStateGroup('${state}',1)" ${index<0||index===visible.length-1?'disabled':''}>↓</button></span>`:'';
   const body=rows.map(w=>{
-   const rowStart=`<tr draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><td><button class="tc-work-name" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(w.name)}</button>${workDetails(w).location?'<small class="tc-work-location">'+esc(workDetails(w).location)+'</small>':''}<small class="tc-work-price">Precio de venta: <span data-price="${w.id}">${prices.has(w.id)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(prices.get(w.id)):'—'}</span></small></td>`;
+   const rowStart=`<tr draggable="${!w.archived_at}" ondragstart="startWorkDrag(event,'${w.id}')" ondragend="endWorkDrag()"><td><button class="tc-work-name" onclick="if(Date.now()>workDragClickUntil)tcOpenEconomy('${w.id}')">${esc(w.name)}</button>${workDetails(w).location?'<small class="tc-work-location">'+esc(workDetails(w).location)+'</small>':''}<small class="tc-work-price">Precio de venta: <span data-price="${w.id}">${portfolioPriceLabel(prices,w.id,priceLoadState)}</span></small></td>`;
    if(!execution)return rowStart+'</tr>';
    const plan=planOf(w.id),date=planningToday(),measurement=window.TCEconomy?.physicalMeasurement?.(plan,date);
    const progress=measurement?measurement.value:window.TCEconomy?TCEconomy.physical(plan,date):measuredWorkProgress(w);
@@ -691,8 +695,10 @@ function works(){
  $('content').innerHTML=`<div class="tc-portfolio"><div class="tc-tool-sticky">${controlPanelTabs(false)}
  ${workArchive||workReview?`<div class="portfolio-heading"><h2>${workArchive?'Obras archivadas anteriormente':'Asignar estado'}</h2><button class="light" onclick="openWorkPortfolio()">Volver a Obras</button></div>`:awaiting.length?`<div class="portfolio-heading"><button class="light" id="workReviewPending" onclick="openWorkStatusReview()">Revisar obras sin estado (${awaiting.length})</button></div>`:''}
  <div class="task-toolbar portfolio-search"><input type="search" id="portfolioQuery" aria-label="Buscar obra" placeholder="Buscar obra, número o fecha"><button class="dark" onclick="openWorkForm()">+ Obra</button></div>
- </div><div id="portfolioRows"></div><small id="priceState" role="status"></small></div>`;
- const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id;
+ </div><div id="portfolioRows"></div><small id="priceState" role="status"></small> <button type="button" class="light" id="portfolioPriceRetry" hidden>Reintentar precios</button></div>`;
+ const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id,
+   priceState=$('priceState'),priceRetry=$('portfolioPriceRetry');
+ let priceLoadState=owner&&ws.length?'loading':'idle';
  const cut=planningToday(),reports=new Map();
  const reportWorks=owner&&window.TCEconomy?.lacksActivities?ws.filter(w=>{
   if(workPortfolioGroup(w)!=='execution')return false;
@@ -706,7 +712,7 @@ function works(){
  let workSearchIndex=null;
  function draw(){
   const words=tcSearchWords(query.value),matches=!words.length?ws:searchWorks(words);
-  host.innerHTML=matches.length?renderWorkStateGroups(matches,prices,reports,pendingReports):'<p class="empty-tasks">Sin obras en esta vista.</p>';
+  host.innerHTML=matches.length?renderWorkStateGroups(matches,prices,reports,pendingReports,priceLoadState):'<p class="empty-tasks">Sin obras en esta vista.</p>';
  }
  function searchWorks(words){
   workSearchIndex??=ws.map(w=>{
@@ -734,16 +740,27 @@ function works(){
   };
   readPortfolioMeasurements(reportWorks,cut,owner,live).then(showMeasurements).catch(()=>showMeasurements(null,true));
  }
- if(owner&&ws.length){
-  $('priceState').textContent='Cargando precios…';
-  readPortfolioPrices(ws,planningToday(),live).then(totals=>{
+ function updatePriceCells(){
+  for(const cell of host.querySelectorAll('[data-price]'))cell.textContent=portfolioPriceLabel(prices,cell.dataset.price,priceLoadState);
+ }
+ async function loadPrices(){
+  priceLoadState='loading';priceRetry.setAttribute('aria-disabled','true');priceState.textContent='Cargando precios…';updatePriceCells();
+  try{
+   const totals=await readPortfolioPrices(ws,cut,live);
    if(!live())return;
    for(const [id,amount] of totals)prices.set(id,amount);
-   $('priceState').textContent='';
-   const format=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:0});
-   for(const cell of host.querySelectorAll('[data-price]'))if(prices.has(cell.dataset.price))cell.textContent=format.format(prices.get(cell.dataset.price));
-  }).catch(()=>{if(live())$('priceState').textContent='Precios de venta pendientes de cargar.'});
+   priceLoadState='ready';
+   if(document.activeElement===priceRetry)query.focus();
+   priceRetry.hidden=true;priceState.textContent='';
+  }catch{
+   if(!live())return;
+   priceLoadState='failed';priceRetry.hidden=false;priceRetry.removeAttribute('aria-disabled');
+   priceState.textContent='No se pudieron cargar los precios de venta.';
+  }
+  updatePriceCells();
  }
+ priceRetry.onclick=()=>{if(live()&&priceLoadState==='failed')loadPrices()};
+ if(owner&&ws.length)loadPrices();
 }
 async function saveWorkState(id,select){const work=NATIVE_WORKS.find(w=>w.id===id),state=select.value;if(!work||!Object.hasOwn(WORK_STATES,state)){select.value=work?workState(work):'';statusMessage('Elige el estado de la obra.',true);return}select.disabled=true;try{const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({execution_state:state})});if(!rows?.length)throw Error('La obra cambió en otro dispositivo. Actualiza y vuelve a intentarlo.');await load();detail(id);statusMessage('Estado de obra guardado.')}catch(e){select.value=workState(work);statusMessage(e.message,true)}finally{select.disabled=false}}
 function safeChatUrl(value){if(!value)return '';try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='chatgpt.com'&&!u.username&&!u.password?u.href:''}catch{return ''}}
