@@ -533,6 +533,7 @@ function entryPage(data){
   <div id="ecEntryMenu" class="ec-entry-actions">
    ${data.demo||data.work.archived_at?'':`<button type="button" id="ecWorkEdit" class="light">${entryIcon('M4 20h4L20 8l-4-4L4 16zM13 7l4 4')}Datos de la obra</button>`}
    ${!data.demo&&(!data.work.archived_at||workFinalized(data.work))?`<button type="button" id="ecWorkLifecycle" class="light">${workFinalized(data.work)?'Reactivar obra':'Finalizar obra'}</button>`:''}
+   ${data.demo?'':`<button type="button" id="ecWorkDelete" class="light">Eliminar obra</button>`}
    ${data.demo?'':`<button type="button" id="ecCompanies" class="light">${entryIcon('M4 20V6l10-3v17m0-11h6v11M2 20h20M8 8h2m-2 4h2')}Empresas asignadas</button>`}
    <button type="button" id="ecDirects" class="light" data-entry-page="costs"${workFinalized(data.work)?' disabled':''}>${entryIcon('M18 5c-7-5-12 1-12 7s5 11 12 7M3 10h11M3 14h10')}Costes directos</button>
    ${data.demo?'':`<button type="button" id="ecReportCosts" class="light"${locked?' disabled':''}>${entryIcon('M5 3h14v18H5zM8 7h8M8 11h8M8 15h5')}Costes de partes</button>`}
@@ -629,6 +630,8 @@ function showPage(view,page,focus=false){
   if($('ecWorkLifecycle'))$('ecWorkLifecycle').onclick=event=>{
    if(validView(view)&&!view.saving&&!view.sheetDirty)setWorkFinalized(view.id,event.currentTarget,()=>validView(view));
   };
+  if($('ecWorkDelete'))$('ecWorkDelete').onclick=()=>{if(validView(view)&&!view.saving&&!view.sheetDirty)confirmDeleteWork(view.id);};
+
   $('ecEntryBack').onclick=()=>entrySection(view,null,true);
   body.querySelectorAll('[data-entry-page]').forEach(button=>button.onclick=()=>entrySection(view,button.dataset.entryPage,true));
   entrySection(view,view.entrySection||null,false,true);

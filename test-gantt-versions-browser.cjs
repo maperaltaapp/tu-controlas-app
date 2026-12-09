@@ -1774,6 +1774,52 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await ganttTouch.detach();
   console.log('PASS Gantt touch at 390 px: tap and move from the center of a short bar, without resizing');
 
+  // The contextual delete leaves files alone and runs on a disposable test work.
+  const deleteName='Obra desechable de prueba QA';
+  await page.evaluate(()=>openWorkForm());
+  await page.locator('#workName').fill(deleteName);
+  await page.locator('#workSale').fill('42000');
+  await page.locator('#workSave').click();
+  await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(name=>NATIVE_WORKS.some(row=>row.name===name),deleteName);
+  const disposable=await page.evaluate(name=>NATIVE_WORKS.find(row=>row.name===name),deleteName);
+  assert(disposable?.id);
+  await page.evaluate(id=>tcOpenEconomy(id),disposable.id);
+  await page.locator('#ecEntryToggle').click();
+  const storageRoute='**/storage/v1/object/list/elite-work-files',deleteRoute='**/rest/v1/rpc/elite_delete_work';
+  let attached=true,deleteWrites=0,listReads=0;
+  await page.route(storageRoute,route=>{
+   listReads++;
+   assert(route.request().postDataJSON().prefix.endsWith('/'+disposable.id));
+   return route.fulfill({json:attached?[{id:'legacy-file-qa',name:'safety-record-test.pdf'}]:[]});
+  });
+  await page.route(deleteRoute,async route=>{
+   assert.deepEqual(route.request().postDataJSON(),{target_work:disposable.id,expected_updated_at:disposable.updated_at});
+   const result=await route.fetch();
+   assert(result.ok(),'Disposable test deletion reached the isolated database: '+await result.text());
+   deleteWrites++;return route.abort('failed');
+  });
+  try{
+   await page.getByRole('button',{name:'Eliminar obra',exact:true}).click();
+   await page.locator('#deleteWorkName').fill('Nombre incorrecto');
+   await page.getByRole('button',{name:'Eliminar definitivamente',exact:true}).click();
+   assert.equal(await page.locator('#deleteWorkStatus').innerText(),'El nombre no coincide.');
+   assert.equal(listReads,0);assert.equal(deleteWrites,0);
+   await page.locator('#deleteWorkName').fill(deleteName);
+   await page.getByRole('button',{name:'Eliminar definitivamente',exact:true}).click();
+   await page.locator('#deleteWorkStatus').filter({hasText:'No se borró nada'}).waitFor();
+   assert.equal(listReads,1);assert.equal(deleteWrites,0);
+   assert.equal(await page.evaluate(async id=>(await readAll('elite_works','id=eq.'+id)).length,disposable.id),1);
+   attached=false;
+   await page.getByRole('button',{name:'Eliminar definitivamente',exact:true}).click();
+   await page.locator('#deleteWorkForm').waitFor({state:'detached'});
+   await page.waitForFunction(()=>document.querySelector('#sync')?.textContent==='Obra eliminada.');
+   assert.equal(deleteWrites,1,'Recovery after a lost response must not send another deletion');
+   assert.deepEqual(await page.evaluate(async id=>({
+    work:await readAll('elite_works','id=eq.'+id),sale:await readAll('elite_work_economic_entries','work_id=eq.'+id)
+   }),disposable.id),{work:[],sale:[]});
+  }finally{await page.unroute(storageRoute);await page.unroute(deleteRoute);}
+
   // Real file picker/download UI, with precisely scoped fictitious backend replies.
   // The actual SQL round trip and rollback remain covered by test-restore-v4.cjs.
   const backupPage=await browser.newPage({viewport:{width:390,height:844},locale:'es-ES',timezoneId:'Europe/Madrid'});
