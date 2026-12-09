@@ -279,10 +279,26 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   if(!planningLoading&&(old||activityChosen)){refreshCompanyOptions(chosenActivity());return;}
   void refreshPlanning();
  };
+ const incidentDraft=()=>({work_id:$('incFormWork').value||null,contractor_id:$('incCompany').value||null,activity_id:$('incActivity').value||null,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value});
+ const sameIncident=(row,data)=>Object.keys(data).every(key=>(row[key]??null)===(data[key]??null));
+ let pendingIncident=null;
+ async function checkIncident(data){
+  let rows;
+  try{rows=await readAll('elite_incidents','id=eq.'+encodeURIComponent(incidentId));}
+  catch{throw Error('No se pudo confirmar el guardado. Reintenta para comprobarlo; se conserva el borrador.')}
+  if(!active())return null;
+  if(!rows.length&&!old)return null;
+  const row=rows[0];
+  if(rows.length!==1||row.id!==incidentId||row.user_id!==owner||!row.updated_at)
+   throw Error('No se pudo comprobar la incidencia. Actualiza la lista.');
+  if(old&&row.updated_at===old.updated_at)return null;
+  if(!sameIncident(row,data))throw Error('La incidencia guardada tiene datos distintos. Actualiza antes de continuar.');
+  return row;
+ }
  form.onsubmit=async e=>{
   e.preventDefault();
   if($('incSave').disabled||!active())return;
-  const data={work_id:$('incFormWork').value||null,contractor_id:$('incCompany').value||null,activity_id:$('incActivity').value||null,report_id:$('incReport').value||null,incident_date:$('incDate').value,severity:$('incSeverity').value,status:$('incStatus').value,description:$('incDescription').value.trim(),followup:$('incFollowup').value};
+  const data=incidentDraft();
   const error=$('incError');
   if(!data.description){error.textContent='Escribe una descripción.';return}
   if(planningLoading){error.textContent='Espera a que se compruebe la planificación.';return;}
@@ -301,14 +317,32 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   }
   save.disabled=true;refreshLink();
   try{
-   if(!old)data.id=incidentId;
-   const filter=old?'?id=eq.'+old.id+'&updated_at=eq.'+encodeURIComponent(old.updated_at):'';
-   const saved=await eliteRequest('/rest/v1/elite_incidents'+filter,{method:old?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});
-   if(!active())return;
-   if(saved?.length!==1||saved[0].id!==incidentId)throw Error('La incidencia cambió en otro dispositivo. Actualiza antes de guardar.');
-   const actual=await readAll('elite_incidents','id=eq.'+incidentId);
-   if(!active())return;
-   if(actual.length!==1||Object.keys(data).some(k=>(actual[0][k]??null)!==(data[k]??null)))throw Error('No se pudo verificar el guardado. Actualiza antes de reintentar.');
+   let confirmed=null;
+   if(pendingIncident){
+    confirmed=await checkIncident(pendingIncident);if(!active())return;
+    if(!sameIncident(data,pendingIncident))throw Error(confirmed?'La revisión anterior se guardó. Reabre la incidencia antes de guardar otros cambios.':'Comprueba el guardado anterior antes de enviar cambios distintos.');
+   }
+   if(!confirmed){
+    const filter=old?'?id=eq.'+encodeURIComponent(old.id)+'&updated_at=eq.'+encodeURIComponent(old.updated_at):'';
+    pendingIncident=data;
+    let saved,interrupted=false;
+    try{saved=await eliteRequest('/rest/v1/elite_incidents'+filter,{method:old?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(old?data:{...data,id:incidentId})});}
+    catch(failure){
+     if(!active())return;
+     if(!(failure instanceof TypeError)&&failure?.status!==408&&!(failure?.status>=500)&&failure?.message!=='Respuesta no válida del servidor'){
+      pendingIncident=null;throw failure;
+     }
+     interrupted=true;
+    }
+    if(!active())return;
+    if(!interrupted&&(saved?.length!==1||saved[0].id!==incidentId)){
+     pendingIncident=null;throw Error('La incidencia cambió en otro dispositivo. Actualiza antes de guardar.');
+    }
+    confirmed=await checkIncident(data);if(!active())return;
+    if(!confirmed)throw Error('No se pudo confirmar el guardado. Reintenta para comprobarlo; se conserva el borrador.');
+   }
+   if(!sameIncident(incidentDraft(),data))throw Error('La revisión anterior se guardó. Reabre la incidencia antes de guardar otros cambios.');
+   pendingIncident=null;
    closeTaskDialog();
    incidentState='all';
    await openIncidents(returnCompany?null:data.work_id,returnCompany);
