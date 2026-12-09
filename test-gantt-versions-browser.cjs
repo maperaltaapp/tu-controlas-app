@@ -1609,7 +1609,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent==='Importe guardado.');
   await page.locator('#ecEntryBack').click();await page.locator('#ecWorkEdit').click();await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
   assert.equal(await page.locator('#workSale').inputValue(),'54000');await page.locator('#closeTask').click();
-  assert.equal(await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada').length,manualWork),3);
+  const confirmedSales=await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada'),manualWork);
+  assert.equal(confirmedSales.length,saleHistory.length+2,'One history entry per direct change, including the recovered one');
+  assert.equal(confirmedSales.filter(row=>row.fields.join(' ').includes('52000')&&row.fields.join(' ').includes('52500')).length,1);
 
   const originalPlans=await page.evaluate(()=>structuredClone(WORK_PLANS));
   const progressCard=page.locator('.ec-progress');
