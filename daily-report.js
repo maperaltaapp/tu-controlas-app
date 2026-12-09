@@ -274,7 +274,7 @@ function openDailyBatch(){
   }}))error.textContent='No se pudo abrir la vinculación de la empresa.';
  };
  const availableDates=()=>editing?[...entries.keys()].sort():weekDates($('dailyBatchFrom').value,$('dailyBatchTo').value).filter(date=>date<=planningToday());
- function renderDays(){
+ function renderDays({preserveEditors=false}={}){
   const dates=availableDates();
   for(const date of selected)if(!dates.includes(date))selected.delete(date);
   const label=date=>new Intl.DateTimeFormat('es-ES',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(dateMs(date)));
@@ -283,7 +283,20 @@ function openDailyBatch(){
    const unavailable=!editing&&occupied.has(date);
    return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${unavailable||!availabilityReady?'disabled':''}>${esc(label(date))}${unavailable?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
   }).join('');
-  $('dailyBatchDays').innerHTML=[...selected].sort().map(date=>{
+  if(!dates.length)error.textContent='Elige un intervalo de hasta siete días.';
+  const editors=$('dailyBatchDays');
+  // Server confirmation can disable dates or remove occupied ones, never add editors.
+  // Leave the surviving controls mounted so typing and cursor position are unaffected.
+  if(preserveEditors){
+   let removed=false;
+   for(const editor of [...editors.children]){
+    if(!selected.has(editor.dataset.batchEditorDate)){editor.remove();removed=true;}
+   }
+   save.disabled=!availabilityReady||selected.size<2;
+   if(removed)refreshLinks();
+   return;
+  }
+  editors.innerHTML=[...selected].sort().map(date=>{
    if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(({[suggestedUnplannedCompany]:onlySuggested,...row})=>({...row,progress_pct:'',...(onlySuggested?{contractor_id:null}:{}),...(row.concept_id?{actual_quantity:null}:{})}))});
    const fields=entries.get(date).activities.map((row,index)=>{
     const field=key=>`data-batch-date="${date}" data-batch-index="${index}" data-batch-field="${key}"`;
@@ -295,17 +308,16 @@ function openDailyBatch(){
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
     return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" required min="0" max="100" step="0.01" value="${row.progress_pct}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
    }).join('');
-   return `<details class="tc-daily-batch-day" open><summary>${esc(label(date))}</summary>${fields}</details>`;
+   return `<details class="tc-daily-batch-day" data-batch-editor-date="${date}" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
   save.disabled=!availabilityReady||selected.size<2;
   refreshLinks();
-  if(!dates.length)error.textContent='Elige un intervalo de hasta siete días.';
  }
  async function pickDates(initial=false){
   if(!current()||busy)return;
   if(!initial)collectDays();
   const dates=availableDates(),ticket=++availabilityTicket,retry=form.querySelector('#dailyBatchRetryDates');
-  availabilityReady=false;occupied.clear();retry.hidden=true;renderDays();
+  availabilityReady=false;occupied.clear();retry.hidden=true;renderDays({preserveEditors:true});
   if(!dates.length)return;
   error.textContent='Comprobando días…';
   try{
@@ -314,7 +326,7 @@ function openDailyBatch(){
    if(!current()||ticket!==availabilityTicket)return;
    collectDays();const unchanged=batchSignature()===initialBatch,windowDates=new Set(dates);
    for(const row of rows)if(windowDates.has(row.report_date)){occupied.add(row.report_date);selected.delete(row.report_date);}
-   availabilityReady=true;error.textContent='';renderDays();
+   availabilityReady=true;error.textContent='';renderDays({preserveEditors:true});
    if(initial&&unchanged)initialBatch=batchSignature();
   }catch{
    if(!current()||ticket!==availabilityTicket)return;

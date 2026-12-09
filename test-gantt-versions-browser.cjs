@@ -2142,16 +2142,29 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyForm').waitFor({state:'detached'});
   const [beforeFour]=await fourDayReports();assert.equal(beforeFour.report_date,occupiedDay);
   const dayWindowReads=[],dayWindowRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+fourDayWork;
+  let releaseDateWindow;
+  const waitOnDateWindow=new Promise(resolve=>{releaseDateWindow=resolve});
   await page.route(dayWindowRoute,async route=>{
    const args=new URL(route.request().url()).searchParams;
    dayWindowReads.push({days:args.getAll('report_date'),limit:args.get('limit'),select:args.get('select')});
+   if(args.get('select')==='report_date')await waitOnDateWindow;
    await route.continue();
   });
-  await startFourDayReport(dates[3],'Prueba de cuatro jornadas');
-  await page.locator('#dailyBatch').click();
   const fourButton=day=>page.locator('[data-batch-date-button="'+day+'"]');
   const fourField=(day,key)=>page.locator('[data-batch-date="'+day+'"][data-batch-field="'+key+'"]');
+  const startingNote=fourField(dates[3],'observations');
+  try{
+   await startFourDayReport(dates[3],'Prueba de cuatro jornadas');
+   await page.locator('#dailyBatch').click();
+   await page.locator('#dailyBatchError').filter({hasText:'Comprobando días'}).waitFor();
+   assert(await page.locator('#dailyBatchSave').isDisabled());
+   await startingNote.fill('Anotación conservada QA');
+   await startingNote.evaluate(el=>el.setSelectionRange(10,10));
+  }finally{releaseDateWindow()}
   await fourButton(occupiedDay).filter({hasText:'Ya tiene parte'}).waitFor();
+  assert.deepEqual(await startingNote.evaluate(el=>[document.activeElement===el,el.value,el.selectionStart]),[true,'Anotación conservada QA',10]);
+  await page.keyboard.type('de ');
+  assert.equal(await startingNote.inputValue(),'Anotación de conservada QA','Typing continues in the same editor after availability resolves');
   await page.unroute(dayWindowRoute);
   assert.deepEqual(dayWindowReads.map(r=>r.days),[
    ['eq.'+dates[3]],['lt.'+dates[3]],['gte.'+dates[0],'lte.'+dates[3]]
