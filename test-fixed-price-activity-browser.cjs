@@ -67,6 +67,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(worksheet.worksheet_meta.totals.updated,20000);
   assert.equal(worksheet.worksheet_meta.actual_cost,3000);
   assert.equal(worksheet.worksheet_meta.remaining_cost,17000);
+  const beforeGantt=await page.evaluate(work=>readAll('elite_work_economic_entries','work_id=eq.'+work),WORK);
+  await page.evaluate(async work=>{openPlanning(work);await tcGanttAwaitReferences()},WORK);
+  for(const [part,expected] of saved.economic_terms[0].activity_allocations.map((part,i)=>[part,i===0?/12\.?000,00\s*€/:/8000,00\s*€/])){
+   await page.evaluate(id=>tcGanttActivityResources(id),part.activity_id);
+   assert.match(await page.locator('[data-gantt-resource-estimate]').innerText({timeout:5000}),expected);
+   await page.locator('#closeTask').click();
+  }
+  assert.deepEqual(await page.evaluate(work=>readAll('elite_work_economic_entries','work_id=eq.'+work),WORK),beforeGantt);
   assert.deepEqual(errors,[]);
   console.log('PASS: save and reload of 20,000 € split, no accrual, overflow protection, screenshots '+dir);
  }finally{if(browser)await browser.close();server.kill()}
