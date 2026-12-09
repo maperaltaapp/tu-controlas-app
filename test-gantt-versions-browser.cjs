@@ -1241,6 +1241,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(movedAssignment.planned_end,assignmentBeforeDate.planned_end);
   assert.equal(movedAssignment.notes,'Nota guardada desde otro dispositivo QA');
   assert.equal(await resourceRow.count(),1);
+  await page.evaluate(()=>{const original=window.prompt;window.prompt=()=> 'Observaciones QA';try{tcSheetAddColumn()}finally{window.prompt=original}});
+  const observation=resourceRow.getByRole('textbox',{name:/Observaciones QA/});
+  await observation.waitFor();
+  const draftRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('id')==='eq.'+movedAssignment.id;
+  let failedDraftWrites=0;
+  await page.route(draftRoute,route=>{
+   if(route.request().method()==='PATCH'&&route.request().postDataJSON().cell_values&&++failedDraftWrites===1)return route.fulfill({status:503,json:{message:'Sin conexión QA'}});
+   return route.continue();
+  });
+  try{
+   await observation.fill('Borrador de proveedor QA');await observation.press('Tab');
+   await page.locator('#sheetRetryCell').waitFor();
+   assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
+   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+   assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
+   const before=await storedAssignment();assert.equal(before.notes,movedAssignment.notes);
+   const otherDevice=await page.evaluate(({id,updated_at})=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(updated_at),{method:'PATCH',body:JSON.stringify({notes:'Otra revisión QA'})}),before);
+   assert.equal(otherDevice.length,1);
+   await page.locator('#sheetRetryCell').click();
+   await page.locator('#sheetSaveStatus').filter({hasText:/Copia el borrador/}).waitFor();
+   assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
+   assert(await observation.evaluate(el=>el.readOnly));
+   assert.equal(await page.locator('#sheetRetryCell').count(),0);
+   const after=await storedAssignment();
+   assert.equal(after.notes,'Otra revisión QA');assert.deepEqual(after.cell_values,before.cell_values);
+   assert.equal(failedDraftWrites,2);
+  }finally{await page.unroute(draftRoute)}
+  console.log('PASS provider Checklist keeps the text draft on connection loss and stale revision, without overwriting the other device.');
   await page.setViewportSize({width:1366,height:900});
   await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
   await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
@@ -1271,7 +1299,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(exactEditorRead,failExactEditorRead);
   await editFromControl.click();
   await page.locator('#controlRowForm').waitFor();
-  assert.equal(await page.locator('#controlNotes').inputValue(),'Nota guardada desde otro dispositivo QA');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Otra revisión QA');
   assert.equal(await page.locator('#controlActivity').isVisible(),false);
   await page.selectOption('#controlConcept','');
   await sameNotice.getByText(/^Incidencias detectadas/).waitFor({timeout:4000});
