@@ -208,8 +208,8 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  // Every positive approved line still needs a real measurement.
  const earning=now.filter(p=>byId.get(p.id)>0),values=earning.map(p=>measured(p,date));
  const ev=values.every(v=>v!==null)?earning.reduce((n,p,i)=>n+byId.get(p.id)*values[i]/100,0):null;
- const fractions=plan?.baseline_at?plannedCostFractions(now.map(p=>baseId.get(p.id)),date,plan.baseline_calendar??plan.working_calendar):null;
- const pv=fractions?now.reduce((n,p,i)=>n+byId.get(p.id)*fractions[i],0):null;
+ const fractions=plan?.baseline_at?plannedCostFractions(earning.map(p=>baseId.get(p.id)),date,plan.baseline_calendar??plan.working_calendar):null;
+ const pv=fractions?earning.reduce((n,p,i)=>n+byId.get(p.id)*fractions[i],0):null;
  const cpi=valid(ev)&&positive(ac)?ev/ac:null,spi=valid(ev)&&positive(pv)?ev/pv:null;
  return {bac,pv,ev,ac,cpi,spi,eacTrend:positive(cpi)?bac/cpi:null,validBaseline:true};
 }

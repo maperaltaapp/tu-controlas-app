@@ -1299,15 +1299,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   const originalPlans=await page.evaluate(()=>structuredClone(WORK_PLANS));
   const progressCard=page.locator('.ec-progress');
-  for(const [kind,expected] of [['empty',[]],['planned',['planned']],['single',['recorded']],['real',['recorded']],['zero-neutral',['recorded','cpi']],['both',['planned','recorded']]]){
+  for(const [kind,expected] of [['empty',[]],['planned',['planned']],['single',['recorded']],['real',['recorded']],['zero-neutral',['recorded','cpi']],['zero-neutral-plan',['planned','recorded','cpi']],['both',['planned','recorded']]]){
    await page.evaluate(async ({id,kind})=>{
     const row={id:'fixture-physical',name:'Partida QA',weight:100,start:'2026-10-01',end:'2026-12-30',
      observations:kind==='single'?[{date:'2026-11-18',percent:35}]:['real','both'].includes(kind)?[{date:'2026-10-15',percent:20},{date:'2026-11-18',percent:35}]:[]};
-    if(kind==='zero-neutral')row.observations=[{date:'2026-11-04',percent:10},{date:'2026-11-11',percent:20},{date:'2026-11-18',percent:35}];
-    const phases=kind==='empty'?[]:kind==='zero-neutral'?[row,{...row,id:'fixture-zero',weight:0,observations:[]}]:[row];
-    const hasPlan=['planned','both'].includes(kind);
+    if(kind.startsWith('zero-neutral'))row.observations=[{date:'2026-11-04',percent:10},{date:'2026-11-11',percent:20},{date:'2026-11-18',percent:35}];
+    const phases=kind==='empty'?[]:kind.startsWith('zero-neutral')?[row,{...row,id:'fixture-zero',start:'2026-11-28',end:'2026-11-28',weight:0,observations:[]}]:[row];
+    const hasPlan=['planned','both','zero-neutral-plan'].includes(kind);
+    const calendar=kind==='zero-neutral-plan'?{weekdays:[1,2,3,4,5],exceptions:[],anchor:'2026-10-01'}:null;
     WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==id).concat({work_id:id,revision:0,phases,
-     baseline:hasPlan?[{...row,observations:[]}]:[],baseline_at:hasPlan?'2026-10-01':null});
+     baseline:hasPlan?phases.map(p=>({...p,observations:[]})):[],working_calendar:calendar,baseline_at:hasPlan?'2026-10-01':null});
     const load=tcOpenEconomy(id);
     const firstCard=document.querySelector('.ec-progress'), firstHeader=document.querySelector('.tc-tool-sticky');
     if(!firstCard||!document.querySelector('[data-ec-costs-loading]'))throw Error('El avance físico debe verse mientras cargan los costes');
@@ -1320,12 +1321,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await progressCard.locator('svg.ec-chart').count(),expected.length?1:0);
    assert.equal(await progressCard.getByText('Sin planificación aprobada',{exact:true}).count(),['empty','single','real','zero-neutral'].includes(kind)?1:0);
    assert.equal(await progressCard.getByText('Sin mediciones',{exact:true}).count(),['empty','planned'].includes(kind)?1:0);
-   if(kind==='zero-neutral'){
+   if(kind.startsWith('zero-neutral')){
     await progressCard.locator('dt').getByText('Real medido',{exact:true}).waitFor();
     assert.equal(await progressCard.getByText('Medición en 1 de 2 partidas',{exact:false}).count(),1);
     assert.equal(await progressCard.getByText(/Fin estimado al 100 %/).count(),1);
    }
-   if(['single','real','zero-neutral','both'].includes(kind))assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'35%');
+   if(['single','real','zero-neutral','zero-neutral-plan','both'].includes(kind))assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'35%');
    if(kind==='single'){
     const mark=progressCard.locator('[data-single-measurement]');
     await page.setViewportSize({width:320,height:900});
@@ -1651,7 +1652,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const live=planOf(work),v0=live.reference_versions[0],calendar={anchor:'2026-11-23',exceptions:[],weekdays:[2,4]};
     live.working_calendar=calendar;
     v0.calendar={...calendar,weekdays:[1,2,3,4,5],exceptions:[{date:'2026-11-25',name:'Festivo aprobado QA',working:false}]};
-    v0.phases=v0.phases.map(p=>({...p,start:'2026-11-23',end:'2026-11-27'}));
+    v0.phases=v0.phases.map((p,i)=>({...p,start:i?'2026-11-28':'2026-11-23',end:i?'2026-11-28':'2026-11-27'}));
    },cutoffWork);
    await compareAt(390,'Corte económico: 26/11/2026');
    const plannedAtCut=page.locator('.ec-cost .ec-lead-values div').filter({hasText:'Plan inicial al corte'}).locator('dd');

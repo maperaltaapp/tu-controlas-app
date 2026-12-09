@@ -347,3 +347,39 @@ assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.
  assert.equal(E.physical(partial,asOf),null);
  assert.equal(E.physicalMeasurement(partial,asOf).complete,false);
 }
+
+{
+ // Friday and Monday are the only working days. The confirmed zero line is
+ // scheduled on Sunday and must not suppress the other line's progress or PV.
+ const row={id:'priced',weight:100,start:'2026-12-04',end:'2026-12-07',observations:[{date:'2026-12-04',percent:50}]};
+ const neutral={id:'neutral',weight:0,start:'2026-12-06',end:'2026-12-06',observations:[]};
+ const phases=[row,neutral],calendar={anchor:row.start,weekdays:[1,2,3,4,5],exceptions:[]};
+ const snapshot={id:'b',snapshot_type:'baseline',total_cost:1000,activity_costs:[{activity_id:row.id,amount:1000},{activity_id:neutral.id,amount:0}]};
+ const days=['2026-12-04','2026-12-05','2026-12-06','2026-12-07'];
+ const before=global.TCWorkCalendar;
+ global.TCWorkCalendar=require('./work-calendar.js');
+ try{
+  for(const [exceptions,expected] of [
+   [[],[50,50,50,100]],
+   [[{date:days[3],working:false,name:'Festivo'}],[100,100,100,100]],
+   [[{date:days[1],working:true,name:'Excepción'}],[100/3,200/3,200/3,100]],
+  ]){
+   const plan={phases,baseline:phases,baseline_at:days[0],baseline_calendar:{...calendar,exceptions}};
+   const points=E.curve(plan,days[3]).points;
+   for(const [i,date] of days.entries()){
+    const physical=E.planned(plan,date),curve=points.find(p=>p.date===date).planned;
+    assert(Math.abs(physical-expected[i])<1e-8);
+    assert.equal(curve,physical);
+    const pmi=marginForCurve.evm(plan,[],date,snapshot,400);
+    assert(Math.abs(pmi.pv-expected[i]*10)<1e-8);
+    assert.equal(pmi.ev,500);assert.equal(pmi.cpi,1.25);
+   }
+  }
+  const bad=[{...row,weight:80},{...neutral,weight:20}];
+  const plan={phases:bad,baseline:bad,baseline_at:days[0],baseline_calendar:calendar};
+  assert.equal(E.planned(plan,days[0]),null,'A positive line without a workday is undefined, even before its start');
+  const positive={...snapshot,activity_costs:[{activity_id:row.id,amount:800},{activity_id:neutral.id,amount:200}]};
+  assert.equal(marginForCurve.evm(plan,[],days[0],positive,400).pv,null);
+ }finally{if(before===undefined)delete global.TCWorkCalendar;else global.TCWorkCalendar=before;}
+ console.log('PASS: approved Friday–Monday calendar, holiday and working exception; zero lines do not suppress a valid planned curve or PV');
+}
