@@ -2,6 +2,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const E=require('./economic-v1.js'),I=require('./economic-import.js');
 const marginForCurve=require('./economic-margin.js');
 {
+ const previous=(f,meta,ac)=>{
+  f.ac=ac;f.bac=meta.totals.offer;
+  for(const row of f.rows){
+   const line=meta.input.rows.find(l=>l.activity_id===row.id);
+   row.budget=line?.offer??null;
+   if(meta.input.actual_mode==='manual')row.actual=null;
+  }
+  return f;
+ };
+ let visits=0;
+ // Count the source accesses, not timings that depend on the CI machine.
+ const many=Array.from({length:1200},(_,i)=>({get activity_id(){visits++;return 'part-'+i},offer:i?i/100:0}));
+ const large={totals:{offer:7194},input:{actual_mode:'records',rows:many}};
+ const f={rows:Array.from({length:1200},(_,i)=>({id:'part-'+i,actual:i%5?7:null}))};
+ const before=previous(structuredClone(f),large,0),beforeVisits=visits;
+ visits=0;
+ assert.deepEqual(E.applyWorksheetAmounts(structuredClone(f),large,0),before);
+ assert.equal(beforeVisits,720600);assert.equal(visits,many.length);
+ for(let i=0;i<48;i++){
+  const rows=[{activity_id:'a',offer:i%2?0:null},{activity_id:'a',offer:99},{activity_id:'c',offer:i},{activity_id:null,offer:120}];
+  const meta={totals:{offer:i%3===0?0:null},input:{actual_mode:i%2?'manual':'records',rows}};
+  const sample={rows:[{id:'a',actual:0},{id:'b',actual:39},{id:'c',actual:null}],ac:39,bac:100,contract:58};
+  const ac=i%3===0?i:null;
+  assert.deepEqual(E.applyWorksheetAmounts(structuredClone(sample),meta,ac),previous(structuredClone(sample),meta,ac));
+ }
+ console.log('PASS cost worksheet summary: first matching row, missing/zero, manual/records and linear source traversal.');
+}
+{
  const date='2026-12-01',phase={id:'a',start:'2026-11-02',end:'2026-12-20'};
  const v0={id:'v0',kind:'planned',version:0,status:'approved',scope:'Inicial',approved_date:'2026-11-03',economic_id:'base0',phases:[phase]};
  const v1={...v0,id:'v1',version:1,scope:'Ampliado',approved_date:'2026-11-18',economic_id:'base1'};

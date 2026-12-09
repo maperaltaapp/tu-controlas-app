@@ -1354,7 +1354,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.setViewportSize({width:1366,height:900});
   await page.evaluate(plans=>{WORK_PLANS=plans},originalPlans);
 
-  await page.evaluate(()=>tcOpenEconomy('__prueba__'));
+  await page.evaluate(()=>{
+   window.originalOverviewEvm=TCCostMargin.evm;window.overviewEvmCalls=0;
+   TCCostMargin.evm=(...args)=>{window.overviewEvmCalls++;return window.originalOverviewEvm(...args)};
+   return tcOpenEconomy('__prueba__');
+  });
   await page.locator('.ec-progress').waitFor();
   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');
   await page.getByText('Fin estimado al 100 %: 27/12/2026',{exact:true}).waitFor();
@@ -1371,6 +1375,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const updatedStart=(await costsCard.locator('path[data-series="updated"]').getAttribute('d')).split(' C')[0];
   const cpiStart=(await costsCard.locator('path[data-series="cpi"]').getAttribute('d')).split(' C')[0];
   assert.equal(updatedStart,cpiStart,'Both forecasts branch from the same real cutoff');
+  await page.locator('#ecIndicators>summary').click();
+  await page.locator('#ecIndicators').getByText('SPI · Plazo',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>{TCCostMargin.evm=window.originalOverviewEvm;return window.overviewEvmCalls}),1,'Opening indicator details reuses the already computed cut');
+  await page.locator('#ecIndicators>summary').click();
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    assert(await costsCard.evaluate(card=>card.scrollWidth<=card.clientWidth+1),'Cost chart must fit at '+width);
