@@ -46,6 +46,33 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.equal(document.querySelector('.tc-sheet-table input[type=date]').value,'2026-12-02');
  assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);
 
+ // Provider sheets also have editable text columns. A failed write must not erase the draft.
+ const draftCol='col_51515151-5151-4151-8151-515151515151';
+ ctx.assignSheet={columns:[{id:'name',label:'Empresa'},{id:draftCol,label:'Observaciones'}]};
+ run('NATIVE_WORKS[0].workspace_layout={sheets:{providers:assignSheet}};renderChecklist()');
+ const observation=()=>document.querySelector('input[aria-label="Observaciones · '+company.name+'"]');
+ const assignmentDraft='Borrador de proveedor sin guardar';
+ observation().value=assignmentDraft;
+ let providerCalls=0,staleProvider=false;
+ ctx.eliteRequest=async (path,options)=>{
+  assert.match(path,/elite_work_contractors.*updated_at=eq.r2/);providerCalls++;
+  assert.deepEqual(JSON.parse(options.body),{cell_values:{[draftCol]:assignmentDraft}});
+  if(providerCalls===1)throw Error('Sin conexión QA');
+  if(staleProvider)return [];
+  throw Error('Se intentó otra escritura');
+ };
+ await ctx.tcSheetCell(item,draftCol,assignmentDraft,observation());
+ assert.equal(observation().value,assignmentDraft,'A provider draft survives a lost connection');
+ assert.deepEqual(provider.cell_values,{});
+ staleProvider=true;
+ await get('sheetRetryCell').onclick();
+ assert.equal(providerCalls,2);
+ assert.equal(observation().value,assignmentDraft,'A competing revision does not erase the draft');
+ assert.match(get('sheetSaveStatus').textContent,/cambió en otro dispositivo/);
+ assert(!get('sheetRetryCell'),'Do not offer to retry a known stale revision');
+ assert.deepEqual(provider.cell_values,{});
+ run('NATIVE_WORKS[0].workspace_layout=null');
+
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
