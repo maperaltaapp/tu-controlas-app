@@ -1886,8 +1886,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#controlActivity').isVisible(),false);
   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
   await page.fill('#controlQuantity','12');
+  await page.locator('#controlQuantity').press('Tab');
+  await page.locator('.tc-assignment-incidents').getByText(/^Incidencias detectadas/).waitFor();
   await page.locator('#controlSave').click();
-  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  try{await page.locator('#controlRowForm').waitFor({state:'detached',timeout:7000})}
+  catch(error){throw Error('Asignación general: '+await page.locator('#controlFormError').textContent(),{cause:error})}
   const savedResource=()=>page.evaluate(work=>readAll('elite_work_contractors','work_id=eq.'+work),fourDayWork);
   const [unplannedAssignment]=await savedResource();
   assert.equal(unplannedAssignment.activity_id,null);
@@ -1927,8 +1930,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-gantt-resource="'+beforePlanning.id+'"]').click();
   assert.equal(await page.locator('#controlActivity').inputValue(),partId);
   assert.equal(await page.locator('#controlQuantity').inputValue(),'12');
+  await page.locator('.tc-assignment-incidents').getByText(/^Incidencias detectadas/).waitFor();
   await page.locator('#controlSave').click();
-  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  try{await page.locator('#controlRowForm').waitFor({state:'detached',timeout:7000})}
+  catch(error){throw Error('Vinculación a partida: '+await page.locator('#controlFormError').textContent(),{cause:error})}
   const afterPlanning=await savedResource();
   assert.equal(afterPlanning.length,1,'Planning does not copy the existing assignment');
   assert.equal(afterPlanning[0].id,beforePlanning.id);
