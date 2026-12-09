@@ -2486,6 +2486,77 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS optional company link from a report: shared incident review, cancel, one confirmed link after lost response and untouched report draft.');
   }finally{await contextualPage.close()}
 
+  const incidentPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await incidentPage.goto('http://127.0.0.1:'+port);
+   await incidentPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   const fixture=await incidentPage.evaluate(async()=>{
+    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
+    const withoutPlan=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA').id;
+    const company=crypto.randomUUID(),id=crypto.randomUUID(),report=crypto.randomUUID(),date='2021-06-11';
+    const activity=TCGantt.leaves(planOf(work).phases).find(row=>!row.milestone).id;
+    await eliteRequest('/rest/v1/elite_contractors',{method:'POST',body:JSON.stringify({id:company,name:'Empresa de incidencia QA',kind:'subcontractor',capacity:1})});
+    CONTRACTORS=CONTRACTORS.concat(await readAll('elite_contractors','id=eq.'+company));
+    await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id:report,work_id:work,report_date:date,notes:'Parte existente QA',progress_pct:0,labor:[],machines:[],incidents:[]})});
+    await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({id,work_id:work,contractor_id:company,activity_id:activity,report_id:report,incident_date:date,severity:'warning',status:'open',description:'Revisar entrega QA',followup:'Seguimiento original QA'})});
+    await openIncidents(work);
+    return {work,withoutPlan,company,id,report,activity,date};
+   });
+   const link=incidentPage.locator('#incLinkCompany'),confirmation=incidentPage.locator('#tcGeneralCompanyLink');
+   await incidentPage.evaluate(company=>tcEditIncident(null,null,company),fixture.company);
+   assert(await link.isHidden(),'No link without a work');
+   await incidentPage.selectOption('#incFormWork',fixture.withoutPlan);
+   await link.waitFor();
+   assert(await incidentPage.locator('#incActivityField').isHidden(),'An unplanned work can still be linked');
+   await incidentPage.locator('#closeTask').click();
+   await incidentPage.locator('[data-incident="'+fixture.id+'"]').click();
+   await link.waitFor();
+   const original=await incidentPage.evaluate(id=>readAll('elite_incidents','id=eq.'+id),fixture.id);
+   assert.equal(original.length,1);
+   await incidentPage.selectOption('#incStatus','resolved');
+   await incidentPage.selectOption('#incSeverity','critical');
+   await incidentPage.fill('#incDate','2021-06-12');
+   await incidentPage.fill('#incDescription',' Borrador editado, no guardado QA ');
+   await incidentPage.fill('#incFollowup','Nota de seguimiento pendiente QA');
+   const snapshot=()=>incidentPage.locator('#incForm').evaluate(form=>Object.fromEntries([...form.querySelectorAll('input,select,textarea')].map(el=>[el.id,el.value])));
+   const draft=await snapshot();
+   assert.equal(draft.incReport,fixture.report);
+   assert.equal(draft.incActivity,fixture.activity);
+   const mutations=[];
+   await incidentPage.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
+    if(route.request().method()!=='GET')mutations.push({url:new URL(route.request().url()).pathname,body:route.request().postDataJSON()});
+    await route.continue();
+   });
+   await link.click();
+   await confirmation.getByText('Revisar entrega QA',{exact:false}).waitFor();
+   await confirmation.getByRole('button',{name:'Volver a la incidencia'}).click();
+   assert.deepEqual(await snapshot(),draft);
+   assert.deepEqual(mutations,[]);
+   await link.click();
+   await confirmation.getByText('Revisar entrega QA',{exact:false}).waitFor();
+   await incidentPage.keyboard.press('Escape');
+   assert.deepEqual(await snapshot(),draft);
+   assert.deepEqual(mutations,[]);
+   await link.click();
+   await confirmation.getByText('Revisar entrega QA',{exact:false}).waitFor();
+   await confirmation.locator('#tcGeneralLinkSave').click();
+   await incidentPage.locator('#incForm').waitFor();
+   assert.deepEqual(await snapshot(),draft,'Draft keeps date, status, severity, report, Gantt activity and text');
+   assert(await link.isHidden(),'An already linked company cannot be linked again');
+   assert.equal(mutations.length,1);
+   assert.equal(mutations[0].url,'/rest/v1/elite_work_contractors');
+   assert.equal(mutations[0].body.activity_id,null);
+   assert.equal(mutations[0].body.entry_date,null);
+   assert(mutations[0].body.incident_review?.fingerprint);
+   const saved=await incidentPage.evaluate(async ({id,work,company})=>({
+    incident:await readAll('elite_incidents','id=eq.'+id),
+    links:await readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company)
+   }),fixture);
+   assert.deepEqual(saved.incident,original,'Linking must not save or resolve the incident');
+   assert.deepEqual(saved.links.map(row=>row.id),[mutations[0].body.id]);
+   console.log('PASS optional company link from Incidencias: no Gantt required, no write on cancel, drafts preserve report/activity and no implicit incident change.');
+  }finally{await incidentPage.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
