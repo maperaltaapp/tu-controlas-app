@@ -906,6 +906,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await page.evaluate(()=>window.lastDraftConfirm),'¿Descartar los cambios del parte?');
    }
    await page.getByRole('button',{name:'Repetir en otros días'}).click();
+   // Initial availability reload redraws the date fields; interact with the finished batch.
+   await page.locator('[data-batch-date-button][aria-pressed=true]:enabled').waitFor();
    const batchNote=page.locator('[data-batch-field="observations"]').first();
    await batchNote.fill('Anotado en el lote');
    await page.keyboard.press('Escape');
@@ -3046,6 +3048,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(saved.contractor_id,company.id);
    assert.equal(saved.name,'Actividad conservada al registrar QA');
    console.log('PASS company registration from a Gantt activity preserves the draft and assigns only after explicit save.');
+   // Lose the response after the operational save actually commits in local PostgreSQL.
+   const beforeEdit=await ganttCompany.evaluate(work=>planOf(work).revision,fixture.work);
+   const saveRoutes=url=>/\/(?:tc_save_gantt_reviewed|elite_save_gantt)$/.test(url.pathname);
+   let committed=0;
+   await ganttCompany.route(saveRoutes,async route=>{
+    const response=await route.fetch();
+    if(!response.ok())return route.fulfill({response}); // possible legacy endpoint discovery
+    committed++;await route.abort('failed');
+   });
+   try{
+    await ganttCompany.evaluate(id=>gEdit(id),fixture.activity);
+    await ganttCompany.locator('#gaName').fill('Actividad verificada tras perder la respuesta QA');
+    await ganttCompany.locator('#gActivityForm button.dark').click();
+    await ganttCompany.locator('#gActivityForm').waitFor({state:'detached'});
+    await ganttCompany.locator('#gSaveState').filter({hasText:'Guardado confirmado tras recuperar la conexión'}).waitFor();
+    assert.equal(committed,1,'Recovery must rely on readback, not a second save');
+    const exact=await ganttCompany.evaluate(async ({work,activity})=>{
+     const [plan]=await readAll('elite_work_plans','work_id=eq.'+work),phase=plan.phases.find(row=>row.id===activity);
+     const [task]=await readAll('elite_tasks','id=eq.'+phase.task_id);
+     return {revision:plan.revision,phase,task,draft:G2.draft};
+    },fixture);
+    assert.equal(exact.revision,beforeEdit+1);assert.equal(exact.draft,null);
+    assert.equal(exact.phase.name,'Actividad verificada tras perder la respuesta QA');assert.equal(exact.task.title,exact.phase.name);
+    assert.equal(exact.phase.contractor_id,company.id);
+   }finally{await ganttCompany.unroute(saveRoutes)}
+   console.log('PASS operational Gantt save confirmed after lost response without writing twice; activity, linked task and company match.');
+
   }finally{await ganttCompany.close()}
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
