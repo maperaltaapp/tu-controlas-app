@@ -2619,6 +2619,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const preview=backupPage.locator('#tcBackupWorks [role=status]');
    await scope.selectOption({label:'Cimentación de prueba âé'});
    assert.equal(await preview.innerText(),'Partes: 1. No se ha restaurado ningún dato.');
+   const individual=backupPage.waitForEvent('download');
+   await backupPage.getByRole('button',{name:'Descargar datos de esta obra',exact:true}).click();
+   const workCopy=JSON.parse(fs.readFileSync(await (await individual).path(),'utf8'));
+   assert.equal(workCopy.format,'tu-controlas-obra-consulta');assert.equal(workCopy.restoration_supported,false);
+   assert.deepEqual(workCopy.tables.elite_works,[backupFixture.tables.elite_works[0]]);
+   assert.deepEqual(workCopy.tables.elite_daily_reports,backupFixture.tables.elite_daily_reports);
+   assert.deepEqual(workCopy.tables.elite_tasks,[]);
+   assert.equal(workCopy.source_sha256,expectedArchive.integrity.sha256);
+   await status('No se pueden restaurar desde ese archivo');
    await scope.selectOption({label:'Segunda obra de prueba QA'});
    assert.equal(await preview.innerText(),'Tareas: 1. No se ha restaurado ningún dato.');
    assert.equal(recoveryReads.size,0,'Checking one work does not read the destination');

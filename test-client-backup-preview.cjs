@@ -73,10 +73,26 @@ const asFile=text=>({size:Buffer.byteLength(text),text:async()=>text});
  const sample=await V4.build({userId:A,read:async()=>({owner_id:A,exported_at:'2026-12-01T10:00:00Z',tables:v4Tables,counts:Object.fromEntries(Object.entries(v4Tables).map(([name,rows])=>[name,rows.length]))})});
  const byWork=await P.inspect({file:asFile(sample.json),userId:A,exportApi:V4});
  assert.deepEqual(byWork.works,[
-  {name:'A',sections:[['Tareas',1],['Previsiones guardadas',1]]},
-  {name:'B',sections:[['Partes',1]]}
+  {id:work,name:'A',sections:[['Tareas',1],['Previsiones guardadas',1]]},
+  {id:otherWork,name:'B',sections:[['Partes',1]]}
  ]);
  assert.equal(byWork.records,7,'Circuits for whole-account checks still include personal and shared records');
+ const opts={file:asFile(sample.json),userId:A,exportApi:V4,workId:work,expectedHash:byWork.sha256};
+ const single=await P.buildWorkCopy(opts);
+ const {integrity,...payload}=JSON.parse(single.json);
+ assert.equal(integrity.sha256,require('node:crypto').createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
+ assert.equal(payload.format,'tu-controlas-obra-consulta');assert.equal(payload.restoration_supported,false);
+ assert.equal(payload.source_sha256,byWork.sha256);
+ assert.deepEqual(payload.tables.elite_works,[v4Tables.elite_works[0]]);
+ assert.deepEqual(payload.tables.elite_tasks,[v4Tables.elite_tasks[0]]);
+ assert.deepEqual(payload.tables.elite_daily_reports,[]);
+ assert.deepEqual(payload.tables.tc_cost_forecast_snapshots,v4Tables.tc_cost_forecast_snapshots);
+ assert(!Object.hasOwn(payload.tables,'elite_contractors')&&!single.json.includes(otherWork),'The selected work copy does not include unrelated records');
+ await assert.rejects(P.buildWorkCopy({...opts,expectedHash:'different'}),/verificar la copia/);
+ await assert.rejects(P.buildWorkCopy({...opts,workId:'otra-obra'}),/encontrar la obra/);
+ let authorized=true;
+ await assert.rejects(P.buildWorkCopy({...opts,file:{text:async()=>{authorized=false;return sample.json}},guard:()=>{if(!authorized)throw Error('Sesión cambiada')}}),/Sesión cambiada/);
+ await assert.rejects(V4.verify(JSON.parse(single.json),A),/incompatible/);
  const companyId='company-1';
  const companyRows={elite_contractors:[{id:companyId,user_id:A}],elite_incidents:[{id:'incident-company',contractor_id:companyId,work_id:null,user_id:A}]};
  const companyCopy=await E.build({userId:A,read:async table=>companyRows[table]||[]});
