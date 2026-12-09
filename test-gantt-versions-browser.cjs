@@ -1980,7 +1980,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const secondResource=await page.evaluate(async({work,activity})=>{
    const send=(table,body,method='POST',query='')=>eliteRequest('/rest/v1/'+table+query,{method,headers:{Prefer:'return=representation'},body:JSON.stringify(body)});
    const company=crypto.randomUUID(),concept=crypto.randomUUID(),id=crypto.randomUUID();
-   await send('elite_contractors',{id:company,name:'Topografía QA sin tarifa',kind:'supplier',catalog:[{id:concept,name:'Replanteo QA',kind:'service',unit:'servicio',active:true}]});
+   await send('elite_contractors',{id:company,name:'Topografía QA sin tarifa',kind:'supplier',capacity:1,catalog:[{id:concept,name:'Replanteo QA',kind:'service',unit:'servicio',active:true}]});
    const [created]=await send('elite_work_contractors',{id,work_id:work,activity_id:activity,contractor_id:company,concept_id:concept,name:'Topografía QA sin tarifa',kind:'supplier',planned_quantity:2});
    return {id,updated_at:created.updated_at};
   },{work:fourDayWork,activity:partId});
