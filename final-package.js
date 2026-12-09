@@ -114,8 +114,10 @@ function templateChoices(){
  const owner=session?.user?.id;
  if(!owner)return [];
  const providersOccupied=WORK_CONTRACTORS.some(row=>row.work_id===checkWorkId)||!!work()?.workspace_layout?.sheets?.providers;
- const availableSections=new Set(CHECKLIST_ITEMS.map(row=>row.work_id+'|'+row.section));
- const availableProviders=new Set(WORK_CONTRACTORS.map(row=>row.work_id));
+ const freshTemplates=checklistSnapshot?.templates||[];
+ const freshProviderWorks=checklistSnapshot?.providerWorks||[];
+ const availableSections=new Set((checklistSnapshot?freshTemplates:CHECKLIST_ITEMS).map(row=>row.work_id+'|'+row.section));
+ const availableProviders=new Set((checklistSnapshot?freshProviderWorks:WORK_CONTRACTORS).map(row=>row.work_id));
  return NATIVE_WORKS.filter(w=>w.id!==checkWorkId&&w.user_id===owner).flatMap(w=>
   Object.entries(sections(w)).flatMap(([section,name])=>{
    const layoutExists=!!w.workspace_layout?.sheets?.[section];
@@ -201,19 +203,32 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
  const owner=session?.user?.id,epoch=sessionEpoch;
  const recentRegistryReturn=selectedSection==='suppliers'&&mode==='supplierRegistry'
   &&Date.now()-(checklistSnapshot?.confirmedAt||0)<20000;
+ const nextWork=workId||NATIVE_WORKS.find(w=>!w.archived_at)?.id||'';
  const reuse=!!owner&&nativeReady&&(selectedSection===(supplier?'suppliers':'checklist')||recentRegistryReturn)
-  &&checklistSnapshot?.owner===owner&&checklistSnapshot?.epoch===epoch;
- checkWorkId=workId||NATIVE_WORKS.find(w=>!w.archived_at)?.id||'';checkSection=section;const names=sections();if(!Object.hasOwn(names,section))checkSection=defaultSection(work());mode=supplier?'supplierChecklist':'checklist';workDetailId=null;selectSection(supplier?'suppliers':'checklist');const c=ctx(),sequence=++loadSequence;
- // A single confirmed snapshot covers all checklist types and works of this account.
- // Switching templates or returning promptly from the directory reuses the same session snapshot.
- if(reuse){renderChecklist();return}
+  &&checklistSnapshot?.owner===owner&&checklistSnapshot?.epoch===epoch&&checklistSnapshot?.work===nextWork;
+ checkWorkId=nextWork;checkSection=section;const names=sections();if(!Object.hasOwn(names,section))checkSection=defaultSection(work());mode=supplier?'supplierChecklist':'checklist';workDetailId=null;selectSection(supplier?'suppliers':'checklist');const c=ctx(),sequence=++loadSequence;
+ // A confirmed snapshot can be reused between types for the same work, not across works.
+ if(reuse||!c.work){renderChecklist();return}
  checklistSnapshot=null;
  $('content').innerHTML='<p role="status">Cargando planilla…</p>';
  try{
-  const [rows,providers,tasks]=await Promise.all([readAll('elite_work_checklist_items','order=position.asc,created_at.asc,id.asc'),readActiveAssignments('order=created_at.asc,id.asc'),readAll('elite_tasks','order=position.asc,created_at.asc,id.asc')]);
+  const filter='work_id=eq.'+encodeURIComponent(c.work)+'&';
+  const [rows,providers,tasks,templates,providerWorks]=await Promise.all([
+   readAll('elite_work_checklist_items',filter+'order=position.asc,created_at.asc,id.asc'),
+   readActiveAssignments(filter+'order=created_at.asc,id.asc'),
+   readAll('elite_tasks',filter+'order=position.asc,created_at.asc,id.asc'),
+   readAll('elite_work_checklist_items','order=work_id.asc,section.asc,id.asc','user_id,work_id,section'),
+   readActiveAssignments('order=work_id.asc,id.asc','user_id,work_id')
+  ]);
   if(!live(c)||sequence!==loadSequence)return;
-  CHECKLIST_ITEMS=rows;WORK_CONTRACTORS=providers;OWN_TASKS=tasks;
-  checklistSnapshot={owner,epoch,confirmedAt:Date.now()};
+  if([...rows,...providers,...tasks].some(row=>row.work_id!==c.work||row.user_id!==owner)||
+     [...templates,...providerWorks].some(row=>row.user_id!==owner))throw Error('No se pudieron comprobar los datos de esta obra.');
+  const mergeWork=(cache,confirmed)=>cache.filter(row=>row.work_id!==c.work).concat(confirmed);
+  const originalOrder=(a,b)=>Number(a.position??Infinity)-Number(b.position??Infinity)||String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.id).localeCompare(String(b.id));
+  CHECKLIST_ITEMS=mergeWork(CHECKLIST_ITEMS,rows).sort(originalOrder);
+  WORK_CONTRACTORS=mergeWork(WORK_CONTRACTORS,providers);
+  OWN_TASKS=mergeWork(OWN_TASKS,tasks).sort(originalOrder);
+  checklistSnapshot={owner,epoch,work:c.work,templates,providerWorks,confirmedAt:Date.now()};
   renderChecklist();
  }catch(e){
   if(live(c)&&sequence===loadSequence){checklistSnapshot=null;$('content').innerHTML='<p class="err">'+E(e.message)+'</p><button onclick="tcSheetRefresh()">Reintentar</button>'}
