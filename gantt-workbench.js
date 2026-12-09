@@ -163,18 +163,37 @@ root.tcGanttCompanyOptions=function(work,selected){
  const options=tcWorkCompanyGroups(work,selected).filter(([,companies])=>companies.length);
  return '<option value="">Sin asignar</option>'+options.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.name)}</option>`).join('')}</optgroup>`).join('');
 };
-function showGanttResources(id){
- const work=G2.work,activity=leaves(planOf(work).phases).find(row=>row.id===id);
- if(!activity||G2.draft||!root.tcGanttViewIdentity?.().startsWith('updated:'))return;
- const active=WORK_CONTRACTORS.filter(row=>row.work_id===work&&!row.unlinked_at);
- const linked=active.filter(row=>row.activity_id===id);
- const available=active.filter(row=>!row.activity_id),names=new Map(CONTRACTORS.map(company=>[company.id,company.name]));
- const estimate=root.TCCompanyTerms?.plannedActivityCost(active,work,activity);
- const forecast=estimate==null?'':`<p class="small" data-gantt-resource-estimate>Coste previsto de los recursos: <strong>${esc(new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(estimate))}</strong></p>`;
- const list=rows=>rows.map(row=>`<button type="button" class="light" data-gantt-resource="${esc(row.id)}">${esc(assignmentDisplayName(row,names))}${row.concept_name?' · '+esc(row.concept_name):''}${row.planned_quantity!=null?' · '+esc(row.planned_quantity)+' '+esc(row.concept_unit):''}</button>`).join('');
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Recursos de ${esc(activity.name)}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><div class="tc-catalog-list">${list(linked)||'<p class="small">Sin recursos asignados.</p>'}</div>${forecast}${available.length?`<details><summary>Vincular una asignación de la obra</summary><div class="tc-catalog-list">${list(available)}</div></details>`:''}<button type="button" class="dark" id="ganttNewResource">+ Asignar recurso</button></div>`);
- dialog.querySelector('#ganttNewResource').onclick=()=>editWorkContractor(null,activity.contractor_id,{workId:work,activityId:id});
- dialog.querySelectorAll('[data-gantt-resource]').forEach(button=>button.onclick=()=>editWorkContractor(button.dataset.ganttResource,null,{workId:work,activityId:id}));
+async function showGanttResources(id){
+ const work=G2.work,epoch=sessionEpoch,owner=session?.user?.id,view=root.tcGanttViewIdentity?.(),plan=planOf(work);
+ const activity=leaves(plan.phases).find(row=>row.id===id);
+ if(!owner||!session?.access_token||!activity||G2.draft||!view?.startsWith('updated:'))return;
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Recursos de ${esc(activity.name)}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><div id="ganttResourceList"><p role="status">Cargando asignaciones…</p></div></div>`);
+ const panel=dialog.querySelector('#ganttResourceList');
+ const sameView=()=>sessionEpoch===epoch&&session?.user?.id===owner&&!!session?.access_token&&G2.work===work&&mode==='gantts'&&!G2.draft&&planOf(work).revision===plan.revision&&root.tcGanttViewIdentity?.()===view;
+ const current=()=>sameView()&&dialog.isConnected&&dialog===$g('taskDialog');
+ let loaded=false;
+ const close=()=>{const refresh=loaded&&current();dialog.remove();if(refresh)gRender();};
+ dialog.querySelector('#closeTask').onclick=close;
+ dialog.addEventListener('cancel',event=>{event.preventDefault();event.stopImmediatePropagation();close()},true);
+ try{
+  const active=await readActiveAssignments('work_id=eq.'+encodeURIComponent(work)+'&order=created_at.asc,id.asc');
+  if(!current())return;
+  if(active.some(row=>row.work_id!==work||row.user_id!==owner||row.unlinked_at))throw Error('No se pudieron comprobar las asignaciones.');
+  WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat(active);
+  loaded=true;
+  const linked=active.filter(row=>row.activity_id===id);
+  const available=active.filter(row=>!row.activity_id),names=new Map(CONTRACTORS.map(company=>[company.id,company.name]));
+  const estimate=root.TCCompanyTerms?.plannedActivityCost(active,work,activity);
+  const forecast=estimate==null?'':`<p class="small" data-gantt-resource-estimate>Coste previsto de los recursos: <strong>${esc(new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(estimate))}</strong></p>`;
+  const list=rows=>rows.map(row=>`<button type="button" class="light" data-gantt-resource="${esc(row.id)}">${esc(assignmentDisplayName(row,names))}${row.concept_name?' · '+esc(row.concept_name):''}${row.planned_quantity!=null?' · '+esc(row.planned_quantity)+' '+esc(row.concept_unit):''}</button>`).join('');
+  panel.innerHTML=`<div class="tc-catalog-list">${list(linked)||'<p class="small">Sin recursos asignados.</p>'}</div>${forecast}${available.length?`<details><summary>Vincular una asignación de la obra</summary><div class="tc-catalog-list">${list(available)}</div></details>`:''}<button type="button" class="dark" id="ganttNewResource">+ Asignar recurso</button>`;
+  panel.querySelector('#ganttNewResource').onclick=()=>{if(current())editWorkContractor(null,activity.contractor_id,{workId:work,activityId:id})};
+  panel.querySelectorAll('[data-gantt-resource]').forEach(button=>button.onclick=()=>{if(current())editWorkContractor(button.dataset.ganttResource,null,{workId:work,activityId:id})});
+ }catch{
+  if(!current())return;
+  panel.innerHTML='<p class="err" role="alert">No se pudieron cargar las asignaciones.</p><button class="light" type="button">Reintentar</button>';
+  panel.querySelector('button').onclick=()=>{if(current())void showGanttResources(id)};
+ }
 }
 root.tcGanttActivityResources=showGanttResources;
 function activityAvailabilityReview(work,form){
