@@ -152,15 +152,25 @@ function latestK(records,date){
 const isIncluded=r=>r?.cost_includes_indirect===true;
 function calcMargin(r,k){if(!r)return null;return margin(Number(r.forecast_revenue),effectiveCost(Number(r.total_cost),k,isIncluded(r)));}
 
-function summary({records=[],date,offerCost=null,contract=null,referenceEconomicId=undefined,offerEconomicId=undefined}){
+// A revisioned forecast uses the sale captured with that worksheet, never
+// a later edit to the current sale, even if it is backdated to the same cut.
+function worksheetSale(worksheet,versions,contract){
+ const meta=worksheet.worksheet_meta,ref=meta.planning,id=ref?.reference_id;
+ if(typeof id!=='string'||!id.trim())return {amount:valid(contract)?contract:null,basis:null};
+ const saved=versions.find(v=>v.id===id&&v.kind==='planned'&&v.status==='approved'&&!v.legacy&&
+  v.version===ref.reference_version&&String(v.scope??'').trim()===String(ref.reference_scope??'').trim()&&
+  Number.isFinite(day(v.approved_date))&&day(v.approved_date)<=day(worksheet.as_of));
+ return {amount:saved?explicitAmount(meta.sale_total):null,basis:saved?'saved':'unverified'};
+}
+function summary({records=[],date,offerCost=null,contract=null,referenceEconomicId=undefined,offerEconomicId=undefined,planningVersions=[]}){
  const worksheet=records.filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=date&&r.worksheet_meta?.input).sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.id).localeCompare(String(b.id))).at(-1);
  let offer=offerEconomicId===undefined?first(records,'offer',date):records.find(r=>r.id===offerEconomicId&&r.snapshot_type==='offer'&&r.as_of<=date)||null,initial=referenceEconomicId===undefined?first(records,'pm_initial',date):records.find(r=>r.id===referenceEconomicId&&['pm_initial','baseline'].includes(r.snapshot_type)&&r.as_of<=date)||null,baseline=referenceEconomicId===undefined?latest(records,'baseline',date):records.find(r=>r.id===referenceEconomicId&&r.snapshot_type==='baseline'&&r.as_of<=date)||null,forecast=latest(records,'forecast',date);
  if(worksheet){
-  const meta=worksheet.worksheet_meta;
+  const meta=worksheet.worksheet_meta,expectedSale=worksheetSale(worksheet,planningVersions,contract);
   const record=key=>{
    const total=meta.totals?.[key];if(total===null||total===undefined||!valid(Number(total)))return null;
-   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:valid(contract)?contract:null,
-    actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:null,_worksheet:true};
+   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:key==='updated'?expectedSale.amount:valid(contract)?contract:null,
+    actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:null,_worksheet:true,sale_basis:key==='updated'?expectedSale.basis:null};
   };
   // A formal contractual version owns both its sale and offer cost. The
   // worksheet does not link that column to a contractual version, so it
@@ -353,12 +363,16 @@ function forecastBreakdown(record,k=null){
  const final=total===null?null:effectiveCost(total,k,isIncluded(record));
  return {actual,remaining,total,consistent,final,indirect:final!==null&&total!==null?Math.round((final-total)*100)/100:null};
 }
-function forecastDetail(record,k=null){
+function forecastDetail(record,k=null,currentContract=undefined){
  if(!record)return '<p class="ec-source">Sin previsión actualizada guardada. Registra el coste acumulado y el trabajo pendiente desde Costes directos.</p>';
  const b=forecastBreakdown(record,k),dateLabel=new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z'));
  const exactMoney=value=>Number.isFinite(value)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(value):'Sin datos';
  const rows=[['Coste real acumulado',b.actual],['Coste pendiente estimado',b.remaining],['Coste previsto actualizado registrado',b.total]];
  if(validK(k)&&!isIncluded(record))rows.push(['Indirectos añadidos · K '+pct(k),b.indirect],['Coste previsto actualizado con K',b.final]);
+ if(record.sale_basis==='unverified'||record.sale_basis==='saved'&&(record.forecast_revenue===null||currentContract!==undefined&&record.forecast_revenue!==currentContract)){
+  rows.push(['Venta registrada con la previsión',record.forecast_revenue]);
+ }
+
  const registered=record.created_at&&Number.isFinite(Date.parse(record.created_at))?new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',dateStyle:'short',timeStyle:'short'}).format(new Date(record.created_at)):null;
  return `<div class="ec-forecast-detail"><p class="ec-source">Previsión al ${esc(dateLabel)} · Fecha de corte económica.</p>
  <p class="ec-source">${registered?'Registrada el '+esc(registered)+'.':'Fecha de registro no disponible.'} Importes conservados con los datos disponibles al guardar.</p>

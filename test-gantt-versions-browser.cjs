@@ -1618,6 +1618,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),offer('offer-scope-0','2026-11-02',85000,100000),
      offer('offer-scope-1','2026-11-19',102000,120000),offer('offer-scope-2','2026-12-01',105000,175000)]});
    }
+   if(scenario==='saved-sale'||scenario==='saved-sale-missing'){
+    const saved=make(1,95000,115000,'Ampliación QA',false);
+    saved.worksheet_meta.sale_total=scenario==='saved-sale'?120000:null;
+    return route.fulfill({json:[saved]});
+   }
    if(scenario==='historical'||scenario==='v0missing'){
     const baseline=(v,as_of,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of,total_cost:total,
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
@@ -1672,6 +1677,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#ecIndirects>summary').click();
    await page.locator('#ecIndirects').getByText('Sin oferta vinculada',{exact:true}).waitFor();
    await page.evaluate(work=>{const p=planOf(work);p.reference_versions=p.reference_versions.filter(v=>v.kind!=='contractual')},cutoffWork);
+   const liveSale=page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong');
+   const originalSale=await liveSale.innerText();
+   scenario='saved-sale';
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const forecastMargin=page.locator('.compare-bars').first().locator('b').last();
+   assert.equal((await forecastMargin.innerText()).replace(/\s/g,''),'4,2%');
+   assert.equal(await liveSale.innerText(),originalSale,'Do not replace the independently recorded selling price');
+   await page.locator('#ecForecast>summary').click();
+   assert.match(await page.getByText('Venta registrada con la previsión',{exact:true}).locator('..').innerText(),/120\.000,00/);
+   scenario='saved-sale-missing';
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await forecastMargin.innerText(),'—','A missing saved sale does not become the current sale');
+   await page.locator('#ecForecast>summary').click();
+   assert.match(await page.getByText('Venta registrada con la previsión',{exact:true}).locator('..').innerText(),/Sin datos/);
    scenario='historical';
    await page.evaluate(work=>{
     const live=planOf(work),observations=[{date:'2026-11-18',percent:50},{date:'2026-12-04',percent:80}];

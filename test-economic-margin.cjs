@@ -273,3 +273,26 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.equal(JSON.stringify(sources),old);
  console.log('PASS: approved offer uses its own sale, cost and date alongside a worksheet; an unlinked revision does not borrow an old offer.');
 }
+
+{
+ const date='2026-12-05',version={id:'global-v1',kind:'planned',status:'approved',version:1,scope:'Alcance ampliado',approved_date:'2026-11-27'};
+ const worksheet={id:'sheet',as_of:date,snapshot_type:'worksheet',worksheet_meta:{planning:{reference_id:version.id,reference_version:1,reference_scope:version.scope},input:{includes_indirect:{updated:false}},sale_total:120000,totals:{updated:115000}}};
+ const show=(sheet=worksheet,versions=[version],contract=160000)=>M.summary({records:[sheet],date,contract,planningVersions:versions});
+ const initial=JSON.stringify(worksheet),locked=show();
+ assert.equal(locked.currentSale,120000);assert.equal(locked.contract,160000);
+ assert.equal(locked.benefit,5000);
+ assert(Math.abs(locked.currentMargin-100/24)<1e-10);
+ assert.equal(show(worksheet,[version],130000).currentMargin,locked.currentMargin,'Backdated changes to current sales do not rewrite the saved forecast margin');
+ assert.match(M.forecastDetail(locked.forecast,null,160000),/Venta registrada con la previsión/);
+ assert(!M.forecastDetail(locked.forecast,null,120000).includes('Venta registrada con la previsión'),'Do not repeat the same sale');
+ for(const versions of [[],[{...version,status:'draft'}],[{...version,approved_date:'2026-12-06'}],[{...version,scope:'Distinto'}],[{...version,approved_date:null}]]){
+  assert.equal(show(worksheet,versions).currentSale,null);
+  assert.equal(show(worksheet,versions).currentMargin,null);
+ }
+ const withSale=sale=>({...worksheet,worksheet_meta:{...worksheet.worksheet_meta,sale_total:sale}});
+ assert.equal(show(withSale(null)).currentMargin,null);
+ assert.equal(show(withSale(0)).currentSale,0);assert.equal(show(withSale(0)).currentMargin,null);
+ assert.equal(show({...worksheet,worksheet_meta:{...worksheet.worksheet_meta,planning:null}}).currentSale,160000);
+ assert.equal(JSON.stringify(worksheet),initial);
+ console.log('PASS: versioned forecast margin uses frozen sale only if the approved planning reference is proven; unversioned fallback unchanged.');
+}
