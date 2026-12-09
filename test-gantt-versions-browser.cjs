@@ -1499,6 +1499,28 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(workSaveResponses,2,'Each lost response was recovered by reads instead of repeating the write');
   await page.unroute(workSaveRoute);
   assert.equal(await page.evaluate(()=>NATIVE_WORKS.filter(w=>w.name==='Obra de precio manual QA').length),1);
+  const directSale=url=>url.pathname.endsWith('/rest/v1/rpc/tc_set_manual_cost');
+  const saleReadback=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+  let directWrites=0,interruptRead=false;
+  await page.route(directSale,async route=>{
+   const args=route.request().postDataJSON();assert.equal(args.target_kind,'contract');
+   directWrites++;const saved=await route.fetch();assert(saved.ok());
+   interruptRead=true;await route.abort('failed');
+  });
+  await page.route(saleReadback,async route=>{if(interruptRead){interruptRead=false;return route.fulfill({status:503,json:{message:'Interrupción QA'}})}return route.continue()});
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecContractValues').click();
+  const saleCell=page.getByLabel('Precio de venta (€)',{exact:true});
+  await saleCell.fill('52500');await saleCell.press('Tab');
+  await page.locator('#ecCellStatus').getByText(/No se pudo confirmar/).waitFor();
+  assert.equal(await saleCell.inputValue(),'52500');
+  await page.locator('#ecConfirmSale').click();
+  await page.locator('#ecCellStatus').getByText('Importe guardado.',{exact:true}).waitFor();
+  assert.equal(directWrites,1);
+  await page.unroute(directSale);await page.unroute(saleReadback);
+  await page.locator('#ecEntryToggle').click();
+  assert.match(await page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong').innerText(),/52\.500/);
+  console.log('PASS direct contract sale retry: exact ledger readback after two interruptions, one write, confirmed value kept.');
   const beforeLifecycle=await page.evaluate(async id=>{
    const work=(await readAll('elite_works','id=eq.'+id))[0];
    return {work,ledger:await readAll('elite_work_economic_entries','work_id=eq.'+id)};

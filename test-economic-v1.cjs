@@ -578,3 +578,19 @@ console.log('PASS: prepared cost distribution matches original daily cents, half
   console.log(`PASS: initial S curve, ${rows.length} lines × ${dates.length} dates, ${oldReads}->${reads} amount reads, ${(t1-t0).toFixed(2)}->${(t2-t1).toFixed(2)} ms locally; identical rendered geometry.`);
  }finally{if(oldCalendar===undefined)delete global.TCWorkCalendar;else global.TCWorkCalendar=oldCalendar}
 }
+
+{
+ const scope={id:'w',owner:'u',cut:'2026-12-09'};
+ const row=(id,amount,extra={})=>({id,amount,work_id:'w',user_id:'u',kind:'contract',activity_id:null,source_name:'Entrada manual',entry_date:'2026-12-08',...extra});
+ const before=[row('a',52000),row('b',50)];
+ assert.equal(E.saleSaveState(before,before,52500,scope),'unchanged');
+ assert.equal(E.saleSaveState(before,[row('b',0),row('a',52500)],52500,scope),'saved');
+ assert.equal(E.saleSaveState(before,[row('a',50000),row('b',2500)],52500,scope),'conflict','Same total is not same update');
+ assert.equal(E.saleSaveState(before,[row('x',52500)],52500,scope),'conflict','Different record is not a confirmed write');
+ assert.equal(E.saleSaveState([],[],0,scope),'unchanged');
+ assert.equal(E.saleSaveState([],[row('a',0)],0,scope),'saved');
+ assert.equal(E.saleSaveState([],[row('a',0,{user_id:'other'})],0,scope),'conflict');
+ assert.equal(E.saleSaveState([],[row('a',0,{source_name:'Documento'})],0,scope),'conflict');
+ assert.equal(E.saleSaveState([],[row('a',0,{entry_date:'2026-12-10'})],0,scope),'conflict');
+ console.log('PASS price save identity: updated row IDs, exact cents, source and cutoff, and explicit zero.');
+}
