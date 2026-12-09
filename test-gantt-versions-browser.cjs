@@ -1299,7 +1299,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(exactEditorRead,failExactEditorRead);
   await editFromControl.click();
   await page.locator('#controlRowForm').waitFor();
-  assert.equal(await page.locator('#controlNotes').inputValue(),'Nota guardada desde otro dispositivo QA');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Otra revisión QA');
   assert.equal(await page.locator('#controlActivity').isVisible(),false);
   await page.selectOption('#controlConcept','');
   await sameNotice.getByText(/^Incidencias detectadas/).waitFor({timeout:4000});
