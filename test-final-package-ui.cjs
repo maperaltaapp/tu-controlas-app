@@ -135,6 +135,43 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.equal(get('controlStageForm'),null);
  ctx.refreshControls=originalRefresh;
 
+ // Refreshing one work's provider checklist should not reread or replace data for other works.
+ const otherScope='57575757-5757-4757-8757-575757575757';
+ const scopedTasks=[savedStage,...Array.from({length:3999},(_,i)=>({id:'other-task-'+i,user_id:'A',work_id:otherScope,title:'Otra tarea QA'}))];
+ const scopedAssignments=[provider,...Array.from({length:799},(_,i)=>({id:'other-assignment-'+i,user_id:'A',work_id:otherScope,name:'Otra asignación QA'}))];
+ ctx.scopeTasks=scopedTasks;ctx.scopeAssignments=scopedAssignments;
+ run('OWN_TASKS=scopeTasks;WORK_CONTRACTORS=scopeAssignments');
+ const requestsAfterStage=[];
+ const fakeBulkRead=async (table,query)=>{
+  const source=table==='elite_tasks'?scopedTasks:scopedAssignments;
+  const wanted=new URLSearchParams(query).get('work_id');
+  const rows=wanted?source.filter(row=>'eq.'+row.work_id===wanted):source;
+  requestsAfterStage.push({table,wanted,size:rows.length});return rows;
+ };
+ ctx.readAll=fakeBulkRead;
+ await ctx.refreshControls(id);
+ const rowsRequested=requestsAfterStage.reduce((n,x)=>n+x.size,0);
+ console.log('QA provider stage refresh returned '+rowsRequested+' rows in '+requestsAfterStage.length+' requests');
+ assert.deepEqual(requestsAfterStage.map(x=>[x.table,x.wanted,x.size]),[['elite_work_contractors','eq.'+id,1],['elite_tasks','eq.'+id,1]]);
+ assert.equal(run('OWN_TASKS.length'),4000);assert.equal(run('WORK_CONTRACTORS.length'),800);
+ assert.equal(run('OWN_TASKS.find(t=>t.id===scopeTasks[0].id).description'),'Contrato recibido QA');
+ let finishLate;
+ const late=new Promise(resolve=>{finishLate=resolve});
+ ctx.readAll=async()=>late;
+ const obsolete=ctx.refreshControls(id);
+ run('checkWorkId=scopeTasks[1].work_id');
+ finishLate([]);await obsolete;
+ assert.equal(run('OWN_TASKS.length'),4000,'Changing the selected work ignores an older response');
+ assert.equal(run('WORK_CONTRACTORS.length'),800);
+ run('checkWorkId=scopeTasks[0].work_id');
+ ctx.readAll=async()=>[{id:'fuera-del-alcance',user_id:'A',work_id:otherScope}];
+ await assert.rejects(ctx.refreshControls(id),/datos de esta obra/);
+ assert.equal(run('WORK_CONTRACTORS.length'),800,'Out-of-scope data cannot overwrite the selected work');
+ ctx.readAll=fakeBulkRead;requestsAfterStage.length=0;
+ await ctx.refreshControls();
+ assert.equal(requestsAfterStage.reduce((n,x)=>n+x.size,0),4800,'The unscoped view still refreshes the whole account');
+ run('OWN_TASKS=[];WORK_CONTRACTORS=[scopeAssignments[0]]');
+
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');

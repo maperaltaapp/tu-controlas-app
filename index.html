@@ -1464,13 +1464,24 @@ function renderControlTable(){
  $('title').textContent='Checklist';$('content').innerHTML=`<div class="panel control-panel"><div class="task-toolbar"><button class="light" onclick="openChecklist('providers','${planningWork||''}')">← Checklist</button><button class="dark" onclick="editWorkContractor()">+ Subcontrata / proveedor</button></div>${work?'<p class="small">'+esc(work.name)+'</p>':''}<div class="control-tools"><select id="controlWork" aria-label="Obra"><option value="">Todas las obras</option>${activeWorks.map(w=>`<option value="${w.id}" ${w.id===planningWork?'selected':''}>${esc(w.name)}</option>`).join('')}</select><input id="controlSearch" aria-label="Buscar subcontrata o trabajo" placeholder="Buscar subcontrata o trabajo" value="${esc(controlQuery)}"><select id="controlFilter" aria-label="Mostrar etapas">${fieldOptions({all:'Todas',overdue:'Con etapas vencidas'},controlFilter)}</select></div><p class="small">${base.length} registros · <b class="${overdue?'err':''}">${overdue} etapas vencidas</b> · ${upcoming} vencen en 7 días. Toca una celda para editar.</p><div id="controlError" class="status err" role="status"></div><div class="control-scroll" tabindex="0" aria-label="Cuadro de subcontratas, desplazamiento horizontal"><table class="control-table"><thead><tr><th>Subcontrata / proveedor</th>${!work?'<th>Obra</th>':''}<th>Entrada prevista</th>${Object.values(CONTROL_STEPS).map(v=>`<th>${v}</th>`).join('')}<th>Editar</th></tr></thead><tbody>${rows.map(c=>`<tr><th scope="row"><button class="control-name" onclick="editWorkContractor('${c.id}')">${esc(c.name)}<small class="control-activity">${esc([c.concept_name||c.scope,c.planned_quantity!=null?c.planned_quantity+' '+c.concept_unit:null,c.activity_name].filter(Boolean).join(' · ')||'Sin actividad definida')}</small></button></th>${!work?`<td>${esc(NATIVE_WORKS.find(w=>w.id===c.work_id)?.name||'')}</td>`:''}<td><button class="control-text" onclick="editWorkContractor('${c.id}')">${c.entry_date?workDateLabel(c.entry_date):'Sin definir'}</button></td>${Object.keys(CONTROL_STEPS).map(k=>`<td>${controlCell(c,k)}</td>`).join('')}<td><button class="light" onclick="editWorkContractor('${c.id}')" aria-label="Editar ${esc(c.name)}">✎</button></td></tr>`).join('')||`<tr><td colspan="${work?11:12}">Sin registros en esta vista. Añade una subcontrata o proveedor.</td></tr>`}</tbody></table></div><p class="small">Fechas y avisos independientes por etapa. Las etapas con fecha aparecen también en Tareas y Calendario. Completar una etapa detiene sus avisos.</p></div>`;
  $('controlWork').onchange=e=>openContractors(e.target.value||null);$('controlFilter').onchange=e=>{controlFilter=e.target.value;renderControlTable()};$('controlSearch').onchange=e=>{controlQuery=e.target.value;renderControlTable()};
 }
-async function refreshControls(){
- const epoch=sessionEpoch,owner=session?.user?.id,screen=selectedSection;
- const [rows,tasks]=await Promise.all([readActiveAssignments('order=created_at.asc,id.asc'),readAll('elite_tasks','order=position.asc,created_at.asc,id.asc')]);
- if(!owner||session?.user?.id!==owner||sessionEpoch!==epoch)return;
- WORK_CONTRACTORS=rows;OWN_TASKS=tasks;DATA=nativeBoards();
- if(selectedSection!==screen)return;
- if(screen==='checklist'&&checkSection==='providers')renderChecklist();
+let controlRefreshVersion=0;
+async function refreshControls(workId=null){
+ const epoch=sessionEpoch,owner=session?.user?.id,screen=selectedSection,view=mode,version=++controlRefreshVersion;
+ const sheetVisible=()=>['checklist','supplierChecklist'].includes(mode)&&checkSection==='providers'&&!!$('sheetWork');
+ const visibleWork=()=>sheetVisible()?checkWorkId:$('controlWork')?.value||(mode==='gantts'&&selectedSection==='gantts'?G2.work:null);
+ const scope=workId&&visibleWork()===workId?workId:null;
+ const prefix=scope?'work_id=eq.'+encodeURIComponent(scope)+'&':'';
+ const [rows,tasks]=await Promise.all([readActiveAssignments(prefix+'order=created_at.asc,id.asc'),readAll('elite_tasks',prefix+'order=position.asc,created_at.asc,id.asc')]);
+ if(!owner||session?.user?.id!==owner||sessionEpoch!==epoch||version!==controlRefreshVersion)return;
+ if(scope){
+  if(selectedSection!==screen||mode!==view||visibleWork()!==scope)return;
+  if([...rows,...tasks].some(row=>row.work_id!==scope||row.user_id!==owner))throw Error('No se pudieron comprobar los datos de esta obra.');
+  WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==scope).concat(rows);
+  OWN_TASKS=OWN_TASKS.filter(row=>row.work_id!==scope).concat(tasks);
+ }else{WORK_CONTRACTORS=rows;OWN_TASKS=tasks;}
+ DATA=nativeBoards();
+ if(selectedSection!==screen||mode!==view)return;
+ if(sheetVisible())renderChecklist();
  else if(screen==='gantts'&&mode==='gantts')gRender();
  else renderControlTable();
 }
@@ -1546,7 +1557,7 @@ function editControlStage(id,key){
    }
    OWN_TASKS=OWN_TASKS.filter(row=>row.id!==saved.id).concat(saved);
    planningWork=c.work_id;closeTaskDialog();
-   try{await refreshControls()}
+   try{await refreshControls(c.work_id)}
    catch{if(sameSession())statusMessage('Etapa guardada. No se pudo actualizar la lista.',true);return}
    if(sameSession())statusMessage('Etapa y recordatorios guardados.');
   }catch(err){if(current())form.querySelector('#controlFormError').textContent=err.message}
