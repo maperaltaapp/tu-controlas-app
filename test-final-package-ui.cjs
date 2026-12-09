@@ -73,6 +73,34 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.deepEqual(provider.cell_values,{});
  run('NATIVE_WORKS[0].workspace_layout=null');
 
+ // A withdrawal committed before the response was lost must be recognized without another POST.
+ let withdrawalWrites=0,withdrawalReads=0;
+ const persisted={...provider,updated_at:'r3',unlinked_at:'2026-12-09T20:12:00Z'};
+ ctx.eliteRequest=async (path,options)=>{
+  assert.match(path,/tc_unlink_work_assignment$/);assert.equal(options.method,'POST');withdrawalWrites++;
+  assert.deepEqual(JSON.parse(options.body),{target_assignment:item,target_work:id,expected_updated_at:'r2'});
+  throw Error('Se perdió la respuesta QA');
+ };
+ ctx.readAll=async (table,query)=>{
+  withdrawalReads++;assert.equal(table,'elite_work_contractors');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(query)),{id:'eq.'+item,work_id:'eq.'+id,user_id:'eq.A'});
+  return [persisted];
+ };
+ await ctx.unlinkWorkAssignment(provider);
+ assert.equal(withdrawalWrites,1);assert.equal(withdrawalReads,1);
+ const withdrawalPost=ctx.eliteRequest,withdrawalRead=ctx.readAll;
+ ctx.readAll=async()=>{throw Error('No llegó la comprobación QA')};
+ await assert.rejects(ctx.unlinkWorkAssignment(provider),/No se pudo comprobar/);
+ await assert.rejects(ctx.unlinkWorkAssignment(provider),/No se pudo comprobar/);
+ assert.equal(withdrawalWrites,2,'Retry while verification is unavailable cannot issue a second POST');
+ ctx.readAll=withdrawalRead;
+ await ctx.unlinkWorkAssignment(provider);
+ assert.equal(withdrawalWrites,2,'Already retired: retry only reads and does not send the POST');
+ ctx.eliteRequest=withdrawalPost;
+ ctx.readAll=async()=>[{...provider,updated_at:'r-new',notes:'Otra revisión'}];
+ await assert.rejects(ctx.unlinkWorkAssignment(provider),/asignación cambió/);
+ assert.equal(withdrawalWrites,3);
+
  run("selectSection('tasks');mode='tasks';checkSection='prep'");
  run('tasks()');assert(!document.getElementById('filterWork'));assert(document.getElementById('filterPriority'));assert(document.querySelector('#content .tc-task-history'));assert(!document.querySelector('#content #newOwn'));
  run('renderChecklist()');assert.equal(document.querySelectorAll('#tcTemplateSelect optgroup:first-child option').length,4);assert.equal(document.querySelectorAll('.tc-sheet-table tbody tr').length,1);assert(!document.querySelector('.tc-sheet h2'));assert.equal(document.querySelector('input[aria-label="Notas · Ensayo"]').value,'Dato original');
