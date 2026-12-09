@@ -111,6 +111,25 @@ function withContractBalances(input,balances,extra){
  return {...input,rows:input.rows.map(row=>amounts.has(row.activity_id)?{...row,updated:amounts.get(row.activity_id)}:row)};
 }
 function history(records,date='9999-12-31'){return records.filter(r=>r.snapshot_type==='worksheet'&&r.as_of<=date&&r.worksheet_meta?.input).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id)))}
+function approvedInitialSeed(versions,activities,records,date){
+ const initial=versions.find(v=>v.version===0);
+ const dateInCut=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value<=date;
+ if(!initial?.economic_id||!dateInCut(initial.approved_date))return null;
+ const record=records.find(r=>r.id===initial.economic_id&&['baseline','pm_initial'].includes(r.snapshot_type)&&dateInCut(r.as_of));
+ const historical=leaves(initial.phases),expected=new Set(historical.map(a=>a.id)),current=new Set(activities.map(a=>a.id));
+ if(!expected.size||expected.size!==historical.length||current.size!==activities.length||current.size!==expected.size||
+  [...current].some(id=>!expected.has(id))||!Array.isArray(record?.activity_costs)||record.activity_costs.length!==expected.size)return null;
+ try{
+  const amounts=new Map();
+  for(const row of record.activity_costs){
+   if(!expected.has(row.activity_id)||amounts.has(row.activity_id))return null;
+   const amount=cents(row.amount);if(amount===null)return null;
+   amounts.set(row.activity_id,amount);
+  }
+  if(cents(record.total_cost)!==[...amounts.values()].reduce((a,b)=>a+b,0))return null;
+  return {record,amounts};
+ }catch{return null;}
+}
 function seed({plan={},entries=[],records=[],date}){
  const activities=leaves(plan.phases),saved=history(records,date)[0],warnings=[];
  if(saved){
@@ -123,14 +142,17 @@ function seed({plan={},entries=[],records=[],date}){
   return {input,date:saved.as_of,saved,warnings};
  }
  const ofKind=kind=>records.filter(r=>r.snapshot_type===kind&&r.as_of<=date).sort((a,b)=>String(a.created_at||a.as_of).localeCompare(String(b.created_at||b.as_of))||String(a.id).localeCompare(String(b.id)));
- const source={offer:ofKind('offer')[0],initial:ofKind('pm_initial')[0],updated:ofKind('forecast').at(-1)};
+ const versions=(plan.reference_versions||[]).filter(v=>v.kind==='planned'&&v.status==='approved'&&!v.legacy);
+ const v0=versions.length?approvedInitialSeed(versions,activities,records,date):null;
+ if(versions.length&&!v0)warnings.push('Plan inicial: no se pudo verificar el reparto de V0 para estas partidas.');
+ const source={offer:ofKind('offer')[0],initial:versions.length?v0?.record:ofKind('pm_initial')[0],updated:ofKind('forecast').at(-1)};
  const input={rows:activities.map(a=>({id:'g:'+a.id,activity_id:a.id,name:a.name,offer:null,initial:null,updated:null})),actual_mode:'records',manual_actual:null,includes_indirect:Object.fromEntries(columns.map(k=>[k,source[k]?.cost_includes_indirect??null]))};
  if(!activities.length){input.rows=[{id:'custom:whole-work',activity_id:null,name:'Obra completa',...Object.fromEntries(columns.map(k=>[k,source[k]?number(source[k].total_cost):null]))}];return {input,date,saved:null,warnings}}
- const baseline=ofKind('baseline').find(b=>source.initial&&number(b.total_cost)===number(source.initial.total_cost));
+ const baseline=!versions.length?ofKind('baseline').find(b=>source.initial&&number(b.total_cost)===number(source.initial.total_cost)):null;
  for(const row of input.rows){
   const budget=entries.filter(e=>e.kind==='budget'&&e.activity_id===row.activity_id&&e.entry_date<=date);
   row.offer=budget.length?sum(budget.map(e=>e.amount)):null;
-  row.initial=number((baseline?.activity_costs||[]).find(l=>l.activity_id===row.activity_id)?.amount);
+  row.initial=v0?v0.amounts.get(row.activity_id)/100:number((baseline?.activity_costs||[]).find(l=>l.activity_id===row.activity_id)?.amount);
   row.updated=number((source.updated?.activity_costs||[]).find(l=>l.activity_id===row.activity_id)?.amount);
  }
  for(const k of columns){

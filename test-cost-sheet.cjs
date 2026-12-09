@@ -11,6 +11,30 @@ const saved={id:'s',snapshot_type:'worksheet',as_of:'2026-11-24',created_at:'202
 const prepared=sheet.seed({plan:{phases:[{id:'new',name:'Nueva'}]},records:[saved],date:'2026-11-30'});assert.equal(prepared.input.rows[0].updated,99000);assert.equal(prepared.input.rows[0].activity_id,null);assert.equal(prepared.input.rows[1].updated,null);assert.equal(saved.worksheet_meta.input.rows[0].activity_id,'removed','Seed never rewrites historical rows');assert(prepared.warnings.length);
 const global=sheet.seed({records:[{id:'legacy',snapshot_type:'pm_initial',as_of:'2026-11-01',total_cost:94000}],date:'2026-11-30'});assert.equal(global.input.rows[0].initial,94000);assert.equal(global.input.rows[0].offer,null);
 const noAllocation=sheet.seed({plan:{phases:[{id:'a',name:'A'}]},records:[{snapshot_type:'pm_initial',as_of:'2026-11-01',total_cost:94000}],date:'2026-11-30'});assert.equal(noAllocation.input.rows[0].initial,null);assert(noAllocation.warnings.length,'Never invent an allocation from a global budget');
+{
+ const date='2026-11-30',phases=[{id:'a',name:'A'},{id:'b',name:'B'}];
+ const v0={id:'v0',kind:'planned',version:0,status:'approved',approved_date:'2026-11-07',economic_id:'approved-baseline',phases};
+ const v1={...v0,id:'v1',version:1,approved_date:'2026-11-20',economic_id:'other-baseline'};
+ const base={id:v0.economic_id,snapshot_type:'baseline',as_of:'2026-11-07',total_cost:94000,cost_includes_indirect:false,activity_costs:[{activity_id:'a',amount:40000},{activity_id:'b',amount:54000}]};
+ const legacy={id:'legacy',snapshot_type:'pm_initial',as_of:'2026-11-01',total_cost:94000,cost_includes_indirect:true};
+ const other={...base,id:v1.economic_id,as_of:'2026-11-03',cost_includes_indirect:true,activity_costs:[{activity_id:'a',amount:60000},{activity_id:'b',amount:34000}]};
+ const seed=(versions,records,live=phases,on=date)=>sheet.seed({plan:{phases:live,reference_versions:versions},records,date:on});
+ const values=x=>x.input.rows.map(r=>r.initial);
+ const prepared=seed([v0,v1],[legacy,other,base]);
+ assert.deepEqual(values(prepared),[40000,54000],'A same-total record must not replace the linked distribution');
+ assert.equal(prepared.input.includes_indirect.initial,false);
+ for(const x of [
+  seed([v0,v1],[legacy,other]),
+  seed([{...v0,economic_id:null},v1],[legacy,other,base]),
+  seed([v0,v1],[legacy,other,base],[{id:'x',name:'A'},phases[1]]),
+  seed([v0,v1],[{...base,activity_costs:[{activity_id:'a',amount:94000},{activity_id:'a',amount:0}]}]),
+  seed([v0,v1],[legacy,other,base],phases,'2026-11-05')
+ ]){
+  assert.deepEqual(values(x),[null,null]);assert(x.warnings.some(w=>w.includes('V0')));
+ }
+ assert.deepEqual(values(seed([v0,v1],[{...base,snapshot_type:'pm_initial'}])),[40000,54000]);
+ console.log('PASS first worksheet uses exact V0 allocation, not another same-total record or same-name new activity.');
+}
 console.log('PASS: worksheet model cents, incomplete totals, manual vs records, cutoff revision chains and nonmutating historical/Gantt seed');
 const margin=require('./economic-margin.js');
 const worksheet={id:'worksheet',snapshot_type:'worksheet',as_of:'2026-11-24',created_at:'2026-11-24T12:00Z',worksheet_meta:{input,totals:{offer:90000,initial:94000,updated:99000},actual_cost:63500,remaining_cost:35500,sale_total:118000}};
