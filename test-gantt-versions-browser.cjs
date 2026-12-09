@@ -2073,10 +2073,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailySave').click();
   await page.locator('#dailyForm').waitFor({state:'detached'});
   const [beforeFour]=await fourDayReports();assert.equal(beforeFour.report_date,occupiedDay);
+  const dayWindowReads=[],dayWindowRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+fourDayWork;
+  await page.route(dayWindowRoute,async route=>{
+   const args=new URL(route.request().url()).searchParams;
+   dayWindowReads.push({days:args.getAll('report_date'),limit:args.get('limit'),select:args.get('select')});
+   await route.continue();
+  });
   await startFourDayReport(dates[3],'Prueba de cuatro jornadas');
   await page.locator('#dailyBatch').click();
   const fourButton=day=>page.locator('[data-batch-date-button="'+day+'"]');
   const fourField=(day,key)=>page.locator('[data-batch-date="'+day+'"][data-batch-field="'+key+'"]');
+  await fourButton(occupiedDay).filter({hasText:'Ya tiene parte'}).waitFor();
+  await page.unroute(dayWindowRoute);
+  assert.deepEqual(dayWindowReads.map(r=>r.days),[
+   ['eq.'+dates[3]],['lt.'+dates[3]],['gte.'+dates[0],'lte.'+dates[3]]
+  ]);
+  assert.equal(dayWindowReads[1].limit,'1');
+  assert.equal(dayWindowReads[2].select,'report_date');
+  console.log('PASS new daily report loads only its date, one reusable prior report and the batch window dates.');
   assert(await fourButton(occupiedDay).isDisabled(),'The occupied day cannot enter the new batch');
   assert.match(await fourButton(occupiedDay).innerText(),/Ya tiene parte/);
   for(const day of dates.slice(0,3))await fourButton(day).click();

@@ -2,7 +2,7 @@
 (function(root){
 'use strict';
 const $=id=>document.getElementById(id),suggestedUnplannedCompany=Symbol('suggestedUnplannedCompany');
-let plan=null,draft=null,original=null,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
+let plan=null,draft=null,original=null,priorReport=null,priorUnavailable=false,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
 const leaves=p=>(p?.phases||[]).filter(a=>!a.is_group&&!(p.phases||[]).some(child=>child.parent_id===a.id));
 // Hitos señalan una fecha; no son trabajos que ejecutar en un nuevo parte.
 const reportable=p=>leaves(p).filter(a=>!a.milestone);
@@ -41,7 +41,7 @@ function confirmDraftExit(dialog,leave){
  },true);
 }
 const oldSection=selectSection;selectSection=function(...args){navigation++;return oldSection(...args)};
-const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=null;busy=followBusy=false;return oldEnd(...args)};
+const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=priorReport=null;priorUnavailable=false;busy=followBusy=false;return oldEnd(...args)};
 editDailyReport=async function(id=null,workId=null,day=planningToday()){
  if(!session?.access_token||!nativeReady||busy)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,nav=navigation,token=++request;
@@ -60,23 +60,28 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   let saved=id?dayRows.find(r=>r.id===id):dayRows.find(r=>r.work_id===chosen&&r.report_date===day);
   if(id&&!saved)throw Error('El parte ya no está disponible. Actualiza el historial.');
   const target=saved?.work_id??chosen,batch=saved?.batch_id,reportId=saved?.id;
-  const [rows,plans]=await Promise.all([
-   batch?readAll(reportsTable,byWork(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder):
-    !saved&&target?readAll(reportsTable,byWork(target)+'&'+baseOrder):Promise.resolve(dayRows),
-   knownPlans??readPlan(target)
+  const prior=async()=>{
+   if(saved||!target)return {rows:[],unavailable:false};
+   // Only the most recent reusable prior report is relevant to the editor.
+   try{
+    const rows=await eliteRequest('/rest/v1/'+reportsTable+'?select=id,work_id,user_id,report_date,format_version,activities&'+byWork(target)+
+     '&report_date=lt.'+encodeURIComponent(day)+'&format_version=eq.2&activities=neq.'+encodeURIComponent('[]')+'&'+baseOrder+'&limit=1');
+    if(!Array.isArray(rows))throw Error('Respuesta inesperada');
+    return {rows,unavailable:false};
+   }catch{return {rows:[],unavailable:true};}
+  };
+  const [rows,plans,previous]=await Promise.all([
+   batch?readAll(reportsTable,byWork(target)+'&batch_id=eq.'+encodeURIComponent(batch)+'&'+baseOrder):Promise.resolve(dayRows),
+   knownPlans??readPlan(target),prior()
   ]);
   if(!current())return;
-  const reports=batch?rows.filter(row=>row.work_id===target&&row.batch_id===batch):rows.filter(row=>row.work_id===target);
-  if(batch){saved=reports.find(row=>row.id===reportId);if(!saved)throw Error('El lote cambió. Vuelve a abrir el parte.');}
-  // A part may have been published while the new-day history was being retrieved.
-  if(!saved)saved=reports.find(row=>row.report_date===day);
   if(batch){
+   const reports=rows.filter(row=>row.work_id===target&&row.batch_id===batch);
+   saved=reports.find(row=>row.id===reportId);if(!saved)throw Error('El lote cambió. Vuelve a abrir el parte.');
    DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==reportId&&(row.work_id!==target||row.batch_id!==batch)).concat(reports);
-  }else if(saved&&dayRows.some(row=>row.id===saved.id)){
-   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==saved.id).concat(saved);
-  }else if(target){
-   DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.work_id!==target).concat(reports);
-  }
+  }else if(saved)DAILY_REPORTS=DAILY_REPORTS.filter(row=>row.id!==saved.id).concat(saved);
+  priorReport=previous.rows.filter(row=>row.work_id===target&&row.report_date<day&&row.format_version===2&&row.activities?.length).sort((a,b)=>b.report_date.localeCompare(a.report_date)||a.id.localeCompare(b.id))[0]||null;
+  priorUnavailable=previous.unavailable;
   original=saved||null;plan=plans[0]||null;copyNotice='';pendingSave=null;
   draft=saved?structuredClone(saved):{id:crypto.randomUUID(),work_id:target,report_date:day,activities:[]};
   draft.activities??=[];
@@ -184,13 +189,13 @@ function openDailyBatch(){
  if(draft.activities.some(entry=>!entry.activity_name.trim())){$('dailyError').textContent='Escribe el nombre de cada actividad antes de repetir el parte.';return}
  const owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,token=request,batchDraft=draft,work=draft.work_id,initialDate=draft.report_date;
  const start=new Date(Math.max(dateMs('2000-01-01'),dateMs(initialDate)-6*86400000)).toISOString().slice(0,10);
- const occupied=new Set(DAILY_REPORTS.filter(report=>report.work_id===work).map(report=>report.report_date));
- const selected=new Set(!editing&&occupied.has(initialDate)?[]:[initialDate]),batchId=original?.batch_id||crypto.randomUUID();
+ const occupied=new Set();let availabilityReady=editing,availabilityTicket=0;
+ const selected=new Set([initialDate]),batchId=original?.batch_id||crypto.randomUUID();
  const entries=new Map(batchReports.map(report=>[report.report_date,{id:report.id,date:report.report_date,updated_at:report.updated_at,activities:structuredClone(report.id===original.id?draft.activities:report.activities)}]));
  const calendar=root.tcCalendarForWork?.(work);
  const dialog=dialogForm(`<form id="dailyBatchForm"><div class="top"><h2>${editing?'Editar jornadas del lote':'Partes para varios días'}</h2><button id="closeTask" aria-label="Volver al parte" class="light" type="button">✕</button></div>
  ${editing?'':`<div class="form-pair"><label>Desde<input id="dailyBatchFrom" type="date" min="2000-01-01" max="${planningToday()}" value="${start}" required></label><label>Hasta<input id="dailyBatchTo" type="date" min="2000-01-01" max="${planningToday()}" value="${initialDate}" required></label></div>`}
- <div id="dailyBatchDates" class="tc-daily-batch-dates" aria-label="Días del lote"></div><div id="dailyBatchDays"></div><div id="dailyBatchLinks" hidden></div><div id="dailyBatchError" class="status err" role="status"></div>
+ <div id="dailyBatchDates" class="tc-daily-batch-dates" aria-label="Días del lote"></div><button id="dailyBatchRetryDates" type="button" class="light" hidden>Volver a comprobar fechas</button><div id="dailyBatchDays"></div><div id="dailyBatchLinks" hidden></div><div id="dailyBatchError" class="status err" role="status"></div>
  <button id="dailyBatchSave" type="submit" class="dark">${editing?'Guardar jornadas elegidas':'Guardar lote'}</button></form>`);
  const form=$('dailyBatchForm'),save=$('dailyBatchSave'),error=$('dailyBatchError'),close=$('closeTask'),linkPanel=$('dailyBatchLinks');
  const previousReports=new Map(batchReports.map(row=>[row.id,row]));
@@ -268,14 +273,15 @@ function openDailyBatch(){
    if(linked)statusMessage('Empresa vinculada. El lote sigue sin guardar.');
   }}))error.textContent='No se pudo abrir la vinculación de la empresa.';
  };
+ const availableDates=()=>editing?[...entries.keys()].sort():weekDates($('dailyBatchFrom').value,$('dailyBatchTo').value).filter(date=>date<=planningToday());
  function renderDays(){
-  const dates=editing?[...entries.keys()].sort():weekDates($('dailyBatchFrom').value,$('dailyBatchTo').value).filter(date=>date<=planningToday());
+  const dates=availableDates();
   for(const date of selected)if(!dates.includes(date))selected.delete(date);
   const label=date=>new Intl.DateTimeFormat('es-ES',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(dateMs(date)));
   $('dailyBatchDates').innerHTML=dates.map(date=>{
    const working=calendar?TCWorkCalendar.working(date,calendar):true;
    const unavailable=!editing&&occupied.has(date);
-   return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${unavailable?'disabled':''}>${esc(label(date))}${unavailable?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
+   return `<button type="button" class="light" data-batch-date-button="${date}" aria-pressed="${selected.has(date)}" ${unavailable||!availabilityReady?'disabled':''}>${esc(label(date))}${unavailable?' · Ya tiene parte':working?'':' · No laborable'}</button>`;
   }).join('');
   $('dailyBatchDays').innerHTML=[...selected].sort().map(date=>{
    if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(({[suggestedUnplannedCompany]:onlySuggested,...row})=>({...row,progress_pct:'',...(onlySuggested?{contractor_id:null}:{}),...(row.concept_id?{actual_quantity:null}:{})}))});
@@ -291,15 +297,37 @@ function openDailyBatch(){
    }).join('');
    return `<details class="tc-daily-batch-day" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
-  save.disabled=selected.size<2;
+  save.disabled=!availabilityReady||selected.size<2;
   refreshLinks();
   if(!dates.length)error.textContent='Elige un intervalo de hasta siete días.';
  }
- function pickDates(){collectDays();error.textContent='';renderDays()}
- if(!editing){$('dailyBatchFrom').onchange=pickDates;$('dailyBatchTo').onchange=pickDates}
+ async function pickDates(initial=false){
+  if(!current()||busy)return;
+  if(!initial)collectDays();
+  const dates=availableDates(),ticket=++availabilityTicket,retry=form.querySelector('#dailyBatchRetryDates');
+  availabilityReady=false;occupied.clear();retry.hidden=true;renderDays();
+  if(!dates.length)return;
+  error.textContent='Comprobando días…';
+  try{
+   const first=dates[0],last=dates.at(-1),rows=await readAll('elite_daily_reports',
+    'work_id=eq.'+encodeURIComponent(work)+'&report_date=gte.'+first+'&report_date=lte.'+last,'report_date');
+   if(!current()||ticket!==availabilityTicket)return;
+   collectDays();const unchanged=batchSignature()===initialBatch,windowDates=new Set(dates);
+   for(const row of rows)if(windowDates.has(row.report_date)){occupied.add(row.report_date);selected.delete(row.report_date);}
+   availabilityReady=true;error.textContent='';renderDays();
+   if(initial&&unchanged)initialBatch=batchSignature();
+  }catch{
+   if(!current()||ticket!==availabilityTicket)return;
+   error.textContent='No se pudieron comprobar las fechas.';retry.hidden=false;
+  }
+ }
+ if(!editing){
+  $('dailyBatchFrom').onchange=$('dailyBatchTo').onchange=()=>pickDates();
+  $('dailyBatchRetryDates').onclick=()=>pickDates();
+ }
  $('dailyBatchDates').onclick=event=>{
   const date=event.target.closest('[data-batch-date-button]')?.dataset.batchDateButton;
-  if(!date||!editing&&occupied.has(date)||busy)return;
+  if(!date||!availabilityReady||!editing&&occupied.has(date)||busy)return;
   collectDays();error.textContent='';
   if(selected.has(date))selected.delete(date);else selected.add(date);
   renderDays();
@@ -315,7 +343,7 @@ function openDailyBatch(){
  form.addEventListener('invalid',event=>{const day=event.target.closest('details');if(day)day.open=true},true);
  form.onsubmit=async event=>{
   event.preventDefault();
-  if(!current()||busy||selected.size<2||!form.reportValidity())return;
+  if(!current()||busy||!availabilityReady||selected.size<2||!form.reportValidity())return;
   collectDays();
   const days=structuredClone([...selected].sort().map(date=>entries.get(date)));
   if(days.some(day=>day.activities.some(row=>typeof row.progress_pct!=='number'))){error.textContent='Revisa el avance de cada jornada.';return}
@@ -365,14 +393,14 @@ function openDailyBatch(){
   }catch(failure){if(current())error.textContent=failure instanceof TypeError&&pendingBatch?'Guardado sin confirmar. Cuando vuelva la conexión, vuelve a guardar para comprobar el lote.':failure.message}
   finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current()){controls.forEach(el=>el.disabled=false);refreshLinks()}}}
  };
- renderDays();initialBatch=batchSignature();
+ renderDays();initialBatch=batchSignature();if(!editing)void pickDates(true);
 }
 renderFollowEditor=function(){
  if(!draft)return;
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||w.id===draft.work_id),options=reportable(plan).filter(p=>!draft.activities.some(a=>a.activity_id===p.id)),suggestions=scheduledInWork(plan,draft.report_date),suggestedIds=new Set(suggestions.map(p=>p.id));
  const option=p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`,suggested=options.filter(p=>suggestedIds.has(p.id)),others=options.filter(p=>!suggestedIds.has(p.id));
  const replaceable=draft.activities.map((entry,index)=>({entry,index})).filter(({entry})=>!recovered(entry));
- const previous=!original?DAILY_REPORTS.filter(r=>r.work_id===draft.work_id&&r.report_date<draft.report_date&&r.format_version===2&&r.activities?.length).sort((a,b)=>b.report_date.localeCompare(a.report_date)||a.id.localeCompare(b.id))[0]:null;
+ const previous=!original?priorReport:null;
  const picker=options.length?`<details class="tc-daily-picker"><summary>${draft.activities.length?'Elegir otra actividad':'Elegir actividad'}</summary>
   <label>Actividad del Gantt<select id="dailyActivity"><option value="">Seleccionar</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label>
   ${replaceable.length?`<label>Acción<select id="dailyActivityAction"><option value="add">Añadir al parte</option>${replaceable.map(({entry,index})=>`<option value="${index}">Sustituir ${esc(entry.activity_name||'trabajo manual')}</option>`).join('')}</select></label>`:''}
@@ -381,6 +409,7 @@ renderFollowEditor=function(){
  ${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}
  ${previous?`<button id="dailyCopyLast" type="button" class="light">Reutilizar trabajos del ${esc(previous.report_date.split('-').reverse().join('/'))}</button>`:''}
  ${copyNotice?`<p class="small" role="status">${esc(copyNotice)}</p>`:''}
+ ${!original&&priorUnavailable?'<p class="small" role="status">No se pudo consultar el parte anterior.</p>':''}
  <div id="dailyActivities">${draft.activities.map(entryEditor).join('')}</div>${picker}
  ${draft.work_id?'<button id="dailyManual" type="button" class="light">Añadir trabajo manual</button>':''}
  <div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button>${!original&&draft.activities.length&&draft.work_id?'<button id="dailyBatch" type="button" class="light">Repetir en otros días</button>':''}${original?.batch_id&&DAILY_REPORTS.filter(report=>report.batch_id===original.batch_id&&report.work_id===original.work_id).length>1?'<button id="dailyBatch" type="button" class="light">Editar jornadas del lote</button>':''}<button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
