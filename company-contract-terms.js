@@ -17,6 +17,13 @@ function allocationTotals(price,rows){
  return {total:total/100,assigned:assigned/100,unassigned:(total-assigned)/100};
 }
 const sameAllocation=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((r,i)=>r.activity_id===b[i]?.activity_id&&r.amount===b[i]?.amount);
+function sameTerm(a,b,excludeId=false){
+ if(!a||!b)return false;
+ const keys=o=>Object.keys(o).filter(k=>!excludeId||k!=='id').sort();
+ const fields=keys(a);
+ return fields.join()===keys(b).join()&&fields.every(k=>k==='activity_allocations'?sameAllocation(a[k],b[k]):a[k]===b[k]);
+}
+const sameTerms=(a,b)=>a.length===b.length&&a.every((item,i)=>sameTerm(item,b[i]));
 function validate(item){
  if(!['unit','fixed'].includes(item.mode)||!Number.isFinite(item.price)||item.price<0||item.price>1e10||Math.abs(item.price*1e4-Math.round(item.price*1e4))>.001)throw Error('Indica un importe válido con un máximo de cuatro decimales.');
  const d=new Date(item.valid_from+'T00:00:00Z');
@@ -94,7 +101,7 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const plannedSummary=planned===null?'':`<div class="tc-terms-rate" data-terms-planned><dt>Coste previsto del recurso</dt><dd><strong>${esc(money(planned))}</strong></dd></div>`;
  const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p>${item.activity_allocations?.length?`<details><summary>Reparto</summary><ul>${item.activity_allocations.map(r=>`<li>${esc(partNames.get(r.activity_id)||'Partida retirada')} · ${esc(money(r.amount))}</li>`).join('')}</ul></details>`:''}</li>`).reverse().join('');
  const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}${plannedSummary}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm"><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
- const field=id=>dialog.querySelector('#'+id);let saving=false;
+ const field=id=>dialog.querySelector('#'+id);let saving=false,pending=null;
  const current=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&session?.user?.id===owner&&sessionEpoch===epoch&&!!session?.access_token&&guard();
  const back=()=>{if(current()){if(!saving){if(onBack)onBack();else dialog.remove()}}else dialog.remove()};
  field('closeTask').onclick=back;dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
@@ -128,12 +135,32 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
    item=validate({id:crypto.randomUUID(),mode:fixed?'fixed':'unit',unit:fixed?'contrato':field('tcTermsUnit').value,price:Number(raw),valid_from:field('tcTermsDate').value,reference:field('tcTermsReference').value.trim(),note:field('tcTermsNote').value.trim(),...(rows.length?{activity_allocations:rows}:{})});if(terms.length>=50)throw Error('La asignación admite hasta 50 revisiones.');}catch(error){field('tcTermsError').textContent=error.message;return}
   saving=true;const controls=[...field('tcTermsForm').querySelectorAll('input,select,textarea,button')];controls.forEach(c=>c.disabled=true);
   try{
-   const next=[...terms,item],rows=await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+encodeURIComponent(assignment.id)+'&updated_at=eq.'+encodeURIComponent(assignment.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:next})});
-   if(!current())return;
-   if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==assignment.id||rows[0].user_id!==owner||(!Array.isArray(rows[0].economic_terms)||rows[0].economic_terms.length!==next.length||!next.every((item,i)=>Object.keys(item).every(k=>(k==='activity_allocations'?sameAllocation(item[k],rows[0].economic_terms[i]?.[k]):item[k]===rows[0].economic_terms[i]?.[k])))))throw Error('La asignación cambió. Vuelve a abrirla antes de guardar.');
-   WORK_CONTRACTORS=WORK_CONTRACTORS.map(row=>row.id===assignment.id?rows[0]:row);
-   open(rows[0],{guard,onBack,splitReady});
-  }catch(error){if(current())field('tcTermsError').textContent=error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
+   const changed='La asignación cambió. Vuelve a abrirla antes de guardar.';
+   const selected=rows=>Array.isArray(rows)&&rows.length===1&&rows[0].id===assignment.id&&rows[0].user_id===owner&&rows[0].work_id===assignment.work_id&&!rows[0].unlinked_at?rows[0]:null;
+   const confirmed=(row,expected)=>row?.updated_at&&row.updated_at!==assignment.updated_at&&Array.isArray(row.economic_terms)&&sameTerms(expected,row.economic_terms);
+   let saved=null;
+   if(pending){
+    const stored=selected(await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(assignment.id)+'&work_id=eq.'+encodeURIComponent(assignment.work_id)));
+    if(!current())return;
+    if(!stored)throw Error(changed);
+    if(confirmed(stored,pending.next)){
+     if(!sameTerm(pending.item,item,true))throw Error('La revisión anterior quedó guardada. Vuelve a abrir la asignación para guardar otros cambios.');
+     saved=stored;
+    }else{
+     if(stored.updated_at!==assignment.updated_at||!sameTerms(terms,stored.economic_terms||[]))throw Error(changed);
+     if(sameTerm(pending.item,item,true))item=pending.item;
+    }
+   }
+   if(!saved){
+    const next=[...terms,item];pending={item,next};
+    const rows=await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+encodeURIComponent(assignment.id)+'&updated_at=eq.'+encodeURIComponent(assignment.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:next})});
+    if(!current())return;
+    saved=selected(rows);
+    if(!confirmed(saved,next))throw Error(changed);
+   }
+   WORK_CONTRACTORS=WORK_CONTRACTORS.map(row=>row.id===assignment.id?saved:row);
+   open(saved,{guard,onBack,splitReady});
+  }catch(error){if(current())field('tcTermsError').textContent=error instanceof TypeError&&pending?'Guardado sin confirmar. Vuelve a guardar para comprobar la revisión.':error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
  };
 }
 return {UNITS,validate,forDate,plannedCost,plannedActivityCost,allocationTotals,open};

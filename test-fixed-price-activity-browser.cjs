@@ -26,9 +26,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await page.locator('#taskDialog').evaluate(el=>el.clientWidth>=el.scrollWidth-1),'Dialog fits at '+width);
    await page.locator('#taskDialog').screenshot({path:path.join(dir,'reparto-'+width+'.png')});
   }
-  await page.fill('#tcTermsDate','2026-11-01');await page.fill('#tcTermsNote','Reparto aprobado QA');await page.click('#tcTermsSave');
+  await page.fill('#tcTermsDate','2026-11-01');await page.fill('#tcTermsNote','Reparto aprobado QA');
+  const termRoute='**/rest/v1/elite_work_contractors?**';
+  let termWrites=0,submittedRevision;
+  await page.route(termRoute,async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   termWrites++;
+   if(termWrites!==1)return route.continue();
+   submittedRevision=route.request().postDataJSON().economic_terms[0].id;
+   const response=await route.fetch();assert(response.ok(),await response.text());
+   await route.abort('failed');
+  });
+  await page.click('#tcTermsSave');
+  await page.getByText('Guardado sin confirmar. Vuelve a guardar para comprobar la revisión.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#tcTermsPrice').inputValue(),'20000');
+  assert.equal(await inputs.nth(1).inputValue(),'8000');
+  await page.click('#tcTermsSave');
   await page.getByText('Revisiones (1)',{exact:true}).waitFor();
+  assert.equal(termWrites,1,'A committed revision with a lost response does not send another PATCH');
+  await page.unroute(termRoute);
   const saved=await page.evaluate(async work=>(await readAll('elite_work_contractors','work_id=eq.'+work)).find(r=>r.name==='Contrata reparto QA'),WORK);
+  assert.equal(saved.economic_terms[0].id,submittedRevision);
   assert.deepEqual(saved.economic_terms[0].activity_allocations.map(r=>r.amount),[12000,8000]);
   assert.equal(await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='accrual').length,WORK),0);
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
