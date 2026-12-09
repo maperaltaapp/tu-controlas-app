@@ -16,6 +16,17 @@ function reusable(report,currentPlan,companies){
  }).filter(row=>row.activity_name.trim());
 }
 root.TCDailyActivities={leaves,scheduled,progress,reusable};
+function draftSignature(rows){
+ const number=value=>value==null||value===''?'':Number(value);
+ return JSON.stringify(rows.map(row=>[row.activity_id||null,String(row.activity_name||'').trim(),number(row.progress_pct),row.observations||'',
+  number(row.workers??0),number(row.machines??0),row.contractor_id||null,row.concept_id||null,number(row.actual_quantity)]));
+}
+function confirmDraftExit(dialog,leave){
+ // Intercept the native cancel event before the default dialog handler removes it.
+ dialog.addEventListener('cancel',event=>{
+  event.preventDefault();event.stopImmediatePropagation();leave();
+ },true);
+}
 const oldSection=selectSection;selectSection=function(...args){navigation++;return oldSection(...args)};
 const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=null;busy=followBusy=false;return oldEnd(...args)};
 editDailyReport=async function(id=null,workId=null,day=planningToday()){
@@ -52,7 +63,7 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   draft.activities??=[];
   // Only a single unambiguous planned activity is preselected; never invent one.
   const suggestions=scheduled(plan,draft.report_date);if(!saved&&suggestions.length===1)draft.activities.push(newEntry(suggestions[0]));
-  initialActivities=JSON.stringify(draft.activities);
+  initialActivities=draftSignature(draft.activities);
   followDraft=draft;renderFollowEditor();
  }catch(error){if(current()){loading.innerHTML=`<p class="err" role="alert">${esc(error.message)}</p><button id="dailyLoadRetry" class="light">Reintentar</button><button id="closeTask" type="button" class="light">Cerrar</button>`;$('dailyLoadRetry').onclick=()=>editDailyReport(id,workId,day);$('closeTask').onclick=closeTaskDialog;}}
 };
@@ -144,8 +155,17 @@ function openDailyBatch(){
  const readDays=days=>Promise.all(days.map(day=>readAll('elite_daily_reports','id=eq.'+day.id)));
  const retryConflict='El lote guardado no coincide con este borrador. Consulta el historial antes de volver a guardar.';
  const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&$('dailyBatchForm')===form;
- close.onclick=()=>{if(current()&&!busy)renderFollowEditor()};
- dialog.addEventListener('cancel',event=>{event.preventDefault();if(current()&&!busy)renderFollowEditor()});
+ const batchSignature=()=>JSON.stringify([$('dailyBatchFrom')?.value??null,$('dailyBatchTo')?.value??null,
+  [...selected].sort().map(date=>[date,draftSignature(entries.get(date)?.activities||[])])]);
+ let initialBatch;
+ const leaveBatch=()=>{
+  if(!current()||busy)return;
+  collectDays();
+  if(batchSignature()!==initialBatch&&!confirm('¿Descartar los cambios de las jornadas?'))return;
+  if(current())renderFollowEditor();
+ };
+ close.onclick=leaveBatch;
+ confirmDraftExit(dialog,leaveBatch);
  function collectDays(){
   for(const field of form.querySelectorAll('[data-batch-field]')){
    const {batchDate,batchIndex,batchField}=field.dataset;
@@ -239,7 +259,7 @@ function openDailyBatch(){
   }catch(failure){if(current())error.textContent=failure instanceof TypeError&&pendingBatch?'Guardado sin confirmar. Cuando vuelva la conexión, vuelve a guardar para comprobar el lote.':failure.message}
   finally{if(epoch===sessionEpoch&&session?.user?.id===owner){busy=followBusy=false;if(current())controls.forEach(el=>el.disabled=false)}}
  };
- renderDays();
+ renderDays();initialBatch=batchSignature();
 }
 renderFollowEditor=function(){
  if(!draft)return;
@@ -251,7 +271,7 @@ renderFollowEditor=function(){
   <label>Actividad del Gantt<select id="dailyActivity"><option value="">Seleccionar</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label>
   ${replaceable.length?`<label>Acción<select id="dailyActivityAction"><option value="add">Añadir al parte</option>${replaceable.map(({entry,index})=>`<option value="${index}">Sustituir ${esc(entry.activity_name||'trabajo manual')}</option>`).join('')}</select></label>`:''}
   <button id="dailyAdd" type="button" class="light" disabled>Añadir actividad</button></details>`:'';
- dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" aria-label="Cerrar" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div>
+ const dialog=dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" aria-label="Cerrar" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div>
  ${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}
  ${previous?`<button id="dailyCopyLast" type="button" class="light">Reutilizar trabajos del ${esc(previous.report_date.split('-').reverse().join('/'))}</button>`:''}
  ${copyNotice?`<p class="small" role="status">${esc(copyNotice)}</p>`:''}
@@ -265,7 +285,7 @@ renderFollowEditor=function(){
   collect();
   const rows=reusable(previous,plan,typeof CONTRACTORS==='undefined'?[]:CONTRACTORS);
   if(!rows.length){$('dailyError').textContent='El parte anterior no contiene trabajos reutilizables.';return}
-  if(JSON.stringify(draft.activities)!==initialActivities&&!confirm('Sustituir los trabajos de este borrador por los del parte anterior. ¿Continuar?'))return;
+  if(draftSignature(draft.activities)!==initialActivities&&!confirm('Sustituir los trabajos de este borrador por los del parte anterior. ¿Continuar?'))return;
   if(!current())return;
   draft.activities=rows;followDraft=draft;
   copyNotice='Trabajos reutilizados sin ejecución ni costes. Completa los datos de esta jornada.';
@@ -299,11 +319,21 @@ renderFollowEditor=function(){
   const work=$('dailyWork').value,date=$('dailyDate').value;
   if(!date||!$('dailyDate').validity.valid){$('dailyError').textContent='Elige una fecha válida.';return}
   collect();
-  if(JSON.stringify(draft.activities)!==initialActivities&&!confirm('Cambiar obra o fecha descartará los cambios del parte. ¿Continuar?')){renderFollowEditor();return}
+  if(draftSignature(draft.activities)!==initialActivities&&!confirm('Cambiar obra o fecha descartará los cambios del parte. ¿Continuar?')){renderFollowEditor();return}
   editDailyReport(null,work,date);
  };
  $('dailyWork').onchange=changeContext;$('dailyDate').onchange=changeContext;
- $('dailyHistory').onclick=()=>{closeTaskDialog();followWork=draft.work_id;openFollowup()};
+ const leavePart=history=>{
+  if(!current()||busy)return;
+  collect();
+  if(draftSignature(draft.activities)!==initialActivities&&!confirm('¿Descartar los cambios del parte?'))return;
+  if(!current())return;
+  closeTaskDialog();
+  if(history){followWork=draft.work_id;openFollowup();}
+ };
+ $('closeTask').onclick=()=>leavePart(false);
+ $('dailyHistory').onclick=()=>leavePart(true);
+ confirmDraftExit(dialog,()=>leavePart(false));
 };
 saveDailyReport=async function(event){
  event.preventDefault();if(busy||!draft||!session?.access_token)return;

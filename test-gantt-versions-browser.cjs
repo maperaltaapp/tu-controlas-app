@@ -640,6 +640,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(work=>editDailyReport(null,work,planningToday()),noGanttWork);
   await page.locator('#dailyManual').click();
   await page.fill('#daName0','Trabajo manual en lote QA');
+  await page.fill('#daNote0','Observación que no debe perderse');
+  await page.evaluate(()=>{window.originalDraftConfirm=window.confirm;window.confirm=message=>{window.lastDraftConfirm=message;return false}});
+  try{
+   for(const action of [()=>page.locator('#closeTask').click(),()=>page.keyboard.press('Escape'),()=>page.locator('#dailyHistory').click()]){
+    await action();
+    assert.equal(await page.locator('#daNote0').inputValue(),'Observación que no debe perderse');
+    assert.equal(await page.evaluate(()=>window.lastDraftConfirm),'¿Descartar los cambios del parte?');
+   }
+   await page.getByRole('button',{name:'Repetir en otros días'}).click();
+   const batchNote=page.locator('[data-batch-field="observations"]').first();
+   await batchNote.fill('Anotado en el lote');
+   await page.keyboard.press('Escape');
+   assert.equal(await batchNote.inputValue(),'Anotado en el lote');
+   assert.equal(await page.evaluate(()=>window.lastDraftConfirm),'¿Descartar los cambios de las jornadas?');
+   await page.getByRole('button',{name:'Volver al parte'}).click();
+   assert.equal(await batchNote.inputValue(),'Anotado en el lote');
+   await page.evaluate(()=>{window.confirm=()=>true});
+   await page.getByRole('button',{name:'Volver al parte'}).click();
+   assert.equal(await page.locator('#daNote0').inputValue(),'Observación que no debe perderse');
+  }finally{await page.evaluate(()=>{window.confirm=window.originalDraftConfirm;delete window.originalDraftConfirm;delete window.lastDraftConfirm})}
+  await page.fill('#daNote0','');
   await page.fill('#daWorkers0','3');
   await page.getByRole('button',{name:'Repetir en otros días'}).click();
   await page.locator('[data-batch-date-button][aria-pressed=false]').first().click();
