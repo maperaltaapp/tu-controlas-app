@@ -703,9 +703,9 @@ function works(){
  $('content').innerHTML=`<div class="tc-portfolio"><div class="tc-tool-sticky">${controlPanelTabs(false)}
  ${workArchive||workReview?`<div class="portfolio-heading"><h2>${workArchive?'Obras archivadas anteriormente':'Asignar estado'}</h2><button class="light" onclick="openWorkPortfolio()">Volver a Obras</button></div>`:awaiting.length?`<div class="portfolio-heading"><button class="light" id="workReviewPending" onclick="openWorkStatusReview()">Revisar obras sin estado (${awaiting.length})</button></div>`:''}
  <div class="task-toolbar portfolio-search"><input type="search" id="portfolioQuery" aria-label="Buscar obra" placeholder="Buscar obra, número o fecha"><button class="dark" onclick="openWorkForm()">+ Obra</button></div>
- </div><div id="portfolioRows"></div><small id="priceState" role="status"></small> <button type="button" class="light" id="portfolioPriceRetry" hidden>Reintentar precios</button></div>`;
+ </div><div id="portfolioRows"></div><small id="priceState" role="status"></small> <button type="button" class="light" id="portfolioPriceRetry" hidden>Reintentar precios</button> <button type="button" class="light" id="portfolioMeasureRetry" hidden>Reintentar mediciones</button></div>`;
  const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id,
-   priceState=$('priceState'),priceRetry=$('portfolioPriceRetry');
+   priceState=$('priceState'),priceRetry=$('portfolioPriceRetry'),measureRetry=$('portfolioMeasureRetry');
  let priceLoadState=owner&&ws.length?'loading':'idle';
  const cut=planningToday(),reports=new Map();
  const reportWorks=owner&&window.TCEconomy?.lacksActivities?ws.filter(w=>{
@@ -738,13 +738,17 @@ function works(){
  query.value=portfolioQuery;
  query.oninput=()=>{if(!live())return;portfolioQuery=query.value;draw()};draw();
  if(reportWorks.length){
-  const showMeasurements=(items,failed=false)=>{
+  let measurementLoading=false;
+  const refreshMeasurements=(state,items)=>{
    if(!live())return;
    pendingReports.clear();
-   for(const w of reportWorks)reports.set(w.id,failed?undefined:items.get(w.id)??null);
+   for(const w of reportWorks){
+    if(state==='loading')pendingReports.add(w.id);
+    reports.set(w.id,state==='ready'?items.get(w.id)??null:undefined);
+   }
    for(const button of host.querySelectorAll('[data-portfolio-progress]')){
     const id=button.dataset.portfolioProgress;if(!reports.has(id))continue;
-    const value=reports.get(id),label=failed?'Medición pendiente de cargar':portfolioProgressLabel(value);
+    const value=reports.get(id),label=state==='loading'?'Cargando medición…':state==='failed'?'Medición pendiente de cargar':portfolioProgressLabel(value);
     button.textContent=label;
     button.setAttribute('aria-label','Control de Avance de '+button.dataset.portfolioName+': '+label);
     if(value!=null){
@@ -752,7 +756,22 @@ function works(){
     }
    }
   };
-  readPortfolioMeasurements(reportWorks,cut,owner,live).then(showMeasurements).catch(()=>showMeasurements(null,true));
+  const loadMeasurements=async()=>{
+   if(!live()||measurementLoading)return;
+   measurementLoading=true;measureRetry.setAttribute('aria-disabled','true');refreshMeasurements('loading');
+   try{
+    const items=await readPortfolioMeasurements(reportWorks,cut,owner,live);
+    if(!live())return;
+    refreshMeasurements('ready',items);
+    if(document.activeElement===measureRetry)query.focus();
+    measureRetry.hidden=true;
+   }catch{
+    if(!live())return;
+    refreshMeasurements('failed');measureRetry.hidden=false;
+   }finally{measurementLoading=false;if(live())measureRetry.removeAttribute('aria-disabled')}
+  };
+  measureRetry.onclick=loadMeasurements;
+  loadMeasurements();
  }
  function updatePriceCells(){
   for(const cell of host.querySelectorAll('[data-price]'))cell.textContent=portfolioPriceLabel(prices,cell.dataset.price,priceLoadState);
