@@ -1706,7 +1706,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(batchEditRoute);
   await page.waitForSelector('#reportWork');
   assert.equal(await page.locator('#reportWork').inputValue(),noGanttWork,'Saving a batch opens the history of the same work');
-  const editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+  let editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
   assert.equal(editedLot.length,2);
   assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
   assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
@@ -1734,6 +1734,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork),editedLot);
   console.log('PASS opening a saved work day retrieves one report and just its own batch, with editing and previous dates intact.');
 
+  let batchAvailable=false;
+  const optionalLot=url=>dayReadRoute(url)&&url.searchParams.get('batch_id')==='eq.'+editedLot[0].batch_id;
+  await page.route(optionalLot,route=>batchAvailable?route.fallback():route.fulfill({status:503,json:{message:'No se pudo leer el lote QA'}}));
+  try{
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:editedLot[0].report_date});
+   await page.locator('#dailyForm').waitFor({timeout:4500});
+   assert.equal(await page.locator('#daWorkers0').inputValue(),'4');
+   assert.equal(await page.locator('#dailyBatch').count(),0,'An incomplete batch cannot be edited');
+   await page.locator('#daWorkers0').fill('7');
+   batchAvailable=true;
+   await page.getByRole('button',{name:'Comprobar lote',exact:true}).click();
+   await page.locator('#dailyBatch').waitFor();
+   assert.equal(await page.locator('#daWorkers0').inputValue(),'7','Batch recovery cannot overwrite a day draft');
+   await page.locator('#daWorkers0').fill('4');
+   await page.locator('#closeTask').click();
+   batchAvailable=false;
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:editedLot[0].report_date});
+   await page.locator('#dailyForm').waitFor();
+   await page.locator('#daWorkers0').fill('8');
+   await page.locator('#dailySave').click();
+   await page.locator('#dailyForm').waitFor({state:'detached'});
+   const afterDayEdit=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+   assert.equal(afterDayEdit[0].batch_id,editedLot[0].batch_id);
+   assert.equal(afterDayEdit[0].activities[0].workers,8);
+   assert.deepEqual(afterDayEdit[1],editedLot[1],'Editing a verified day with an unavailable batch must not change its sibling');
+   editedLot=afterDayEdit;
+   console.log('PASS saved day: optional batch failure keeps the day editable and recovery preserves the draft and sibling day.');
+  }finally{await page.unroute(optionalLot)}
   const copyDay=new Date(Date.parse(editedLot[0].report_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:copyDay});
   await page.locator('#dailyCopyLast').click();
