@@ -831,9 +831,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await companyOptions.last().locator('option[value="'+bulk.contractor+'"]').count(),1);
   await page.selectOption('#gaContractor',bulk.contractor);
   await page.locator('.tc-assignment-incidents').getByText('Incidencias detectadas (1)',{exact:true}).waitFor();
-  await page.locator('#gActivityForm button.dark').click();
+  const newIssue={id:'qa-second-incident',description:'Incidencia añadida mientras el formulario estaba abierto',incident_date:'2026-11-30',status:'pending'};
+  const incidentsURL=url=>url.pathname.endsWith('/rest/v1/elite_incidents')&&url.searchParams.has('contractor_id');
+  await page.route(incidentsURL,async route=>{
+   const response=await route.fetch(),rows=await response.json();
+   await route.fulfill({response,json:[...rows,{...rows[0],...newIssue}]});
+  });
+  try{
+   await page.locator('#gActivityForm button.dark').click();
+   const assignmentReview=page.getByRole('group',{name:'Avisos para esta asignación'});
+   await assignmentReview.getByText('Incidencias detectadas (2)',{exact:true}).waitFor({timeout:5000});
+   await assignmentReview.getByText(newIssue.description,{exact:true}).waitFor();
+   await assignmentReview.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+   assert.equal(await page.locator('#gActivityForm .tc-assignment-incidents').count(),1);
+  }finally{await page.unroute(incidentsURL)}
   const availability=page.locator('#gaAvailability');
-  await availability.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
   assert((await availability.innerText()).includes('Obra de prueba A, Obra de prueba B')||(await availability.innerText()).includes('Obra de prueba B, Obra de prueba A'));
   assert(await page.locator('#gaReason').isVisible());
   assert.equal(await page.evaluate(id=>gRows().find(row=>row.id===id).contractor_id,bulk.activity),null);
