@@ -61,6 +61,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }finally{await taskPage.close();}
   }
 
+  const denseProgress=await page.evaluate(()=>{
+   const iso=n=>new Date(Date.UTC(2025,0,1+n)).toISOString().slice(0,10),last=iso(540);
+   let reads=0;
+   const phases=Array.from({length:600},(_,i)=>({id:'curve-qa-'+i,start:iso(0),end:last,
+    get weight(){reads++;return i<500?.2:0;},
+    observations:[{date:iso(0),percent:0},{date:iso(1+i%540),percent:20+i%70}]}));
+   // Extend the window with all 540 days measured without changing adjacent rows.
+   phases[0].observations.push(...Array.from({length:540},(_,i)=>({date:iso(i+1),percent:i/6})));
+   const plan={phases,baseline:[]},start=performance.now();
+   const chart=TCEconomy.curve(plan,last),stats={elapsed:performance.now()-start,reads,points:chart.points.length};
+   for(const day of [0,1,30,270,500,540]){
+    const sample=chart.points.find(row=>row.date===iso(day)),before=TCEconomy.physicalMeasurement(plan,iso(day));
+    if(sample.real!==before.value||sample.partial===before.complete)throw Error('Different physical result on day '+day);
+   }
+   return stats;
+  });
+  console.log('Curva física con 600 actividades y 541 mediciones: '+JSON.stringify(denseProgress));
+  assert.equal(denseProgress.points,542);
+  assert(denseProgress.reads<=600,'Weights should be read once per activity, not for each measured day');
+
   const menus=await page.evaluate(()=>{
    const fire=el=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});el.dispatchEvent(e);return e.defaultPrevented};
    const board=document.querySelector('.g-board'),name=board.querySelector('.g-name b'),bar=board.querySelector('.g-bar');
