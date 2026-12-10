@@ -320,6 +320,7 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
 .tc-parts-history .tc-report-table tbody tr[data-report-id]:is(:focus-visible,:hover){background:#f0f4f9;outline:2px solid #315d8b;outline-offset:-2px}
 .tc-parts-history .tc-report-work,.tc-parts-history .tc-report-resources small{display:block}
 .tc-parts-history .tc-report-work{margin-bottom:3px}
+.tc-parts-history .tc-report-observations{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;line-height:1.35;color:#465a70;margin-top:3px}
 .tc-parts-history .tc-report-resources{font-size:12px}
 .tc-parts-history .tc-report-resources>div+div{margin-top:5px}
 .tc-parts-history .tc-report-resources small{color:#607086}

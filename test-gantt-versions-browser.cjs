@@ -768,6 +768,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await page.locator('[data-report-id]').count(),1);
   assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
+  const historyNote=page.locator('.tc-report-observations');
+  await historyNote.waitFor({timeout:5000});
+  assert.equal(await historyNote.innerText(),'Seguimiento del parte QA');
+  assert.equal(await historyNote.evaluate(el=>getComputedStyle(el).webkitLineClamp),'2');
   await page.setViewportSize({width:390,height:900});
   const search=page.locator('#reportSearch'),csvButton=page.locator('#reportExportCsv');
   await search.focus();
@@ -2823,6 +2827,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await mondayExtra('activity_name').fill('  Achique imprevisto QA  ');
   await mondayExtra('observations').fill('Solo el lunes');
   await mondayExtra('workers').fill('2');
+  await mondayExtra('contractor_id').selectOption(anotherCompany.id);
   assert.equal(await page.locator('[data-batch-field="activity_name"]').count(),1);
   for(const [i,day] of dates.entries()){
    assert.equal(await fourField(day,'progress_pct').inputValue(),'','Do not copy an accumulated measurement to every day');
@@ -2887,6 +2892,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    [40,4,'Jornada 4',companyId,'h',1.25],
   ]);
   const historyPart=id=>page.locator('[data-report-id="'+id+'"]');
+  const mondayNotes=historyPart(savedFour[0].id).locator('.tc-report-observations');
+  await mondayNotes.waitFor();
+  assert.equal(await mondayNotes.innerText(),'Jornada 1 · Solo el lunes');
+  await page.selectOption('#reportCompany',companyId);
+  assert.equal(await mondayNotes.innerText(),'Jornada 1','Hide the other company’s activity notes while filtered');
+  await page.selectOption('#reportCompany',anotherCompany.id);
+  assert.equal(await mondayNotes.innerText(),'Solo el lunes');
+  await page.selectOption('#reportCompany','');
   await historyPart(savedFour[1].id).click();
   await page.locator('#daNote0').fill('Solo se corrige el miércoles');
   await page.locator('#dailySave').click();
