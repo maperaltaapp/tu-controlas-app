@@ -4,7 +4,7 @@
 const M=TCGanttVersions,$=id=>document.getElementById(id),uid=()=>session?.user?.id,copy=x=>structuredClone(x);
 let state=null,loading=0,barGesture=null;
 document.addEventListener('touchstart',event=>{if(event.touches.length<2||!barGesture)return;barGesture.cancelled=true;barGesture.element.style.transform='';barGesture.element.style.width=barGesture.width;barGesture.element.onpointermove=null;barGesture.element.onpointerup=null;barGesture.element.onpointercancel=null;barGesture=null},true);
-function context(){const key=uid()+':'+G2.work;if(state?.key!==key){let pref={};try{pref=JSON.parse(localStorage.getItem('tc_gantt_compare_'+key))||{}}catch{}state={key,kind:'updated',selected:null,legacy:[],proposals:[],costs:[],loaded:false,contractual:true,planned:true,contractId:null,planId:null,undo:[],redo:[],revision:null};for(const k of ['contractual','planned'])if(typeof pref[k]==='boolean')state[k]=pref[k];for(const k of ['contractId','planId'])if(typeof pref[k]==='string')state[k]=pref[k];}return state}
+function context(){const key=uid()+':'+G2.work;if(state?.key!==key||state?.epoch!==sessionEpoch){let pref={};try{pref=JSON.parse(localStorage.getItem('tc_gantt_compare_'+key))||{}}catch{}state={key,epoch:sessionEpoch,kind:'updated',selected:null,legacy:[],proposals:[],costs:[],loaded:false,contractual:true,planned:true,contractId:null,planId:null,undo:[],redo:[],revision:null};for(const k of ['contractual','planned'])if(typeof pref[k]==='boolean')state[k]=pref[k];for(const k of ['contractId','planId'])if(typeof pref[k]==='string')state[k]=pref[k];}return state}
 function remember(){const s=context();try{localStorage.setItem('tc_gantt_compare_'+s.key,JSON.stringify({contractual:s.contractual,planned:s.planned,contractId:s.contractId,planId:s.planId}))}catch{}}
 function versions(){const s=context(),plan=planOf(G2.work);if(s.cachedPlan!==plan||s.cachedLegacy!==s.legacy||s.cachedProposals!==s.proposals){s.cachedPlan=plan;s.cachedLegacy=s.legacy;s.cachedProposals=s.proposals;s.versions=[...M.refs(plan,s.legacy),...s.proposals]}return s.versions}
 function current(){const s=context();return versions().find(v=>v.id===s.selected&&v.kind===s.kind)||null}
@@ -48,7 +48,7 @@ root.tcGanttAwaitReferences=async({forPrint=false}={})=>{
  }else await Promise.all([s.loading,s.economicRequest]);
  return s===state&&!s.loadFailed&&!s.economicFailed;
 };
-const baseOpen=openPlanning;openPlanning=function(id){if(G2.busy)return;const previous=G2.work,returning=mode!=='gantts';if(previous!==id&&G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de obra?'))return;if(previous!==id){G2.draft=null;state=null}baseOpen(id);const s=context();if(!s.loaded||s.loadFailed)loadReferences();else if(returning)refreshEconomicCosts()};
+const baseOpen=openPlanning;openPlanning=function(id){if(G2.busy)return;const previous=G2.work,returning=mode!=='gantts';if(previous!==id&&state?.key===uid()+':'+previous&&state.epoch===sessionEpoch&&(state.progressEdit?.failed||state.progressEdit?.refreshing)){gMessage('Comprueba o descarta el avance antes de cambiar de obra.',true);if(mode==='gantts')gRender();return}if(previous!==id&&G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de obra?'))return;if(previous!==id){G2.draft=null;state=null}baseOpen(id);const s=context();if(!s.loaded||s.loadFailed)loadReferences();else if(returning)refreshEconomicCosts()};
 function setView(kind,id=null){if(G2.busy)return;if(G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de planificación?'))return;const s=context();G2.draft=null;G2.selected=null;s.kind=kind;s.selected=id||(kind==='updated'?null:M.latest(versions(),kind)?.id||versions().filter(v=>v.kind===kind).at(-1)?.id||null);s.undo=[];s.redo=[];gRender()}
 function versionLabel(v){if(v.status==='legacy-draft')return 'Propuesta anterior · '+v.title;return (v.kind==='contractual'?'Contractual':v.version===0?'Planificación inicial':'Planificación')+' V'+v.version+' · '+(v.status==='approved'?'Aprobada':'Borrador')+(v.approved_date?' · '+v.approved_date:'')}
 function costLabel(v){const s=context();if(s.economicFailed)return 'Corte económico no verificado';const c=s.costs.find(c=>c.id===v?.economic_id);return c?(v.kind==='contractual'?'Coste de oferta':'Coste planificado')+' · '+String(c.as_of).slice(0,10):'Sin costes vinculados'}
@@ -357,16 +357,41 @@ function progressCompanies(row,assignments){
  return [...names].join(' · ');
 }
 function progressAlive(s,epoch,work){return state===s&&sessionEpoch===epoch&&G2.work===work&&mode==='gantts'&&s.progressMode&&isUpdated();}
-async function saveProgressEdit(){
- const s=context(),edit=s.progressEdit;if(!edit||G2.busy)return false;
- const work=G2.work,epoch=sessionEpoch;s.progressEdit=null;
- if(edit.value===edit.initial){gRender();return true}
- if(!progressAlive(s,epoch,work)||planOf(work).revision!==edit.revision){gMessage('La planificación cambió. Vuelve a seleccionar el avance.',true);gRender();return false}
+async function saveProgressEdit(retry=false){
+ const s=context(),edit=s.progressEdit,work=G2.work,epoch=sessionEpoch;
+ if(!edit||G2.busy||edit.saving||edit.refreshing||edit.failed&&!retry||!progressAlive(s,epoch,work))return false;
+ if(edit.value===edit.initial){s.progressEdit=null;gRender();return true}
+ if(planOf(work).revision!==edit.revision){
+  edit.failed=true;gMessage('La planificación cambió. Descarta la edición y revisa el avance guardado.',true);gRender();return false;
+ }
  let ok=false;
- try{const rows=gProgressDraft(gHydrate(planOf(work).phases),edit.id,edit.value);ok=await gCommit(rows,{reschedule:false});}
- catch(error){if(progressAlive(s,epoch,work))gMessage(error.message,true);}
- if(progressAlive(s,epoch,work)){if(!ok)G2.draft=null;gRender();}
+ edit.saving=true;
+ try{
+  // Preserve the original phases (including the measurement date) for exact readback.
+  edit.phases??=gProgressDraft(gHydrate(planOf(work).phases),edit.id,edit.value);
+  ok=await gCommit(edit.phases,{reschedule:false});
+ }catch(error){if(progressAlive(s,epoch,work))gMessage(error.message,true);}
+ finally{
+  edit.saving=false;
+  if(state===s&&sessionEpoch===epoch&&G2.work===work){
+   if(ok)s.progressEdit=null;
+   else{edit.failed=true;G2.draft=null;}
+   if(progressAlive(s,epoch,work))gRender();
+  }
+ }
  return ok;
+}
+async function discardProgressEdit(s,epoch,work){
+ const edit=s.progressEdit;
+ if(!progressAlive(s,epoch,work)||G2.busy||!edit?.failed||edit.saving||edit.refreshing)return;
+ if(G2.unconfirmed.has(work)){
+  // A discarded draft might already be recorded. Reload; never send a compensating write.
+  edit.refreshing=true;gRender();
+  try{await gRefresh()}finally{edit.refreshing=false}
+  if(!progressAlive(s,epoch,work))return;
+  if(G2.unconfirmed.has(work)){gMessage('No se pudo cargar el avance guardado. Vuelve a intentarlo.',true);gRender();return}
+ }else gMessage('Edición descartada.');
+ s.progressEdit=null;gRender();
 }
 async function toggleProgress(){
  const s=context();if(G2.busy)return;
@@ -379,7 +404,7 @@ async function toggleProgress(){
   const board=$('gBoard');if(board&&previous){board.scrollLeft=previous.left;board.scrollTop=previous.top;}
   return;
  }
- if(G2.draft){gMessage('Guarda o descarta los cambios pendientes antes de abrir Avances y Subcontratas.',true);return}
+ if(G2.draft||G2.unconfirmed.has(G2.work)){gMessage('Guarda o descarta los cambios pendientes antes de abrir Avances y Subcontratas.',true);return}
  const board=$('gBoard');
  s.progressReturn={kind:s.kind,selected:s.selected,activity:G2.selected,left:board?.scrollLeft||0,top:board?.scrollTop||0,undo:s.undo,redo:s.redo,revision:s.revision};
  if(s.kind!=='updated'){s.undo=[];s.redo=[];s.revision=planOf(G2.work).revision;}
@@ -395,20 +420,32 @@ gRender=function(){
  button.textContent=s.progressMode?'Volver al Gantt':'Avances y Subcontratas';button.disabled=G2.busy;button.onclick=toggleProgress;controls.append(button);
  if(!s.progressMode)return;
  for(const el of controls.querySelectorAll('#gvKind,#gvVersion,#gvNew,#gvApprove,.gv-reference-menu'))el.hidden=true;
- document.querySelectorAll('.g-tools .gv-history').forEach(el=>controls.append(el));
+ const edit=s.progressEdit,locked=edit?.failed||edit?.saving;
+ document.querySelectorAll('.g-tools .gv-history').forEach(el=>{el.disabled=el.disabled||!!locked;controls.append(el)});
  document.querySelector('.g-tools')?.setAttribute('hidden','');
  document.querySelector('.g-top-actions')?.setAttribute('hidden','');
  document.querySelector('.g-footer')?.setAttribute('hidden','');
  $('gSelection')?.setAttribute('hidden','');
  const fieldset=document.querySelector('.g-editable');if(!fieldset)return;
  const work=G2.work,epoch=sessionEpoch,rows=planOf(work).phases||[],nums=M.numbers(rows),assigned=new Map();
+ if(edit?.failed){
+  const actions=document.createElement('div'),label=document.createElement('span'),notice=document.createElement('span'),retry=document.createElement('button'),discard=document.createElement('button');
+  label.textContent='Avance sin confirmar: '+edit.value+' %';
+  retry.type=discard.type='button';retry.className=discard.className='light';
+  retry.textContent='Comprobar avance';discard.textContent='Descartar edición';
+  retry.disabled=!!(G2.busy||edit.saving||edit.refreshing||planOf(work).revision!==edit.revision);
+  discard.disabled=!!(G2.busy||edit.saving||edit.refreshing);
+  retry.onclick=()=>saveProgressEdit(true);discard.onclick=()=>discardProgressEdit(s,epoch,work);
+  notice.setAttribute('role','status');notice.className='small';notice.textContent=edit.refreshing?'Cargando avance guardado…':G2.error?G2.message:'';
+  actions.append(label,' ',retry,' ',discard,' ',notice);fieldset.before(actions);
+ }
  for(const record of WORK_CONTRACTORS)if(record.work_id===work&&record.activity_id&&!record.unlinked_at){
   if(!assigned.has(record.activity_id))assigned.set(record.activity_id,[]);
   assigned.get(record.activity_id).push(record);
  }
  fieldset.innerHTML='<div id="gvProgressList" class="gv-progress-list"><table><thead><tr><th>Actividad · Avance</th><th>Subcontrata</th></tr></thead><tbody>'+rows.map(row=>{
   const progress=gProgress(row),group=TCGantt.isGroup(rows,row),active=s.progressEdit?.id===row.id,value=active?s.progressEdit.value:progress;
-  const control=active?'<input type="range" min="0" max="100" step="1" value="'+(value??0)+'" aria-label="'+esc('Avance de '+row.name)+'" data-gv-progress="'+row.id+'">':'';
+  const control=active?'<input type="range" min="0" max="100" step="1" value="'+(value??0)+'" aria-label="'+esc('Avance de '+row.name)+'" data-gv-progress="'+row.id+'"'+(locked?' disabled':'')+'>':'';
   const companyNames=progressCompanies(row,assigned.get(row.id));
   const companies=group||row.milestone?esc(companyNames||'—'):
    '<button type="button" class="gv-progress-companies" data-gv-resources="'+esc(row.id)+'" aria-label="'+esc('Recursos de '+row.name)+(companyNames?': '+esc(companyNames):'')+'">'+esc(companyNames||'Sin subcontrata')+'</button>';
@@ -429,10 +466,10 @@ gRender=function(){
   bar.onclick=activate;bar.onkeydown=e=>{if((e.key==='Enter'||e.key===' ')&&!e.target.matches('input')){e.preventDefault();activate()}};
  });
  fieldset.querySelectorAll('[data-gv-progress]').forEach(input=>{
-  input.oninput=()=>{if(!progressAlive(s,epoch,work)||G2.busy||s.progressEdit?.id!==input.dataset.gvProgress)return;
+  input.oninput=()=>{if(!progressAlive(s,epoch,work)||G2.busy||locked||s.progressEdit?.id!==input.dataset.gvProgress)return;
    s.progressEdit.value=Number(input.value);input.parentElement.querySelector('i').style.width=input.value+'%';input.parentElement.querySelector('span').textContent=input.value+'%';
   };
-  const activeInput=()=>input.isConnected&&progressAlive(s,epoch,work)&&!G2.busy&&s.progressEdit?.id===input.dataset.gvProgress;
+  const activeInput=()=>input.isConnected&&progressAlive(s,epoch,work)&&!G2.busy&&!s.progressEdit?.failed&&!s.progressEdit?.saving&&s.progressEdit?.id===input.dataset.gvProgress;
   input.onkeydown=event=>{
    if(!activeInput())return;
    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))s.progressEdit.keyboard=true;
@@ -445,11 +482,11 @@ gRender=function(){
   input.onpointerdown=()=>{if(activeInput())s.progressEdit.keyboard=false;};
   input.onchange=()=>{if(activeInput()&&!s.progressEdit.keyboard)saveProgressEdit();};
   input.onblur=()=>{if(activeInput()&&s.progressEdit.keyboard)saveProgressEdit();};
-  input.onpointercancel=()=>{if(progressAlive(s,epoch,work)&&!G2.busy){s.progressEdit=null;gRender();}};
+  input.onpointercancel=()=>{if(activeInput()){s.progressEdit=null;gRender();}};
  });
 };
 document.addEventListener('pointerdown',event=>{
- if(!state?.progressMode||!state.progressEdit||event.target.closest?.('.gv-progress-bar,[data-gv-resources]'))return;
+ if(!state?.progressMode||!state.progressEdit||state.progressEdit.failed||event.target.closest?.('.gv-progress-bar,[data-gv-resources]'))return;
  saveProgressEdit();
 },true);
 
