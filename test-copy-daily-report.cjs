@@ -12,7 +12,7 @@ const run=s=>vm.runInContext(s,ctx),get=id=>document.getElementById(id);
 
 const A='11111111-1111-4111-8111-111111111111',W='33333333-3333-4333-8333-333333333333';
 const company={id:'company',name:'Empresa actual',catalog:[{id:'pump',name:'Bomba actual',unit:'h',active:true}]};
-const source={id:'source',work_id:W,report_date:'2026-11-09',format_version:2,activities:[{activity_id:'leaf',activity_name:'Nombre antiguo',progress_pct:80,workers:4,machines:2,observations:'Observación vieja',contractor_id:'company',contractor_name:'Nombre viejo',concept_id:'pump',concept_name:'Recurso viejo',concept_unit:'h',actual_quantity:8},{activity_id:'removed',activity_name:'Actividad retirada',progress_pct:20,contractor_id:'archived',concept_id:'old'}]};
+const source={id:'source',work_id:W,user_id:A,report_date:'2026-11-09',format_version:2,activities:[{activity_id:'leaf',activity_name:'Nombre antiguo',progress_pct:80,workers:4,machines:2,observations:'Observación vieja',contractor_id:'company',contractor_name:'Nombre viejo',concept_id:'pump',concept_name:'Recurso viejo',concept_unit:'h',actual_quantity:8},{activity_id:'removed',activity_name:'Actividad retirada',progress_pct:20,contractor_id:'archived',concept_id:'old'}]};
 const plan={work_id:W,phases:[{id:'leaf',name:'Actividad actual',start:'2026-11-01',end:'2026-11-12',observations:[{date:'2026-11-09',percent:80}]}]};
 let reports=[source,{...source,id:'foreign',work_id:'other',report_date:'2026-11-10'},{...source,id:'future',report_date:'2026-11-12'},{...source,id:'legacy',report_date:'2026-11-10',format_version:1}],calls=0;
 ctx.readAll=async table=>table==='elite_daily_reports'?reports:[plan];
