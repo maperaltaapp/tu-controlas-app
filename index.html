@@ -1074,35 +1074,66 @@ function confirmDeleteWork(id){
 }
 
 async function archiveWork(id){const w=NATIVE_WORKS.find(w=>w.id===id);if(!w)return;try{await eliteRequest('/rest/v1/elite_works?id=eq.'+id,{method:'PATCH',body:JSON.stringify({archived_at:w.archived_at?null:new Date().toISOString()})});await load();mode='works';works();statusMessage('Obra '+(w.archived_at?'restaurada':'archivada')+'. Sus tareas se conservan.')}catch(e){statusMessage(e.message,true)}}
-async function setWorkFinalized(id,button,guard){
+const pendingWorkLifecycle=new Map();
+async function setWorkFinalized(id,button,guard=()=>true){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(row=>row.id===id);
- const current=()=>owner&&epoch===sessionEpoch&&owner===session?.user?.id&&session?.access_token&&guard();
+ const sessionLive=()=>owner&&epoch===sessionEpoch&&owner===session?.user?.id&&session?.access_token;
+ const current=()=>sessionLive()&&guard();
  if(!current()||button.disabled||!work?.updated_at||work.user_id!==owner||work.archived_at&&!workFinalized(work))return;
- const reactivating=workFinalized(work);
- if(!confirm((reactivating?'¿Reactivar «':'¿Finalizar «')+work.name+'»? Se conservan sus tareas, partes, planificación y costes.'))return;
- if(!current())return;
- const layout={...(work.workspace_layout||{})},archivedAt=reactivating?null:new Date().toISOString();
- if(reactivating)delete layout.work_completion;
- else layout.work_completion={finalized_at:archivedAt};
- const same=row=>row?.id===id&&row.user_id===owner&&!!row.updated_at&&row.updated_at!==work.updated_at&&
-  (reactivating?row.archived_at===null&&!row.workspace_layout?.work_completion:workFinalized(row)&&Date.parse(row.archived_at)===Date.parse(archivedAt));
+ const key=epoch+':'+owner+':'+id,reactivating=workFinalized(work),previous=pendingWorkLifecycle.get(key);
+ if(previous&&(previous.action!==reactivating||previous.updatedAt!==work.updated_at))pendingWorkLifecycle.delete(key);
+ let intent=pendingWorkLifecycle.get(key);
+ if(!intent){
+  if(!confirm((reactivating?'¿Reactivar «':'¿Finalizar «')+work.name+'»? Se conservan sus tareas, partes, planificación y costes.'))return;
+  if(!current())return;
+  const layout={...(work.workspace_layout||{})},archivedAt=reactivating?null:new Date().toISOString();
+  if(reactivating)delete layout.work_completion;
+  else layout.work_completion={finalized_at:archivedAt};
+  intent={action:reactivating,updatedAt:work.updated_at,archivedAt,layout};
+ }
+ const canonical=value=>JSON.stringify(value,(_,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+ const identified=row=>row?.id===id&&row.user_id===owner&&!!row.updated_at;
+ const same=row=>identified(row)&&row.updated_at!==intent.updatedAt&&canonical(row.workspace_layout||{})===canonical(intent.layout)&&
+  (reactivating?row.archived_at===null&&!row.workspace_layout?.work_completion:workFinalized(row)&&Date.parse(row.archived_at)===Date.parse(intent.archivedAt));
+ const unknown='No se pudo confirmar el cambio. Vuelve a pulsar para comprobarlo.';
+ const conflict='La obra cambió. Actualiza la lista antes de continuar.';
+ const ambiguous=e=>e instanceof TypeError||e?.status===408||e?.status>=500||e?.message==='Respuesta no válida del servidor';
+ const check=async()=>{
+  let rows;
+  try{rows=await readAll('elite_works','id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner));}
+  catch{throw Error(unknown)}
+  if(!current())return null;
+  const row=rows[0];
+  if(rows.length!==1||!identified(row))throw Error(unknown);
+  if(same(row))return row;
+  if(row.updated_at!==intent.updatedAt){pendingWorkLifecycle.delete(key);throw Error(conflict)}
+  return null;
+ };
  button.disabled=true;
  try{
   let saved;
-  try{
-   const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+encodeURIComponent(id)+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{
-    method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived_at:archivedAt,workspace_layout:layout})
-   });
-   if(!Array.isArray(rows)||rows.length!==1||!same(rows[0]))throw Error('La obra cambió. Actualiza la lista antes de continuar.');
-   saved=rows[0];
-  }catch(error){
-   if(!current()||!(error instanceof TypeError))throw error;
-   const rows=await readAll('elite_works','id=eq.'+encodeURIComponent(id));
-   if(rows.length!==1||!same(rows[0]))throw Error('No se pudo confirmar el cambio. Actualiza la lista antes de repetir.');
-   saved=rows[0];
+  if(pendingWorkLifecycle.has(key)){
+   saved=await check();
+   if(!current())return;
   }
-  if(epoch!==sessionEpoch||owner!==session?.user?.id)return;
-  NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===id&&row.updated_at===work.updated_at?saved:row);
+  if(!saved){
+   pendingWorkLifecycle.set(key,intent);
+   try{
+    const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+encodeURIComponent(id)+'&updated_at=eq.'+encodeURIComponent(intent.updatedAt),{
+     method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived_at:intent.archivedAt,workspace_layout:intent.layout})
+    });
+    if(!Array.isArray(rows)||rows.length!==1||!same(rows[0]))throw Error(conflict);
+    saved=rows[0];
+   }catch(error){
+    if(!ambiguous(error)){pendingWorkLifecycle.delete(key);throw error;}
+    if(!current())return;
+    saved=await check();
+    if(!saved)throw Error(unknown);
+   }
+  }
+  if(!sessionLive())return;
+  pendingWorkLifecycle.delete(key);
+  NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===id&&row.updated_at===intent.updatedAt?saved:row);
   DATA=nativeBoards();
   if(current()){openWorkPortfolio();statusMessage(reactivating?'Obra reactivada.':'Obra finalizada.');}
  }catch(error){if(current())statusMessage(error.message,true);}
