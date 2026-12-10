@@ -43,6 +43,28 @@ async function assignmentDateReview(){
   assert.equal(calls,2,'A removal needs no incident lookup');
  }finally{context.readAll=oldRead;context.crypto=oldCrypto;context.CONTRACTORS=oldCompanies;}
 }
+async function guardedAssignment(){
+ const oldRequest=context.eliteRequest,token='a'.repeat(64),newer='b'.repeat(64);
+ const data={id:'ui-stable-id',work_id:'work-a',contractor_id:'company-a',entry_date:'2026-12-10',planned_end:null};
+ const info={count:1,fingerprint:'review'},ok=async()=>({ok:true,review:info}),go=()=>true;
+ const call=root=>context.tcReviewedAssignment(data,root||ok,go);
+ try{
+  const args=[];
+  context.eliteRequest=async (path,options)=>{args.push([path,JSON.parse(options.body)]);return token};
+  assert.equal((await call()).review.context_v1,token);assert.equal(args.length,2);
+  assert(args.every(([,value])=>value.target_assignment===data.id&&value.target_end===null));
+  let n=0;context.eliteRequest=async()=>++n===1?token:newer;
+  await assert.rejects(call(),/cambiaron/);
+  context.eliteRequest=async()=>{throw Object.assign(Error('Missing public.tc_assignment_review_context'),{status:404,code:'PGRST202'})};
+  assert.equal((await call()).review,info);
+  for(const error of [Object.assign(Error('Unavailable'),{status:503}),Object.assign(Error('Missing different RPC'),{status:404,code:'PGRST202'})]){
+   context.eliteRequest=async()=>{throw error};
+   await assert.rejects(call(async()=>{throw Error('Must not continue on a mandatory check failure')}),e=>e===error);
+  }
+  let live=true;context.eliteRequest=async()=>{live=false;return token};
+  assert.equal((await context.tcReviewedAssignment(data,ok,()=>live)).ok,false);
+ }finally{context.eliteRequest=oldRequest}
+}
 async function assignmentRetry(){
  const draft={id:'save-id',work_id:'a',contractor_id:'a-id',concept_id:'c-id',activity_id:'activity',entry_date:'2026-12-07',planned_end:'2026-12-08',planned_quantity:2.5,notes:'Prueba'};
  const saved={...draft,planned_quantity:'2.500',entry_date:'2026-12-07T00:00:00+00:00'};
@@ -78,7 +100,7 @@ async function assignmentRetry(){
  const beforeClose=confirmed.length;
  assert.equal(await save(draft),false);assert.equal(confirmed.length,beforeClose);
 }
-(async()=>{await assignmentDateReview();await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
+(async()=>{await assignmentDateReview();await guardedAssignment();await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
 context.selectedSection='gantts';await run("tcQuickCreate('task')");assert.deepEqual(calls.pop(),['task',null,'a']);
 context.selectedSection='gantts';
 const headerOpen=run("tcQuickCreate('part')");assert.equal(resolveReports,undefined,'header delegates without downloading reports');await headerOpen;

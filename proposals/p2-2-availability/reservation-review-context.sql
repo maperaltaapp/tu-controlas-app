@@ -6,7 +6,7 @@ begin;
 
 create function public.tc_assignment_review_context(
  target_work uuid, target_company uuid, target_assignment uuid default null,
- target_activity uuid default null, target_concept uuid default null,
+ target_activity text default null, target_concept uuid default null,
  target_start date default null, target_end date default null
 ) returns text
 language plpgsql volatile security invoker set search_path=''
@@ -49,7 +49,7 @@ begin
   left join public.elite_work_plans p on p.user_id=owner and p.work_id=a.work_id;
   if target_activity is not null and jsonb_array_length(calendars)>0 then
    select jsonb_build_array(p.working_calendar,exists(
-    select 1 from jsonb_array_elements(p.phases) phase where phase->>'id'=target_activity::text
+    select 1 from jsonb_array_elements(p.phases) phase where phase->>'id'=target_activity
    )) into begin_plan from public.elite_work_plans p where p.user_id=owner and p.work_id=target_work;
    select h.revision into shared_revision from public.elite_holiday_calendars h where h.user_id=owner;
   end if;
@@ -58,6 +58,6 @@ begin
   target_assignment,target_activity,target_concept,target_start,target_end,incidents,reservations,calendars,begin_plan,shared_revision)::text,'UTF8')),'hex');
 end;
 $context$;
-revoke all on function public.tc_assignment_review_context(uuid,uuid,uuid,uuid,uuid,date,date) from public,anon;
-grant execute on function public.tc_assignment_review_context(uuid,uuid,uuid,uuid,uuid,date,date) to authenticated;
+revoke all on function public.tc_assignment_review_context(uuid,uuid,uuid,text,uuid,date,date) from public,anon;
+grant execute on function public.tc_assignment_review_context(uuid,uuid,uuid,text,uuid,date,date) to authenticated;
 commit;

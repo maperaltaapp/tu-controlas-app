@@ -608,6 +608,33 @@ root.tcNewAssignmentSaver=function({current,read,write,previous=null,onConfirmed
  };
 };
 root.tcAssignmentIncidentList=assignmentIncidentList;
+async function assignmentReviewContext(data){
+ const name='tc_assignment_review_context',fields={
+  target_work:data.work_id,target_company:data.contractor_id,target_assignment:data.id,
+  target_activity:data.activity_id??null,target_concept:data.concept_id??null,
+  target_start:data.entry_date??null,target_end:data.planned_end??null
+ };
+ try{
+  const result=await eliteRequest('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(fields)});
+  if(typeof result!=='string'||!/^[a-f0-9]{64}$/.test(result))throw Error('No se pudo comprobar la revisión de la asignación.');
+  return result;
+ }catch(error){
+  if(error?.status===404&&error.code==='PGRST202'&&error.message.includes('public.'+name))return null;
+  throw error;
+ }
+}
+root.tcReviewedAssignment=async function(data,review,current){
+ if(!current())return {ok:false};
+ const starting=await assignmentReviewContext(data);
+ if(!current())return {ok:false};
+ const shown=await review();
+ if(!shown?.ok||!current())return {ok:false};
+ if(starting===null)return shown;
+ const latest=await assignmentReviewContext(data);
+ if(!current())return {ok:false};
+ if(latest!==starting)throw Error('La disponibilidad o las incidencias cambiaron. Revisa antes de guardar.');
+ return {ok:true,review:{...(shown.review??{}),context_v1:latest}};
+};
 root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null,panelParent=null}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
@@ -690,7 +717,7 @@ root.tcConfirmGeneralCompanyLink=function(workId,companyId,{guard=()=>true,onRet
    return rows;
   },
   write:async data=>{
-   const checked=await review();
+   const checked=await root.tcReviewedAssignment(data,review,live);
    if(!checked.ok||!live())return false;
    const rows=await eliteRequest('/rest/v1/elite_work_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...data,incident_review:checked.review})});
    if(!Array.isArray(rows)||rows.length!==1||!scopeRow(rows[0])||rows[0].unlinked_at)throw Error('No se pudo confirmar la empresa vinculada.');

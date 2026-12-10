@@ -41,7 +41,7 @@ const wait=async ready=>{
   create table public.elite_contractors(id uuid primary key,user_id uuid,archived_at timestamptz);
   create table public.elite_incidents(id uuid primary key,user_id uuid,contractor_id uuid,updated_at timestamptz);
   create table public.elite_work_contractors(id uuid primary key,user_id uuid,work_id uuid,contractor_id uuid,
-   concept_id uuid,activity_id uuid,entry_date date,planned_end date,planned_quantity numeric,concept_unit text,
+   concept_id uuid,activity_id text,entry_date date,planned_end date,planned_quantity numeric,concept_unit text,
    unlinked_at timestamptz,notes text,incident_review jsonb);
   create table public.elite_work_plans(work_id uuid primary key,user_id uuid,working_calendar jsonb,phases jsonb);
   create table public.elite_holiday_calendars(user_id uuid primary key,revision bigint);

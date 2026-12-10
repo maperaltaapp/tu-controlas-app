@@ -14,7 +14,7 @@ const {PGlite}=require('@electric-sql/pglite');
   elite_works:'id uuid primary key,user_id uuid,archived_at timestamptz',
   elite_contractors:'id uuid primary key,user_id uuid,archived_at timestamptz',
   elite_incidents:'id uuid primary key,user_id uuid,contractor_id uuid,updated_at timestamptz',
-  elite_work_contractors:'id uuid primary key,user_id uuid,work_id uuid,contractor_id uuid,concept_id uuid,activity_id uuid,entry_date date,planned_end date,planned_quantity numeric,concept_unit text,unlinked_at timestamptz,notes text,incident_review jsonb',
+  elite_work_contractors:'id uuid primary key,user_id uuid,work_id uuid,contractor_id uuid,concept_id uuid,activity_id text,entry_date date,planned_end date,planned_quantity numeric,concept_unit text,unlinked_at timestamptz,notes text,incident_review jsonb,name text,scope text,kind text,updated_at timestamptz default now()',
   elite_work_plans:'work_id uuid primary key,user_id uuid,working_calendar jsonb,phases jsonb',
   elite_holiday_calendars:'user_id uuid primary key,revision bigint'
  };
@@ -29,7 +29,8 @@ const {PGlite}=require('@electric-sql/pglite');
   }
   await db.exec(fs.readFileSync(path.join(__dirname,'reservation-review-context.sql'),'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname,'reservation-review-guard.sql'),'utf8'));
-  await db.exec('grant insert,update on public.elite_work_contractors to authenticated;create policy own_insert on public.elite_work_contractors for insert to authenticated with check(user_id=(select auth.uid()));');
+  await db.exec(fs.readFileSync(path.join(__dirname,'reservation-review-write.sql'),'utf8'));
+  await db.exec('grant insert,update on public.elite_work_contractors to authenticated;create policy own_insert on public.elite_work_contractors for insert to authenticated with check(user_id=(select auth.uid()));create policy own_update on public.elite_work_contractors for update to authenticated using(user_id=(select auth.uid())) with check(user_id=(select auth.uid()));');
   await db.query('insert into elite_works select * from unnest($1::uuid[],$2::uuid[],$3::timestamptz[])',[[work,neighbor,outsider],[owner,owner,other],[null,null,null]]);
   await db.query('insert into elite_contractors values($1,$2,null),($3,$4,null)',[company,owner,otherCompany,other]);
   for(const [w,id,uid] of [[work,activity,owner],[neighbor,otherActivity,owner],[outsider,otherActivity,other]])
@@ -70,6 +71,23 @@ const {PGlite}=require('@electric-sql/pglite');
   assert.deepEqual(committed,{count:1,fingerprint:'ui-example'});
   await assert.rejects(insertGeneral(updated,{count:1,fingerprint:'ui-example'}),/duplicate key/);
   assert.equal((await db.query('select count(*)::int as n from elite_work_contractors where id=$1',[requestId])).rows[0].n,1);
-  console.log('PASS: review context tracks applicable reservation, quantity, calendar, archive and incidents; excludes notes and other accounts. Stale acceptance leaves no row; exact acceptance stores one row without diagnostic token.');
+  const gatewayId=randomUUID(),gateway=[work,company,gatewayId,null,null,null,null];
+  const body={id:gatewayId,work_id:work,contractor_id:company,name:'Vínculo QA',scope:'',kind:'subcontractor',notes:'',incident_review:{context_v1:await context(gateway)}};
+  const saveGateway=(value,expected=null)=>db.query('select * from public.tc_save_assignment_reviewed($1::jsonb,$2::timestamptz)',[value,expected]);
+  const created=(await saveGateway(body)).rows[0];assert.equal(created.id,gatewayId);assert.equal(created.incident_review,null);
+  assert.deepEqual((await saveGateway({...body,notes:'Revisión incorrecta'},'2000-01-01')).rows,[]);
+  const edited=(await saveGateway({...body,notes:'Nota válida'},created.updated_at)).rows[0];
+  assert.equal(edited.notes,'Nota válida');
+  await db.exec('reset role');
+  await db.exec(fs.readFileSync(path.join(__dirname,'reservation-review-rollback.sql'),'utf8'));
+  const gone=(await db.query("select to_regprocedure('public.tc_assignment_review_context(uuid,uuid,uuid,text,uuid,date,date)') is null as ok")).rows[0].ok;
+  assert.equal(gone,true);
+  assert.deepEqual((await db.query('select incident_review from elite_work_contractors where id=$1',[requestId])).rows[0].incident_review,committed);
+  await assert.rejects(saveGateway(body),/does not exist/);
+  assert.equal((await db.query('select notes from elite_work_contractors where id=$1',[gatewayId])).rows[0].notes,'Nota válida');
+  await db.exec(role);
+  const oldClientId=randomUUID();
+  await db.query('insert into elite_work_contractors(id,user_id,work_id,contractor_id) values($1,$2,$3,$4)',[oldClientId,owner,work,company]);
+  console.log('PASS: relevant context, stale review leaves no row, accepted review has no saved token. Rollback leaves history intact and permits an old-client save.');
  }finally{await db.close()}
 })().catch(err=>{console.error(err);process.exitCode=1;});

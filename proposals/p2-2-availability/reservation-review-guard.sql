@@ -28,7 +28,7 @@ begin
   raise exception 'La revisión de asignación no es válida.';
  end if;
  if supplied is distinct from public.tc_assignment_review_context(new.work_id,new.contractor_id,new.id,
-     new.activity_id,new.concept_id,new.entry_date,new.planned_end) then
+     new.activity_id::text,new.concept_id,new.entry_date,new.planned_end) then
   raise exception 'La disponibilidad o las incidencias cambiaron. Revisa antes de guardar.';
  end if;
  new.incident_review:=nullif(new.incident_review-'context_v1','{}'::jsonb);
