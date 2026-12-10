@@ -490,7 +490,7 @@ async function currentResourceWorks(ids,owner,read,current){
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||resource.to&&resource.from>resource.to)return [];
  const owner=session?.user?.id,epoch=sessionEpoch;
- const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,work_id,activity_id,activity_name,concept_id,concept_unit,entry_date,planned_end,planned_quantity');
+ const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,work_id,activity_id,activity_name,concept_id,entry_date,planned_end,planned_quantity,concept_unit');
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id;
  if(!current())return [];
  const initial=resourceOverlaps(rows,resource);
