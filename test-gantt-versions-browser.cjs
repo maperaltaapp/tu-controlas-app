@@ -466,14 +466,37 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#incCompany',companyId);
   await page.selectOption('#incFormWork',{label:'Obra de prueba A'});
   await page.selectOption('#incActivity',{label:'Actividad de prueba 1'});
-  await page.fill('#incDescription','Incidencia de obra QA');
+  const longIncident='Incidencia de obra QA. '+'Descripción original muy larga para comprobar el resumen en móvil. '.repeat(5)+'FIN INCIDENCIA QA';
+  await page.fill('#incDescription',longIncident);
   await page.locator('#incSave').click();
   const workIncident=page.locator('[data-incident]').filter({hasText:'Incidencia de obra QA'});
   await workIncident.waitFor();
   assert((await workIncident.innerText()).includes('Actividad de prueba 1'));
   await workIncident.click();
   assert((await page.locator('#incActivity option:checked').innerText()).includes('Actividad de prueba 1'));
+  assert.equal(await page.locator('#incDescription').inputValue(),longIncident);
   await page.locator('#closeTask').click();
+  const journalNav=page.getByRole('navigation',{name:'Partes e incidencias'});
+  const journalButton=page.locator('#tcNav [data-section="followup"]');
+  await page.setViewportSize({width:320,height:900});
+  assert.equal(await journalButton.getAttribute('aria-label'),'Partes e incidencias');
+  assert.equal(await journalButton.getAttribute('aria-current'),'page');
+  assert.equal(await journalNav.getByRole('button',{name:'Incidencias',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await page.locator('.tc-incident-table th').allTextContents(),['Fecha','Descripción','Estado']);
+  const incidentPreview=workIncident.locator('b.tc-incident-preview');
+  assert(await incidentPreview.evaluate(el=>el.clientHeight<el.scrollHeight),'Long incidents are clamped in the register');
+  assert(await page.locator('.tc-incident-table').evaluate(table=>table.getBoundingClientRect().right<=innerWidth+2));
+  await page.selectOption('#incWork',{label:'Obra de prueba A'});await workIncident.waitFor();
+  const incidentWork=await page.locator('#incWork').inputValue();
+  await journalNav.getByRole('button',{name:'Partes',exact:true}).click();
+  await page.locator('#reportWork').waitFor();
+  assert.equal(await page.locator('#reportWork').inputValue(),incidentWork);
+  assert.equal(await journalNav.getByRole('button',{name:'Partes',exact:true}).getAttribute('aria-pressed'),'true');
+  await journalNav.getByRole('button',{name:'Incidencias',exact:true}).click();
+  await workIncident.waitFor();assert.equal(await page.locator('#incWork').inputValue(),incidentWork);
+  await page.setViewportSize({width:1366,height:900});
+  console.log('PASS Partes e incidencias: both top switches retain the work, active navigation, compact incident list and intact detail');
+
 
   await page.evaluate(id=>tcOpenCompanyIncidents(id),companyId);
   const resolvedHistory=page.locator('.tc-incident-history');
@@ -3379,7 +3402,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     return (await readAll('elite_daily_reports','id=eq.'+id))[0];
    });
    assert.equal(historical.format_version,1);
-   await historicalPage.getByRole('button',{name:'Partes',exact:true}).click();
+   await historicalPage.getByRole('button',{name:'Partes e incidencias',exact:true}).click();
    await historicalPage.locator('#reportSearch').fill('grua oruga anterior');
    const row=historicalPage.locator('[data-report-id="'+historical.id+'"]');
    await row.waitFor();
