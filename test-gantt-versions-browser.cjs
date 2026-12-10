@@ -2359,11 +2359,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     saved.worksheet_meta.sale_total=scenario==='saved-sale'?120000:null;
     return route.fulfill({json:[saved]});
    }
-   if(scenario==='historical'||scenario==='v0missing'){
+   if(['historical','historical-records','v0missing'].includes(scenario)){
     const baseline=(v,as_of,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of,total_cost:total,
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
     if(scenario==='v0missing')return route.fulfill({json:[make(1,200000,220000,'Ampliación QA',false),baseline(1,'2026-11-02',200000)]});
-    return route.fulfill({json:[make(0,100000,120000,'Alcance QA',false),baseline(0,'2026-11-02',100000),baseline(1,'2026-12-01',200000)]});
+    const closing=make(0,100000,120000,'Alcance QA',false);
+    if(scenario==='historical-records')closing.worksheet_meta.input.actual_mode='records';
+    return route.fulfill({json:[closing,baseline(0,'2026-11-02',100000),baseline(1,'2026-12-01',200000)]});
    }
    return route.fulfill({json:[make(0,350000,350000,'Alcance QA',false),make(1,350000,365000,scenario==='scope'?'Ampliación QA':'Alcance QA',scenario==='basis')]});
   });
@@ -2455,6 +2457,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.match(await plannedAtCut.innerText(),/^75\.000\s*€$/u,'Initial curve uses the approved calendar, including its nonworking day');
    assert.equal(await metric('Plazo · SPI').innerText(),'0,67','SPI uses the calendar saved with the approved reference');
    assert.equal(await metric('Coste · CPI').innerText(),'1,25','The work calendar does not change incurred costs');
+   scenario='historical-records';
+   assert(scopeWork.ids.length>1,'Fixture needs at least two activities');
+   const pmiPostingRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
+   let includeZeros=false;
+   await page.route(pmiPostingRoute,async route=>{
+    const response=await route.fetch();const all=await response.json();
+    assert(all.some(row=>row.kind==='actual'&&Number(row.amount)===0),'Fixture must include known zero entries');
+    return route.fulfill({json:all.filter(row=>row.kind!=='actual'||includeZeros||row.activity_id===scopeWork.ids[0])});
+   });
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await metric('Coste · CPI').innerText(),'No calculable','A worksheet from records does not turn partial incurred costs into complete CPI');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67','Incomplete actual cost does not change the schedule index');
+   assert.match(await page.locator('.ec-cost .ec-lead-values div').first().locator('dd').innerText(),/^40\.000\s*€$/u,'Keep displaying the amount that was actually recorded');
+   includeZeros=true;
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await metric('Coste · CPI').innerText(),'1,25','Explicit zero costs provide genuine coverage');
+   await page.unroute(pmiPostingRoute);
    scenario='v0missing';
    await page.evaluate(work=>{const [v0,v1]=planOf(work).reference_versions;v0.economic_id=null;v1.approved_date='2026-11-24'},cutoffWork);
    await compareAt(390,'Corte económico: 26/11/2026');
