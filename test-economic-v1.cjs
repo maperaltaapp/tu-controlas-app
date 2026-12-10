@@ -352,6 +352,19 @@ assert.deepEqual(I.pdfColumnTable([[pdfHead,realSubtotal,subtotalReview,taxFoote
  ['Suma de horas de grúa','','250,00',''],['Subtotal cimentación','','900,00','']
 ]);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Partida ambigua',52,91),pdfToken('100,00',385,52)]]]),/con seguridad/);
+const leftPDFHead=[pdfToken('Partida',50,34),pdfToken('Oferta',245,28),pdfToken('Plan inicial',342,50),pdfToken('Plan actualizado',439,80)];
+const rightPDFRows=[
+ [pdfToken('Excavación',50,51),pdfToken('900,00',299,31),pdfToken('1.000,00',389,37),pdfToken('1.125,00',505,37)],
+ [pdfToken('Instalación auxiliar',50,84),pdfToken('0,00',406,20),pdfToken('125,00',511,31)],
+ [pdfToken('Montaje',50,34),pdfToken('200,00',299,31),pdfToken('275,00',511,31)]
+];
+assert.deepEqual(I.pdfColumnTable([[leftPDFHead,...rightPDFRows.slice(0,2)],[leftPDFHead,rightPDFRows[2]]]).slice(1),[
+ ['Excavación','900,00','1.000,00','1.125,00'],['Instalación auxiliar','','0,00','125,00'],['Montaje','200,00','','275,00']
+]);
+assert.throws(()=>I.pdfColumnTable([[leftPDFHead,rightPDFRows[0]]]),/con seguridad/,'A single wide amount is not proof of column alignment');
+const ambiguousRight=[pdfToken('Otro formato',50,55),pdfToken('250,00',292,31),pdfToken('375,00',385,31)];
+assert.throws(()=>I.pdfColumnTable([[leftPDFHead,rightPDFRows[0],ambiguousRight],[leftPDFHead,rightPDFRows[2]]]),/con seguridad/,'One offset must not be used to guess a different alignment');
+
 assert.throws(()=>I.pdfColumnTable([[pdfBody[0],pdfBody[1]]]),/con seguridad/);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,pdfBody[0]],[pdfBody[1]]]),/con seguridad/);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Coste de instalación 1.800,50',52,122)]]]),/con seguridad/);

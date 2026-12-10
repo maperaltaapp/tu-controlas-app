@@ -2606,6 +2606,37 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(await page.evaluate(()=>window.qaExcelCost.rows.map(({offer,initial,updated})=>[offer,initial,updated])),[[90,100,140],[0,0,null]]);
   await page.evaluate(()=>delete window.qaExcelCost);
   console.log('PASS Excel formulas: actual XLSX, cached amounts and zero, no unconfirmed or incomplete import, and no totals or unrelated cells.');
+  const pdfAssets=process.env.TC_PDF_QA_ASSETS||path.dirname(require.resolve('pdfjs-dist/build/pdf.min.mjs'));
+  const pdfAssetRoute=url=>url.hostname==='cdnjs.cloudflare.com'&&url.pathname.startsWith('/ajax/libs/pdf.js/4.10.38/');
+  const pdfAssetRequests=[],pdfOtherWrites=[];let pdfConsent=false;
+  const observePdfConsent=d=>{if(d.message().includes('Se cargará PDF.js'))pdfConsent=true;};
+  const observePdfTraffic=req=>{if(req.method()!=='GET')pdfOtherWrites.push(req.url());};
+  page.on('dialog',observePdfConsent);page.on('request',observePdfTraffic);
+  await page.route(pdfAssetRoute,async route=>{
+   const name=new URL(route.request().url()).pathname.split('/').at(-1);
+   assert(['pdf.min.mjs','pdf.worker.min.mjs'].includes(name));
+   assert.equal(route.request().method(),'GET');
+   assert.equal(route.request().postData(),null);
+   pdfAssetRequests.push(name);
+   return route.fulfill({path:path.join(pdfAssets,name),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+  });
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaPDFCost=result;}});
+  });
+  await page.locator('[data-sheet-file]').setInputFiles(path.join(__dirname,'test-fixtures','costes-tabla-qa.pdf'));
+  await page.locator('[data-import-apply]:not([disabled])').waitFor({timeout:8000});
+  assert.equal(await page.locator('[data-import-target]').count(),3,'One heading, all data rows, no subtotal');
+  assert.equal(await page.evaluate(()=>window.qaPDFCost),undefined);
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaPDFCost.rows.map(({name,offer,initial,updated})=>[name,offer,initial,updated])),[
+   ['Excavación',900,1000,1125],['Instalación auxiliar',null,0,125],['Montaje',200,null,275]
+  ]);
+  assert(pdfConsent);assert.deepEqual(pdfAssetRequests.slice().sort(),['pdf.min.mjs','pdf.worker.min.mjs']);assert.deepEqual(pdfOtherWrites,[]);
+  await page.unroute(pdfAssetRoute);page.off('dialog',observePdfConsent);page.off('request',observePdfTraffic);
+  await page.evaluate(()=>delete window.qaPDFCost);
+  console.log('PASS PDF costs: two real pages and pinned PDF.js, right-aligned amounts, implicit blanks preserved, zero, subtotal excluded, consent, no file upload or database writes.');
+
   const importName=await page.locator('.ec-sheet-table tbody th').first().innerText();
   const beforeImport=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork);
   await page.locator('[data-sheet-import]').click();
