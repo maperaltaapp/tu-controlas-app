@@ -3548,7 +3548,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const full=historicalPage.waitForEvent('download');await historicalPage.getByRole('button',{name:'Descargar CSV',exact:true}).click();
    const all=fs.readFileSync(await (await full).path(),'utf8');
    assert(all.includes('Jornada ficticia 124')&&all.includes('Cimentación antigua QA'));
-   assert.equal(all.trim().split('\r\n').length,128,'CSV includes all filtered rows, not just page');
+   assert.equal(all.trim().split('\r\n').length,129,'CSV includes all filtered rows and legacy resources, not just page');
    await pager.getByRole('button',{name:'Anteriores'}).click();
    assert.equal(await info.innerText(),'51–100 de 125 partes');
    await search.fill('ferrallistas anteriores');
