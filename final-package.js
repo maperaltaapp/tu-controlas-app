@@ -163,13 +163,31 @@ function defaultSection(w){
 }
 
 let registryQuery='',registryArchived=false,registrySession=null;
-function registryRows(){
- const rows=CONTRACTORS.filter(c=>!!c.archived_at===registryArchived&&tcSearchMatches(registryQuery,c.name,c.trade,c.phone))
-  .sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base',numeric:true})||a.id.localeCompare(b.id));
- const body=$('supplierBody');
- body.innerHTML=rows.map(c=>`<tr data-company="${E(c.id)}"><th scope="row"><button type="button" class="tc-company-name">${E(c.name)}</button></th><td>${E(c.trade||'—')}</td><td class="tc-company-phone">${E(c.phone||'')}</td></tr>`).join('')
-  ||'<tr><td colspan="3">Sin empresas para esta selección.</td></tr>';
- body.querySelectorAll('[data-company]').forEach(row=>row.onclick=()=>editContractor(row.dataset.company));
+function registryRenderer(body,owner,epoch,archived){
+ let source=null,entries=[],shown=null;
+ const alphabet=new Intl.Collator('es',{sensitivity:'base',numeric:true});
+ const current=()=>owner===session?.user?.id&&epoch===sessionEpoch&&mode==='supplierRegistry'&&$('supplierBody')===body;
+ return ()=>{
+  if(!current())return;
+  if(source!==CONTRACTORS){
+   source=CONTRACTORS;
+   entries=source.filter(company=>!!company.archived_at===archived)
+    .sort((a,b)=>alphabet.compare(a.name,b.name)||a.id.localeCompare(b.id))
+    .map(company=>({company,search:null}));
+   // Invalidate even if the row identifiers are identical: contact data may have changed.
+   shown=null;
+  }
+  const words=tcSearchWords(registryQuery);
+  const rows=words.length?entries.filter(entry=>{
+   entry.search??=tcSearchIndex(entry.company.name,entry.company.trade,entry.company.phone);
+   return tcSearchIndexMatches(entry.search,words);
+  }):entries;
+  if(shown&&shown.length===rows.length&&rows.every((row,i)=>row===shown[i]))return;
+  shown=rows;
+  body.innerHTML=rows.map(({company:c})=>`<tr data-company="${E(c.id)}"><th scope="row"><button type="button" class="tc-company-name">${E(c.name)}</button></th><td>${E(c.trade||'—')}</td><td class="tc-company-phone">${E(c.phone||'')}</td></tr>`).join('')
+   ||'<tr><td colspan="3">Sin empresas para esta selección.</td></tr>';
+  body.querySelectorAll('[data-company]').forEach(row=>row.onclick=()=>{if(current())return editContractor(row.dataset.company)});
+ };
 }
 function renderRegistry(){
  $('title').textContent='Registro de empresas';
@@ -180,9 +198,12 @@ function renderRegistry(){
  </div>
  ${registryArchived?'<h2 class="tc-company-view-title">Empresas inactivas</h2>':''}
  <div class="tc-company-scroll" tabindex="0" aria-label="Registro de empresas"><table><thead><tr><th scope="col">Empresa</th><th scope="col">Especialidad</th><th scope="col">Teléfono</th></tr></thead><tbody id="supplierBody"></tbody></table></div></section>`;
- $('supplierSearch').oninput=e=>{registryQuery=e.target.value;registryRows()};
- $('supplierState').onclick=()=>{registryArchived=!registryArchived;renderRegistry();document.querySelector('.tc-company-options summary')?.focus()};
- registryRows();
+ const owner=session?.user?.id,epoch=sessionEpoch,search=$('supplierSearch');
+ const draw=registryRenderer($('supplierBody'),owner,epoch,registryArchived);
+ const active=()=>owner===session?.user?.id&&epoch===sessionEpoch&&mode==='supplierRegistry'&&$('supplierSearch')===search;
+ search.oninput=e=>{if(active()){registryQuery=e.target.value;draw()}};
+ $('supplierState').onclick=()=>{if(active()){registryArchived=!registryArchived;renderRegistry();document.querySelector('.tc-company-options summary')?.focus()}};
+ draw();
 }
 root.tcSupplierTab=function(tab='registry'){
  if(!session?.user?.id||!nativeReady||busy||tab!=='registry')return;
