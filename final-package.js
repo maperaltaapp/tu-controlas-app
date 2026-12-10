@@ -4,6 +4,8 @@
 const $=id=>document.getElementById(id),clone=x=>structuredClone(x),E=s=>esc(s),work=()=>NATIVE_WORKS.find(w=>w.id===checkWorkId);
 let query='',busy=false,loadSequence=0,navSequence=0,sheetObserver=null,checklistSnapshot=null;
 const baseSelect=selectSection;selectSection=function(...args){sheetObserver?.disconnect();sheetObserver=null;navSequence++;if(!['checklist','suppliers'].includes(args[0]))checklistSnapshot=null;return baseSelect(...args)};
+const pendingChecklistRows=new Map();
+const checklistRowKey=c=>JSON.stringify([c.owner,c.epoch,c.work,c.section]);
 const ctx=()=>({owner:session?.user?.id,epoch:sessionEpoch,work:checkWorkId,section:checkSection,nav:navSequence});
 const live=c=>c.owner&&c.owner===session?.user?.id&&c.epoch===sessionEpoch&&c.work===checkWorkId&&c.section===checkSection&&c.nav===navSequence;
 const layout=w=>clone(w?.workspace_layout||{});
@@ -250,7 +252,7 @@ function sheetMatrix(rows,cfg,providers){
  const head=cols.map((c,i)=>`<th scope="col"><button type="button" data-column-menu="${c.id}" title="Editar columna · ${E(c.label)}">${E(c.label)}</button><span role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${minWidth}" aria-valuemax="${maxWidth}" aria-valuenow="${widths[i]}" aria-label="Ancho de ${E(c.label)}" data-column-resize="${c.id}"></span></th>`).join('');
  const body=rows.map(row=>{
   const values=cols.map((col,i)=>i===0?`<th scope="row">${cells(row,col,providers,stages)}</th>`:`<td>${cells(row,col,providers,stages)}</td>`).join('');
-  return `<tr>${values}<td><button type="button" class="tc-row-remove" data-sheet-delete="${row.id}" aria-label="${providers?'Retirar asignación de':'Eliminar fila'} ${E(row.title||row.name)}">×</button></td></tr>`;
+  return `<tr data-checklist-row="${E(row.id)}">${values}<td><button type="button" class="tc-row-remove" data-sheet-delete="${row.id}" aria-label="${providers?'Retirar asignación de':'Eliminar fila'} ${E(row.title||row.name)}">×</button></td></tr>`;
  }).join('');
  const width=widths.reduce((sum,w)=>sum+w,actionWidth);
  return `<div class="control-scroll tc-sheet-scroll" role="region" tabindex="0" aria-label="Cuadro de ${E(sections()[checkSection])}"><table class="control-table tc-sheet-table" style="width:${width}px;--sheet-scale:${cfg.scale}"><colgroup>${widths.map(w=>`<col style="width:${w}px">`).join('')}<col style="width:${actionWidth}px"></colgroup><thead><tr>${head}<th scope="col" aria-label="Acciones de fila">Fila</th></tr></thead><tbody>${body}</tbody></table></div>`;
@@ -261,10 +263,11 @@ renderChecklist=function(){
  const previous=document.querySelector('.tc-sheet-scroll');
  const left=previous?.scrollLeft||0,top=previous?.scrollTop||0;
  const matches=q?NATIVE_WORKS.filter(other=>!other.archived_at&&other.id!==w.id&&tcSearchMatches(q,other.name)):[];
+ const retryRow=!providers&&pendingChecklistRows.has(checklistRowKey(ctx()));
  const recover=cfg.hidden_columns.length||defaults().some(col=>!cols.some(c=>c.id===col.id));
  $('content').innerHTML=`<section class="panel control-panel tc-sheet"><div class="tc-tool-sticky">${supplier?supplierTabs('checklist'):''}${header()}</div>
  ${matches.length?`<div class="tc-sheet-tools">${matches.map(other=>`<button class="light" data-found-work="${other.id}">${E(other.name)}</button>`).join('')}</div>`:''}
- <div class="tc-sheet-tools"><button class="dark" id="sheetAddRow">+ Fila</button><button class="light" onclick="tcSheetAddColumn()">+ Columna</button>${supplier?'':`<button class="light" onclick="tcSheetAddType()">+ Plantilla</button><button type="button" class="light" onclick="tcSheetEditType()">Editar plantilla</button>${Object.keys(layout(w).archived_checklist_types||{}).length?'<button class="light" onclick="tcSheetRestoreTypes()">Recuperar plantillas</button>':''}` }${recover?'<button class="light" onclick="tcSheetRestoreColumns()">Recuperar columnas</button>':''}</div>
+ <div class="tc-sheet-tools"><button class="dark" id="sheetAddRow">${retryRow?'Comprobar fila':'+ Fila'}</button><button class="light" onclick="tcSheetAddColumn()">+ Columna</button>${supplier?'':`<button class="light" onclick="tcSheetAddType()">+ Plantilla</button><button type="button" class="light" onclick="tcSheetEditType()">Editar plantilla</button>${Object.keys(layout(w).archived_checklist_types||{}).length?'<button class="light" onclick="tcSheetRestoreTypes()">Recuperar plantillas</button>':''}` }${recover?'<button class="light" onclick="tcSheetRestoreColumns()">Recuperar columnas</button>':''}</div>
  <p class="tc-sheet-save-status" id="sheetSaveStatus" role="status" aria-live="polite"></p>${sheetMatrix(rows,cfg,providers)}
 </section>`;
 
@@ -302,7 +305,59 @@ root.tcSheetCell=async(id,key,value,field=null,revision=undefined)=>{if(busy)ret
    }else{renderChecklist();sheetError(e.message)}
   }
  }finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}};
-async function addRow(){if(busy)return;const c=ctx();busy=true;lockSheet(true);try{const result=await eliteRequest('/rest/v1/elite_work_checklist_items',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:c.work,section:c.section,title:'Nuevo elemento',position:itemsPosition(c.work,c.section)})});if(!live(c))return;if(result?.length!==1)throw Error('No se confirmó la fila.');CHECKLIST_ITEMS.push(result[0]);renderChecklist();document.querySelector('.tc-sheet-table tbody tr:last-child input')?.focus()}catch(e){if(live(c))sheetError(e.message)}finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}}
+async function addRow(){
+ if(busy)return;
+ const c=ctx(),key=checklistRowKey(c),button=$('sheetAddRow'),waiting=pendingChecklistRows.get(key);
+ if(!c.owner||!c.work||c.section==='providers')return;
+ const draft=waiting||{id:crypto.randomUUID(),work_id:c.work,section:c.section,title:'Nuevo elemento',position:itemsPosition(c.work,c.section)};
+ const scope='id=eq.'+encodeURIComponent(draft.id)+'&work_id=eq.'+encodeURIComponent(c.work)+'&section=eq.'+encodeURIComponent(c.section)+'&user_id=eq.'+encodeURIComponent(c.owner);
+ // A response can be lost after the insert. Only the exact row can settle that attempt.
+ const checked=rows=>{
+  if(!Array.isArray(rows)||rows.length>1||rows.some(row=>row.id!==draft.id||row.user_id!==c.owner||row.work_id!==c.work||row.section!==c.section||!row.updated_at))throw Error('No se pudo identificar la fila. No se añadió otra.');
+  return rows[0]??null;
+ };
+ const confirmRow=row=>{
+  pendingChecklistRows.delete(key);
+  CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(previous=>previous.id!==row.id).concat(row);
+  renderChecklist();
+  const field=document.querySelector('[data-checklist-row="'+draft.id+'"] input');
+  (field||$('sheetAddRow'))?.focus();
+  statusMessage('Fila añadida.');
+ };
+ busy=true;lockSheet(true);pendingChecklistRows.set(key,draft);
+ try{
+  if(waiting){
+   const existing=checked(await readAll('elite_work_checklist_items',scope));
+   if(!live(c))return;
+   if(existing){confirmRow(existing);return;}
+  }
+  let saved=null;
+  try{
+   saved=checked(await eliteRequest('/rest/v1/elite_work_checklist_items',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(draft)}));
+   if(!live(c))return;
+   if(!saved)throw Error('Respuesta de guardado incompleta.');
+  }catch(e){
+   if(!live(c))return;
+   if(e?.status>=400&&e.status<500&&![408,409,429].includes(e.status)){
+    pendingChecklistRows.delete(key);throw e;
+   }
+   saved=checked(await readAll('elite_work_checklist_items',scope));
+   if(!live(c))return;
+   if(!saved)throw Error('No se confirmó el guardado.');
+  }
+  confirmRow(saved);
+ }catch(e){
+  if(live(c)){
+   if(pendingChecklistRows.has(key)){
+    if(button)button.textContent='Comprobar fila';
+    sheetError('Guardado sin confirmar. Usa «Comprobar fila» antes de añadir otra.');
+   }else{
+    if(button)button.textContent='+ Fila';
+    sheetError(e.message);
+   }
+  }
+ }finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}
+}
 async function removeRow(id){
  if(busy)return;
  const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId),c=ctx();
@@ -405,5 +460,5 @@ function bindTable(cfg,left,top){
  });
 }
 const oldControls=renderControlTable;renderControlTable=function(){if(['checklist','supplierChecklist'].includes(mode)&&checkSection==='providers'){checkWorkId=planningWork||checkWorkId;return renderChecklist()}return oldControls()};
-const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){sheetObserver?.disconnect();sheetObserver=null;query='';registryQuery='';registryKind='';registryArchived=false;loadSequence++;checklistSnapshot=null;busy=false;return oldEnd(...args)};
+const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){sheetObserver?.disconnect();sheetObserver=null;query='';registryQuery='';registryKind='';registryArchived=false;loadSequence++;checklistSnapshot=null;pendingChecklistRows.clear();busy=false;return oldEnd(...args)};
 })(window);
