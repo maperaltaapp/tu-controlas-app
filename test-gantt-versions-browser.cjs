@@ -1849,8 +1849,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
   assert((await sameNotice.innerText()).includes('Obra de prueba A'));
   assert((await sameNotice.innerText()).includes('Incidencias detectadas'));
+  const otherBooking=await page.evaluate(async id=>{
+   const access='/rest/v1/elite_work_contractors?id=eq.'+encodeURIComponent(id);
+   const before=(await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(id)))[0];
+   const [after]=await eliteRequest(access+'&updated_at=eq.'+encodeURIComponent(before.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({notes:'Nota ajena al periodo QA'})});
+   return {before,after};
+  },linkedResource.id);
+  assert.notEqual(otherBooking.after.updated_at,otherBooking.before.updated_at);
   await page.locator('#controlSave').click();
-  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  await page.locator('#controlRowForm').waitFor({state:'detached',timeout:4500});
+  console.log('PASS assignment availability: a note-only edit on the other booking does not ask for a second confirmation.');
   const acceptedOverlap=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work)?.incident_review,{company:companyId,work:noGanttWork});
   assert.equal(acceptedOverlap.availability_count,1);
   // A resource's inline Checklist date must not bypass the shared availability review.
