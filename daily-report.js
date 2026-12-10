@@ -216,7 +216,7 @@ function openDailyBatch(){
  if(draft.activities.some(entry=>!entry.activity_name.trim())){$('dailyError').textContent='Escribe el nombre de cada actividad antes de repetir el parte.';return}
  const owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,token=request,batchDraft=draft,work=draft.work_id,initialDate=draft.report_date;
  const start=new Date(Math.max(dateMs('2000-01-01'),dateMs(initialDate)-6*86400000)).toISOString().slice(0,10);
- const occupied=new Set();let availabilityReady=editing,availabilityTicket=0;
+ const occupied=new Set(),omitted=new Map();let availabilityReady=editing,availabilityTicket=0;
  const selected=new Set([initialDate]),batchId=original?.batch_id||crypto.randomUUID();
  const entries=new Map(batchReports.map(report=>[report.report_date,{id:report.id,date:report.report_date,updated_at:report.updated_at,activities:structuredClone(report.id===original.id?draft.activities:report.activities)}]));
  const calendar=root.tcCalendarForWork?.(work);
@@ -237,7 +237,7 @@ function openDailyBatch(){
  const sameDraft=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&draft===batchDraft&&draft.work_id===work;
  const current=()=>sameDraft()&&$('dailyBatchForm')===form;
  const batchSignature=()=>JSON.stringify([$('dailyBatchFrom')?.value??null,$('dailyBatchTo')?.value??null,
-  [...selected].sort().map(date=>[date,draftSignature(entries.get(date)?.activities||[])])]);
+  [...selected].sort().map(date=>[date,draftSignature(entries.get(date)?.activities||[]),[...(omitted.get(date)??[])].sort((a,b)=>a-b)])]);
  let initialBatch;
  const leaveBatch=()=>{
   if(!current()||busy)return;
@@ -326,7 +326,11 @@ function openDailyBatch(){
   }
   editors.innerHTML=[...selected].sort().map(date=>{
    if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(({[suggestedUnplannedCompany]:onlySuggested,...row})=>({...row,progress_pct:null,...(onlySuggested?{contractor_id:null}:{}),...(row.concept_id?{actual_quantity:null}:{})}))});
-   const fields=entries.get(date).activities.map((row,index)=>{
+   const rows=entries.get(date).activities,skip=omitted.get(date);
+   const fields=rows.map((row,index)=>{
+    const isOmitted=!!skip?.has(index);
+    const toggle=!editing&&rows.length>1?`<button type="button" class="light" data-batch-toggle-date="${date}" data-batch-toggle-index="${index}" aria-label="${isOmitted?'Volver a incluir':'Quitar'} ${esc(row.activity_name)} ${isOmitted?'en':'de'} esta jornada" ${!isOmitted&&rows.length-(skip?.size||0)===1?'disabled':''}>${isOmitted?'Volver a incluir':'Quitar de esta jornada'}</button>`:'';
+    if(isOmitted)return `<fieldset><legend>${esc(row.activity_name)}</legend>${toggle}</fieldset>`;
     const field=key=>`data-batch-date="${date}" data-batch-index="${index}" data-batch-field="${key}"`;
     const locked=editing&&row.activity_id&&!leaves(plan).some(item=>item.id===row.activity_id);
     const resources=resourceOptions(row,date),used=resources.find(item=>item.id===row.concept_id),companies=locked?'':companyOptions(row,date);
@@ -334,7 +338,7 @@ function openDailyBatch(){
     const resourceField=!locked&&resources.length?`<label>Recurso utilizado<select ${field('concept_id')}><option value="">Sin recurso indicado</option>${resources.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>`:'';
 
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
-    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" ${Number.isFinite(previousReports.get(entries.get(date).id)?.activities?.find(old=>sameActivity(old,row))?.progress_pct)?'required':''} min="0" max="100" step="0.01" value="${row.progress_pct??''}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label></fieldset>`;
+    return `<fieldset ${locked?'disabled':''}><legend>${esc(row.activity_name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend><div class="form-pair"><label>Avance acumulado (%)<input type="number" ${Number.isFinite(previousReports.get(entries.get(date).id)?.activities?.find(old=>sameActivity(old,row))?.progress_pct)?'required':''} min="0" max="100" step="0.01" value="${row.progress_pct??''}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label>${toggle}</fieldset>`;
    }).join('');
    return `<details class="tc-daily-batch-day" data-batch-editor-date="${date}" open><summary>${esc(label(date))}</summary>${fields}</details>`;
   }).join('');
@@ -365,6 +369,23 @@ function openDailyBatch(){
   $('dailyBatchFrom').onchange=$('dailyBatchTo').onchange=()=>pickDates();
   $('dailyBatchRetryDates').onclick=()=>pickDates();
  }
+ $('dailyBatchDays').onclick=event=>{
+  const button=event.target.closest('button[data-batch-toggle-date]');
+  if(!button||!current()||busy||editing||button.disabled)return;
+  const date=button.dataset.batchToggleDate,index=Number(button.dataset.batchToggleIndex),rows=entries.get(date)?.activities;
+  if(!selected.has(date)||!rows?.[index]||rows.length<2)return;
+  const skip=omitted.get(date)??new Set();
+  const including=skip.has(index);
+  if(!including&&rows.length-skip.size<=1)return;
+  collectDays();
+  if(including)skip.delete(index);else skip.add(index);
+  omitted.set(date,skip);
+  const scroll=dialog.scrollTop;error.textContent='';renderDays();
+  const toggle=form.querySelector(`button[data-batch-toggle-date="${date}"][data-batch-toggle-index="${index}"]`);
+  const target=toggle?.disabled?toggle.closest('fieldset')?.querySelector('input'):toggle;
+  target?.focus({preventScroll:true});
+  dialog.scrollTop=scroll;
+ };
  $('dailyBatchDates').onclick=event=>{
   const date=event.target.closest('[data-batch-date-button]')?.dataset.batchDateButton;
   if(!date||!availabilityReady||!editing&&occupied.has(date)||busy)return;
@@ -385,7 +406,10 @@ function openDailyBatch(){
   event.preventDefault();
   if(!current()||busy||!availabilityReady||selected.size<2||!form.reportValidity())return;
   collectDays();
-  const days=structuredClone([...selected].sort().map(date=>entries.get(date)));
+  const days=structuredClone([...selected].sort().map(date=>{
+   const entry=entries.get(date),skip=omitted.get(date);
+   return skip?.size?{...entry,activities:entry.activities.filter((_,index)=>!skip.has(index))}:entry;
+  }));
   if(days.some(day=>day.activities.some(row=>!validProgress(row.progress_pct)))){error.textContent='Revisa el avance de cada jornada.';return}
   busy=followBusy=true;error.textContent='';
   let released=false;

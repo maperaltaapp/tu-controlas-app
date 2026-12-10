@@ -2762,10 +2762,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await route.continue();
   });
   const fourButton=day=>page.locator('[data-batch-date-button="'+day+'"]');
-  const fourField=(day,key)=>page.locator('[data-batch-date="'+day+'"][data-batch-field="'+key+'"]');
+  const fourField=(day,key)=>page.locator('[data-batch-index="0"][data-batch-date="'+day+'"][data-batch-field="'+key+'"]');
   const startingNote=fourField(dates[3],'observations');
   try{
    await startFourDayReport(dates[3],'Prueba de cuatro jornadas');
+   await page.locator('#dailyManual').click();
+   await page.fill('#daName1','Replanteo puntual QA');
    await page.locator('#dailyBatch').click();
    await page.locator('#dailyBatchError').filter({hasText:'Comprobando días'}).waitFor();
    assert(await page.locator('#dailyBatchSave').isDisabled());
@@ -2787,6 +2789,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.match(await fourButton(occupiedDay).innerText(),/Ya tiene parte/);
   for(const day of dates.slice(0,3))await fourButton(day).click();
   assert.deepEqual(await page.locator('[data-batch-date-button][aria-pressed=true]').evaluateAll(buttons=>buttons.map(b=>b.dataset.batchDateButton)),dates);
+  const toggleRow=(day,index)=>page.locator(`[data-batch-toggle-date="${day}"][data-batch-toggle-index="${index}"]`);
+  const exceptionalNote=day=>page.locator(`[data-batch-date="${day}"][data-batch-index="1"][data-batch-field="observations"]`);
+  await exceptionalNote(dates[2]).fill('Solo se ejecutó el viernes');
+  await toggleRow(dates[2],1).click({timeout:5000});
+  assert.equal(await exceptionalNote(dates[2]).count(),0);
+  assert(await toggleRow(dates[2],0).isDisabled(),'A selected day must retain at least one activity');
+  await toggleRow(dates[2],1).click();
+  assert.equal(await exceptionalNote(dates[2]).inputValue(),'Solo se ejecutó el viernes');
+  for(const day of [dates[0],dates[1],dates[3]])await toggleRow(day,1).click();
+  assert.equal(await exceptionalNote(dates[2]).inputValue(),'Solo se ejecutó el viernes');
   for(const [i,day] of dates.entries()){
    assert.equal(await fourField(day,'progress_pct').inputValue(),'','Do not copy an accumulated measurement to every day');
    await fourField(day,'progress_pct').fill(String((i+1)*10));
@@ -2836,6 +2848,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyBatchForm').waitFor({state:'detached'});
   const allFour=await fourDayReports(),savedFour=allFour.filter(row=>row.batch_id);
   assert.deepEqual(savedFour.map(row=>row.report_date),dates);
+  assert.deepEqual(savedFour.map(row=>row.activities.length),[1,1,2,1]);
+  assert.equal(savedFour[2].activities[1].activity_name,'Replanteo puntual QA');
+  assert.equal(savedFour[2].activities[1].observations,'Solo se ejecutó el viernes');
   assert.equal(new Set(savedFour.map(row=>row.batch_id)).size,1);
   assert.deepEqual(allFour.find(row=>row.report_date===occupiedDay),beforeFour);
   const dayFacts=rows=>rows.map(({activities:[a]})=>[a.progress_pct,a.workers,a.observations,a.contractor_id??null,a.concept_unit??null,a.actual_quantity??null]);
