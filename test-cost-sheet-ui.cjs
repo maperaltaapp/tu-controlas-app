@@ -48,7 +48,7 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  await find('form').onsubmit({preventDefault(){}});
  assert.match(find('[data-sheet-status]').textContent,/Vuelve a cargar/);
  assert.equal(find('[data-sheet-column="updated"]').value,'105000');
- assert.equal(copies.length,1);assert.deepEqual(copies[0].expected_context,context);assert.equal(calls.length,beforeConflict);
+ assert.equal(copies.length,1);assert.deepEqual(copies[0].expected_context,{...context,tc_accrual_rule:'cutoff-v2'});assert.equal(context.tc_accrual_rule,undefined);assert.equal(calls.length,beforeConflict);
  ctx.eliteRequest=original;
  // Import edits only the draft; empty cells preserve existing values.
  await mount();ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['Partida','Oferta','Plan inicial','Plan actualizado'],['Nueva','90000','94000','99000'],['Total','90000','94000','99000']]}];find('[data-sheet-import]').onclick();const dialog=document.getElementById('taskDialog'),file=dialog.querySelector('[data-sheet-file]');Object.defineProperty(file,'files',{value:[{name:'costes.csv',size:100}]});await file.onchange({target:file});await tick();assert.equal(dialog.querySelector('[data-import-apply]').disabled,false);const callsBefore=calls.length;dialog.querySelector('[data-import-apply]').onclick();assert.equal(calls.length,callsBefore,'Import applies to the draft, never posts ledger rows');assert.equal(host.querySelectorAll('[data-sheet-row]').length,3,'Blank whole-work placeholder removed when importing named custom rows');assert.equal(find('[data-sheet-column="updated"]').value,'99000');assert.equal(document.getElementById('taskDialog'),null);
