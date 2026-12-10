@@ -175,7 +175,7 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   const meta=worksheet.worksheet_meta,expectedSale=worksheetSale(worksheet,planningVersions,contract);
   const record=key=>{
    const total=meta.totals?.[key];if(total===null||total===undefined||!valid(Number(total)))return null;
-   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:key==='updated'||!meta.planning?.reference_id&&expectedSale.basis==='saved'?expectedSale.amount:valid(contract)?contract:null,
+   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:key==='updated'?expectedSale.amount:valid(contract)?contract:null,
     actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:null,_worksheet:true,sale_basis:key==='updated'?expectedSale.basis:null};
   };
   // A formal contractual version owns both its sale and offer cost. The

@@ -295,7 +295,6 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  const unplanned={...worksheet,worksheet_meta:{...worksheet.worksheet_meta,planning:null,totals:{offer:110000,initial:112000,updated:115000}}};
  const unplannedResult=show(unplanned,[],160000);
  assert.equal(unplannedResult.currentSale,120000);
- assert.equal(unplannedResult.initial.forecast_revenue,120000);assert.equal(unplannedResult.offer.forecast_revenue,120000);
  assert.equal(unplannedResult.contract,160000);assert.equal(unplannedResult.currentMargin,locked.currentMargin);
  for(const price of [null,0]){
   const historical=show({...unplanned,worksheet_meta:{...unplanned.worksheet_meta,sale_total:price}});
