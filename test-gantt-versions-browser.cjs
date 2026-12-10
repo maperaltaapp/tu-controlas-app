@@ -788,6 +788,66 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(id=>openChecklist('providers',id),checklistWork);
   await page.locator('#sheetAddRow').waitFor();
   console.log('PASS checklist edit: date kept through response and read failure, completion retries with one stable timestamp, and concurrent edit preserved.');
+  const checklistCopyFixture=await page.evaluate(async target=>{
+   const source=NATIVE_WORKS.find(w=>w.name==='Obra de prueba B'),table='/rest/v1/elite_work_checklist_items';
+   const headers={Prefer:'return=representation'},sourceFormat={sheets:{prep:{columns:[{id:'title',label:'Control QA'},{id:'completed_at',label:'Revisado QA'}],widths:{title:190}},providers:{widths:{name:178}}}};
+   const [updated]=await eliteRequest('/rest/v1/elite_works?id=eq.'+source.id+'&updated_at=eq.'+encodeURIComponent(source.updated_at),{method:'PATCH',headers,body:JSON.stringify({workspace_layout:sourceFormat})});
+   NATIVE_WORKS=NATIVE_WORKS.map(w=>w.id===source.id?updated:w);
+   for(const [position,title] of ['Recibir materiales QA','Comprobar taladros QA'].entries()){
+    const id=crypto.randomUUID();
+    let [row]=await eliteRequest(table,{method:'POST',headers,body:JSON.stringify({id,work_id:source.id,section:'prep',title,position})});
+    if(position===0)await eliteRequest(table+'?id=eq.'+id+'&work_id=eq.'+source.id+'&section=eq.prep&user_id=eq.'+source.user_id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers,body:JSON.stringify({notes:'Nota operativa que no se copia QA',completed_at:'2026-11-25T12:00:00Z',due_date:'2026-11-25'})});
+   }
+   await tcSheetRefresh();
+   return {id:source.id,owner:source.user_id,target};
+  },checklistWork);
+  const templateRpc=url=>url.pathname.endsWith('/rest/v1/rpc/tc_copy_checklist_template');
+  const templateWorkReads=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('id')==='eq.'+checklistWork;
+  let templateWrites=0,templateMode='drop-committed',unavailableTemplateWork=true;
+  const rpcPayloads=[];
+  await page.route(templateWorkReads,async route=>{
+   assert.equal(new URL(route.request().url()).searchParams.get('user_id'),'eq.'+checklistCopyFixture.owner);
+   if(unavailableTemplateWork)return route.fulfill({status:503,json:{message:'Sin lectura de la obra QA'}});
+   return route.continue();
+  });
+  await page.route(templateRpc,async route=>{
+   templateWrites++;rpcPayloads.push(route.request().postDataJSON());
+   if(templateMode==='drop-committed'){
+    const response=await route.fetch();
+    assert(response.ok()&&(await response.json()).section.startsWith('custom_'));
+    return route.abort('failed');
+   }
+   if(templateMode==='drop-before'){
+    templateMode='provider-success';return route.fulfill({status:503,json:{message:'Sin guardado QA'}});
+   }
+   return route.continue();
+  });
+  const templateSelect=page.locator('#tcTemplateSelect'),templateRetry=page.getByRole('button',{name:'Comprobar copia',exact:true});
+  await templateSelect.selectOption(checklistCopyFixture.id+'|prep');
+  await templateRetry.waitFor({timeout:8000});
+  assert.equal(templateWrites,1);
+  await page.evaluate(id=>openChecklist('execution',id),checklistWork);
+  await templateRetry.waitFor();
+  unavailableTemplateWork=false;
+  await templateRetry.click();
+  await page.waitForFunction(()=>document.getElementById('tcTemplateSelect')?.value?.startsWith('custom_'));
+  const copiedSection=await templateSelect.inputValue();
+  const copiedTemplate=await page.evaluate(async ({id,section})=>({rows:await readAll('elite_work_checklist_items','work_id=eq.'+id+'&section=eq.'+section+'&order=position.asc'),layout:NATIVE_WORKS.find(w=>w.id===id).workspace_layout}),{id:checklistWork,section:copiedSection});
+  assert.equal(templateWrites,1);
+  assert.deepEqual(copiedTemplate.rows.map(x=>[x.title,x.notes,x.completed_at,x.due_date]),[['Recibir materiales QA','',null,null],['Comprobar taladros QA','',null,null]]);
+  assert.equal(copiedTemplate.layout.sheets[copiedSection].columns[0].label,'Control QA');
+  assert.equal(Object.keys(copiedTemplate.layout.checklist_types).length,1);
+  templateMode='drop-before';
+  await templateSelect.selectOption(checklistCopyFixture.id+'|providers');
+  await templateRetry.waitFor();
+  assert.equal(templateWrites,2);
+  await templateRetry.click();
+  await page.waitForFunction(()=>document.getElementById('tcTemplateSelect')?.value==='providers');
+  assert.equal(templateWrites,3);assert.deepEqual(rpcPayloads[1],rpcPayloads[2]);
+  assert.equal(await page.evaluate(id=>NATIVE_WORKS.find(w=>w.id===id).workspace_layout.sheets.providers.widths.name,checklistWork),178);
+  await page.unroute(templateWorkReads);await page.unroute(templateRpc);
+  console.log('PASS checklist template copy: one committed copy recovered, same-revision retry for the missing providers format, operational rows and links left intact.');
+
 
 
   await page.locator('#sheetAddRow').click();

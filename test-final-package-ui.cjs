@@ -334,14 +334,33 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  run("checkSection='prep'");run('renderChecklist()');
  // Templates are offered only from other works of this account; populated destination is preserved.
  const sourceId='33333333-3333-4333-8333-333333333333',alienId='44444444-4444-4444-8444-444444444444';
- run(`NATIVE_WORKS.push({id:'${sourceId}',user_id:'A',name:'Origen',workspace_layout:{sheets:{prep:{columns:[{id:'title',label:'Control'}]}}}},{id:'${alienId}',user_id:'B',name:'Ajena',workspace_layout:{sheets:{prep:{columns:[{id:'title',label:'Privado'}]}}}});renderChecklist()`);
+ run(`NATIVE_WORKS.push({id:'${sourceId}',user_id:'A',name:'Origen',updated_at:'source-r1',workspace_layout:{sheets:{prep:{columns:[{id:'title',label:'Control'}]}}}},{id:'${alienId}',user_id:'B',name:'Ajena',workspace_layout:{sheets:{prep:{columns:[{id:'title',label:'Privado'}]}}}});renderChecklist()`);
  const template=document.getElementById('tcTemplateSelect');
  assert.equal(document.querySelectorAll('#tcTemplateSelect').length,1);assert(!document.querySelector('.tc-sheet-tabs'));
  assert(template.textContent.includes('Origen'));assert(!template.textContent.includes('Ajena'));
  const templateValue=sourceId+'|prep';template.value=templateValue;
  const cloneType='custom_55555555-5555-4555-8555-555555555555';
- ctx.eliteRequest=async(path,opts)=>{assert(path.includes('tc_copy_checklist_template'));const p=JSON.parse(opts.body);assert.equal(p.source_work,sourceId);assert.equal(p.target_work,id);assert.equal(p.target_section,null);const w=run('NATIVE_WORKS[0]');return {work:{...w,workspace_layout:{...w.workspace_layout,checklist_types:{...w.workspace_layout.checklist_types,[cloneType]:'Plantilla'}}},section:cloneType,rows:[]}};
+ const beforeTemplateRead=ctx.readAll;
+ ctx.readAll=async (table,query)=>{assert(query.includes(sourceId));return table==='elite_works'?[run('NATIVE_WORKS[1]')]:[]};
+ ctx.eliteRequest=async(path,opts)=>{assert(path.includes('tc_copy_checklist_template'));const p=JSON.parse(opts.body);assert.equal(p.source_work,sourceId);assert.equal(p.target_work,id);assert.equal(p.target_section,null);const w=run('NATIVE_WORKS[0]'),origin=run('NATIVE_WORKS[1]');return {work:{...w,updated_at:'v-copy',workspace_layout:{...w.workspace_layout,checklist_types:{...w.workspace_layout.checklist_types,[cloneType]:'Planificación'},sheets:{...w.workspace_layout.sheets,[cloneType]:origin.workspace_layout.sheets.prep}}},section:cloneType,rows:[]}};
  await template.onchange({target:template});assert.equal(run('checkSection'),cloneType);assert.equal(JSON.stringify(run('CHECKLIST_ITEMS')),before);
+ const notThisCopy={...run('NATIVE_WORKS[0]'),updated_at:'changed-by-another-tab',workspace_layout:{...run('NATIVE_WORKS[0].workspace_layout'),qa_concurrent_marker:true}};
+ let ambiguousWrites=0;
+ ctx.readAll=async (table,query)=>{
+  if(table==='elite_works')return query.includes(sourceId)?[run('NATIVE_WORKS[1]')]:[notThisCopy];
+  if(table==='elite_work_checklist_items'&&query.includes(id)&&!query.includes(sourceId))return JSON.parse(before);
+  return [];
+ };
+ ctx.eliteRequest=async()=>{ambiguousWrites++;throw Error('Conexión perdida después de enviar la copia');};
+ const selectCopyAgain=async()=>{const el=document.getElementById('tcTemplateSelect');el.value=templateValue;await el.onchange({target:el});};
+ await selectCopyAgain();
+ assert.equal(document.getElementById('sheetCheckCopy').textContent,'Actualizar plantillas');
+ assert.equal(run('checkSection'),cloneType,'An unrelated revision does not prove a new copy');
+ await selectCopyAgain();assert.equal(ambiguousWrites,1,'No second write while the previous result is unclear');
+ await document.getElementById('sheetCheckCopy').onclick();
+ assert.equal(ambiguousWrites,1,'Refreshing an unclear copy only reads');
+ assert.equal(run('NATIVE_WORKS[0].workspace_layout.qa_concurrent_marker'),true);
+ ctx.readAll=beforeTemplateRead;
  run("NATIVE_WORKS=NATIVE_WORKS.slice(0,1);checkSection='prep';renderChecklist()");ctx.eliteRequest=oldCapture;
  run('openSettings()');assert(document.getElementById('exportClientData'));assert(!document.getElementById('tcBell'));run('works()');assert(!document.getElementById('exportClientData'));assert(document.querySelector('.tc-work-table'));assert.equal(document.querySelectorAll('.tc-work-table tbody tr').length,1);
  // Only visible groups can move; hidden groups keep their positions.
