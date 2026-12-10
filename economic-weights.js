@@ -3,6 +3,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.TCWeights=api})(typeof window==='undefined'?globalThis:window,function(){
 'use strict';
 const validAmount=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1e10;
+const confirmedAmount=n=>(typeof n==='number'||typeof n==='string'&&n.trim()!=='')&&validAmount(Number(n));
 const leaves=rows=>{const children=new Set((rows||[]).map(r=>r.parent_id).filter(Boolean));return (rows||[]).filter(r=>r?.id&&!r.is_group&&!r.milestone&&!children.has(r.id))};
 function allocate(costs){
  if(!Array.isArray(costs)||!costs.length||costs.length>100||costs.some(n=>!validAmount(n)))throw Error('Indica los costes previstos de todas las partidas.');
@@ -60,7 +61,7 @@ function worksheetSources(records,on,scope=undefined){
   const meta=row.worksheet_meta;if(scope!==undefined&&String(meta.planning?.reference_scope||'')!==String(scope||''))continue;
   for(const [key,kind] of [['updated','forecast'],['initial','pm_initial'],['offer','offer']]){
    const total=meta.totals?.[key],input=meta.input.rows;
-   const complete=total!==null&&total!==undefined&&Number(total)>0&&Array.isArray(input)&&input.every(r=>r[key]!==null&&r[key]!==undefined&&validAmount(Number(r[key])))&&!input.some(r=>r.activity_id===null&&Number(r[key])>0);
+   const complete=total!==null&&total!==undefined&&Number(total)>0&&Array.isArray(input)&&input.every(r=>confirmedAmount(r[key]))&&!input.some(r=>r.activity_id===null&&Number(r[key])>0);
    snapshots.push({...row,snapshot_type:kind,total_cost:total,activity_costs:complete?input.filter(r=>r.activity_id!==null).map(r=>({activity_id:r.activity_id,amount:Number(r[key])})):[],_worksheet:true});
   }
  }
@@ -84,16 +85,16 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  const baselines=(snapshots||[]).filter(s=>s.snapshot_type==='baseline'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
  const forecast=(snapshots||[]).filter(s=>s.snapshot_type==='forecast'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||''))).at(-1);
  const lines=forecast?.activity_costs;
- const completeForecast=Number(forecast?.total_cost)>0&&Array.isArray(lines)&&lines.length===rows.length&&new Set(lines.map(l=>l.activity_id)).size===rows.length&&rows.every(r=>lines.some(l=>l.activity_id===r.id&&l.amount!==null&&l.amount!==''&&validAmount(Number(l.amount))))&&Math.abs(lines.reduce((n,l)=>n+Number(l.amount),0)-Number(forecast.total_cost))<.005;
+ const completeForecast=Number(forecast?.total_cost)>0&&Array.isArray(lines)&&lines.length===rows.length&&new Set(lines.map(l=>l.activity_id)).size===rows.length&&rows.every(r=>lines.some(l=>l.activity_id===r.id&&confirmedAmount(l.amount)))&&Math.abs(lines.reduce((n,l)=>n+Number(l.amount),0)-Number(forecast.total_cost))<.005;
  const approved=completeForecast?forecast:baselines.at(-1),byId=new Map(),costs=[];
  if(approved){
   const approvedLines=approved.activity_costs||[];
   if(!Array.isArray(approvedLines)||approvedLines.length!==rows.length)return unavailable('El coste planificado de referencia no coincide con las partidas del Gantt. Revisar antes de calcular.');
-  for(const l of approvedLines)if(!l||!l.activity_id||byId.has(l.activity_id)||!validAmount(Number(l.amount)))return unavailable('Costes planificados de referencia incompletos o duplicados.');else byId.set(l.activity_id,Number(l.amount));
+  for(const l of approvedLines)if(!l||!l.activity_id||byId.has(l.activity_id)||!confirmedAmount(l.amount))return unavailable('Costes planificados de referencia incompletos o duplicados.');else byId.set(l.activity_id,Number(l.amount));
   for(const p of rows)costs.push(byId.get(p.id));
   if(costs.some(n=>n===undefined))return unavailable('Falta una partida en los costes planificados de referencia.');
  }else{
-  const budget=(entries||[]).filter(e=>e.kind==='budget'&&e.entry_date<=date&&e.activity_id&&validAmount(Number(e.amount)));
+  const budget=(entries||[]).filter(e=>e.kind==='budget'&&e.entry_date<=date&&e.activity_id&&confirmedAmount(e.amount));
   for(const entry of budget)byId.set(entry.activity_id,(byId.get(entry.activity_id)||0)+Number(entry.amount));
   for(const p of rows)costs.push(byId.get(p.id));
   if(costs.some(n=>n===undefined))return unavailable('Completa el coste previsto de todas las partidas para calcular la ponderación automática.');
