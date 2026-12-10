@@ -1,6 +1,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const nodes=new Map(),node=key=>{if(!nodes.has(key))nodes.set(key,{hidden:false,innerHTML:'',textContent:'',append(){},setAttribute(){},querySelectorAll(){return[]}});return nodes.get(key)};
+const nodes=new Map(),node=key=>{if(!nodes.has(key))nodes.set(key,{hidden:false,innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null},append(){},setAttribute(){},querySelectorAll(){return[]}});return nodes.get(key)};
 const calls=[];let resolveReports;const context=vm.createContext({console,Date,structuredClone,crypto:{randomUUID:()=> 'new-id'},document:{createElement:()=>node('created'+nodes.size),getElementById:node,querySelector:node,querySelectorAll:()=>[]},session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,selectedSection:'gantts',mode:'gantts',G2:{work:'a'},NATIVE_WORKS:[{id:'a',name:'A'},{id:'b',name:'B'},{id:'archived',archived_at:'yes'}],taskWork:'all',checkWorkId:'b',planningWork:'b',followWork:'b',workDetailId:'b',followDraft:{incidents:[{name:'Anterior',state:'open',severity:'warning'}]},DAILY_REPORTS:[],selectSection(name){context.selectedSection=name},render(){},show(){},sessionViewEnded(){context.sessionEpoch++;context.session=null},collectFollowRows(kind){return kind},renderFollowEditor(){},openTaskForm(id,work){calls.push(['task',id,work])},editDailyReport(id,work){calls.push(['part',id,work])},planningToday:()=> '2026-11-20',statusMessage:(s)=>calls.push(['error',s]),readAll:()=>new Promise(resolve=>resolveReports=resolve),editContractor(){},dialogForm(){}});context.window=context;vm.runInContext(fs.readFileSync('work-actions.js','utf8'),context);const run=s=>vm.runInContext(s,context);
+// Exercise the same search normalizer as the deployed page.
+vm.runInContext(fs.readFileSync('index.html','utf8').split('\n').filter(line=>/^function tcSearch/.test(line)).join('\n'),context);
 const overlaps=rows=>JSON.parse(JSON.stringify(context.tcResourceOverlaps(rows,{id:'self',concept:'pump',from:'2026-12-05',to:'2026-12-07'})));
 const resource={id:'match',concept_id:'pump',work_id:'work-a',entry_date:'2026-12-04T00:00:00Z',planned_end:'2026-12-05'};
 assert.deepEqual(overlaps([resource,{...resource,id:'self'},{...resource,id:'missing',planned_end:null},{...resource,id:'other',concept_id:'crane'}]),[{id:'match',work_id:'work-a',from:'2026-12-05',to:'2026-12-05'}]);
@@ -86,7 +88,10 @@ let finishOld;
 context.readAll=(table,query,columns)=>{
  requested.push([table,query,columns??'*']);
  if(query.includes('work_id=in.('))return Promise.resolve([{work_id:'archived'}]);
- const fake=work=>[{id:'test-'+work,work_id:work,description:'Contenido '+work,incident_date:'2026-01-01',status:'open',severity:'warning'}];
+ const fake=work=>{
+  const row={id:'test-'+work,work_id:work,user_id:'a',contractor_id:'company-a',description:'Contenido '+work,incident_date:'2026-01-01',status:'open',severity:'warning'};
+  return [row,{...row,id:'other-user',user_id:'foreign',description:'No es de esta cuenta'},{...row,id:'other-company',contractor_id:'company-z',description:'No es de esta empresa'}];
+ };
  if(query.includes('work_id=eq.a'))return new Promise(resolve=>{finishOld=()=>resolve(fake('a'))});
  return Promise.resolve(fake('b'));
 };
@@ -98,8 +103,13 @@ assert.deepEqual(requested,[
  ['elite_incidents','contractor_id=eq.company-a&work_id=eq.b&order=incident_date.desc,created_at.desc,id.asc','*'],
  ['elite_incidents','contractor_id=eq.company-a&work_id=in.(archived)&order=work_id.asc,id.asc','work_id']
 ]);
-assert.match(node('content').innerHTML,/Contenido b/);
-assert.doesNotMatch(node('content').innerHTML,/Contenido a/);
+assert.match(node('incResults').innerHTML,/Contenido b/);
+assert.doesNotMatch(node('incResults').innerHTML,/Contenido a|No es de esta/);
+node('incSearch').oninput({target:{value:'CONTENÍDO b'}});
+assert.match(node('incResults').innerHTML,/Contenido b/);
+node('incSearch').oninput({target:{value:'No es de esta'}});
+assert.doesNotMatch(node('incResults').innerHTML,/No es de esta/);
+assert.equal(node('incExport').hidden,true);
 assert.match(node('content').innerHTML,/option value="archived"/);
 context.readAll=normalRead;
 context.selectSection('gantts');
