@@ -348,6 +348,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(progressWrites,4);
   assert.deepEqual(await currentMeasurements(),{rev:beforeLost.rev+3,percent:83,observations:[{date:measurementDay,percent:83}]});
   await page.unroute(progressRead);await page.unroute(progressRpc);
+  console.log('PASS Gantt progress recovery: no duplicate after lost response and read; exact retry when not written; concurrent progress survives discard.');
   await page.click('#gvProgressSwitch');
 
   const protectedBefore=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
@@ -699,9 +700,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await resolvedHistory.getByText('Historial resuelto (1)',{exact:true}).click();
   await generalIncident.waitFor();
   assert.equal(await page.locator('[data-incident]').count(),2);
-  const selectedActivity=await page.evaluate(()=>{
+  const selectedActivity=await page.evaluate(async()=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
    openPlanning(work.id);
+   await tcGanttAwaitReferences();
    const activity=gRows().find(row=>row.name==='Actividad de prueba 1');
    gSelectRow(activity.id);
    return activity.id;
