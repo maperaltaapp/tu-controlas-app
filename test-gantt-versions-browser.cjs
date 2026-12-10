@@ -571,6 +571,58 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(fullTables.every(row=>row.scope==='eq.'+checklistWork));
   assert.deepEqual(checklistReads.filter(row=>row.fields!=='*').map(row=>row.fields).sort(),['user_id,work_id','user_id,work_id,section']);
   console.log('PASS checklist entry reads full rows only for the selected work and lightweight cross-work template metadata.');
+  await page.evaluate(id=>openChecklist('prep',id),checklistWork);
+  await page.locator('#sheetAddRow').waitFor();
+  const checklistEndpoint=url=>url.pathname.endsWith('/rest/v1/elite_work_checklist_items');
+  const checklistPosts=[];let readBlocked=true,dropChecklist='response';
+  await page.route(checklistEndpoint,async route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(req.method()==='POST'){
+    checklistPosts.push(req.postDataJSON());
+    if(dropChecklist==='before'){dropChecklist='';return route.fulfill({status:503,json:{message:'Interrupción antes de guardar QA'}});}
+    if(dropChecklist==='response'){
+     dropChecklist='';
+     const response=await route.fetch();
+     assert(response.ok(),'The isolated database accepted the first creation');
+     return route.abort('failed');
+    }
+   }
+   if(req.method()==='GET'&&checklistPosts.some(record=>url.searchParams.get('id')==='eq.'+record.id)){
+    assert.equal(url.searchParams.get('work_id'),'eq.'+checklistWork);
+    assert.equal(url.searchParams.get('section'),'eq.prep');
+    assert(url.searchParams.get('user_id')?.startsWith('eq.'));
+    if(readBlocked)return route.fulfill({status:503,json:{message:'Interrupción comprobando la fila QA'}});
+   }
+   return route.continue();
+  });
+  const addChecklistRow=page.locator('#sheetAddRow');
+  await addChecklistRow.click();
+  await page.getByText('Comprobar fila',{exact:true}).waitFor();
+  assert.equal(checklistPosts.length,1);
+  const committedChecklistRow=checklistPosts[0].id;
+  assert(committedChecklistRow);
+  readBlocked=false;
+  await page.evaluate(id=>openChecklist('execution',id),checklistWork);
+  await page.evaluate(id=>openChecklist('prep',id),checklistWork);
+  assert.equal(await addChecklistRow.innerText(),'Comprobar fila','Changing templates retains the same pending creation');
+  await addChecklistRow.click();
+  await page.locator('[data-checklist-row="'+committedChecklistRow+'"]').waitFor();
+  assert.equal(checklistPosts.length,1,'A confirmed insert is not sent again');
+  assert.equal(await addChecklistRow.innerText(),'+ Fila');
+  dropChecklist='before';
+  await addChecklistRow.click();
+  await page.getByText('Comprobar fila',{exact:true}).waitFor();
+  assert.equal(checklistPosts.length,2);
+  const unsavedChecklistRow=checklistPosts[1].id;
+  await addChecklistRow.click();
+  await page.locator('[data-checklist-row="'+unsavedChecklistRow+'"]').waitFor();
+  assert.equal(checklistPosts[2].id,unsavedChecklistRow,'Retrying a confirmed absent row uses the same ID');
+  await page.unroute(checklistEndpoint);
+  assert.deepEqual(await page.evaluate(async ids=>Promise.all(ids.map(async id=>(await readAll('elite_work_checklist_items','id=eq.'+id)).length)),[committedChecklistRow,unsavedChecklistRow]),[1,1]);
+  await page.evaluate(id=>openChecklist('providers',id),checklistWork);
+  await page.locator('#sheetAddRow').waitFor();
+  console.log('PASS checklist rows: verify committed writes after two lost responses, resend only the same absent ID, and keep normal add afterwards.');
+
   await page.locator('#sheetAddRow').click();
   assert.equal(await page.locator('#controlRowWork option:checked').innerText(),'Obra de prueba A');
   await page.selectOption('#controlProvider',companyId);
