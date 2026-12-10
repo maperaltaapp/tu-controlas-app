@@ -382,17 +382,62 @@ function renderAvailabilityAction(){
  const button=document.createElement('button');
  button.id='gReviewAvailability';button.type='button';button.className='light';
  button.textContent='Revisar disponibilidad';
- button.onclick=()=>{if(current())gEdit(pending.activity,{reviewDraft:true})};
+ button.onclick=()=>{if(!current())return;if(pending.incidentReview)void gCommit(pending.draft,{reschedule:false,reviewActivity:pending.activity});else gEdit(pending.activity,{reviewDraft:true})};
  status.after(button);
 }
 const renderBeforeAvailability=gRender;
 gRender=function(...args){const result=renderBeforeAvailability(...args);renderAvailabilityAction();return result};
 root.tcClearOperationalState=function(){availabilityDraft=null;alerts=[];capacityReviews=[];contractVersions=[];contractDraft=null;selectedVersion=null;contractError='';alertsError='';updateBell()};
 const baseLoad=load;load=async function(){await baseLoad();if(nativeReady)await tcRefreshCapacity()};
+async function reviewQuickAssignment(rows,{work,epoch,revision,activity,reschedule}){
+ const original=planOf(work),projected=reschedule?ElitePlanning.derive(scheduleLinked(gHydrate(rows))):rows;
+ const previous=original.phases,byId=new Map(previous.map(row=>[row.id,row]));
+ // Unchanged reservations and ordinary edits need no incident reads.
+ if(!projected.some(row=>row.contractor_id&&root.tcAssignmentScheduleChanged(byId.get(row.id),row)))return {rows};
+ const owner=session?.user?.id,view=root.tcGanttViewIdentity?.(),previousDraft=G2.draft;
+ const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&work===G2.work&&mode==='gantts'&&
+  view===root.tcGanttViewIdentity?.()&&revision===planOf(work).revision&&G2.draft===previousDraft;
+ const payload={target_work:work,new_phases:projected};
+ const hold=message=>{
+  if(!current())return false;
+  G2.draft=projected;availabilityDraft={activity,work,epoch,revision,draft:projected,incidentReview:true};
+  gMessage(message,true);
+  return false;
+ };
+ G2.busy=true;
+ try{
+  let review=await root.tcPlanAssignmentReview(payload,previous);
+  if(!current())return false;
+  if(!review.incidentGroups.length)return {rows};
+  const known=capacityPlans();
+  const proposed={work_id:work,phases:projected,working_calendar:original.working_calendar??null};
+  // Keep the existing capacity/motive editor when a known limit is exceeded.
+  if(ElitePlanning.capacity([...known.filter(p=>p.work_id!==work),proposed],CONTRACTORS).some(issue=>issue.works.includes(work)&&review.incidentGroups.some(g=>g.company===issue.contractor_id)))return {rows};
+  const pairs=root.TCGanttOverlapPreview?.newlyIntroduced(known,CONTRACTORS,work,proposed)||[];
+  for(let tries=0;tries<3;tries++){
+   if(!await root.TCGanttOverlapSave.ask(pairs,payload,'gantt',review.incidentGroups))return hold('Asignación sin guardar. Se conserva el borrador.');
+   if(!current())return false;
+   const fresh=await root.tcPlanAssignmentReview(payload,previous);
+   if(!current())return false;
+   if(fresh.signature!==review.signature&&fresh.incidentGroups.length){review=fresh;continue;}
+   const validated=structuredClone(projected),candidate={...payload,new_phases:validated};
+   applyPlanAssignmentReview(candidate,fresh);
+   return {rows:validated,initialReview:pairs.length?pairs:null,reschedule:false};
+  }
+  return hold('Las incidencias cambiaron. Revisa las asignaciones antes de guardar.');
+ }catch{return hold('No se pudieron comprobar las asignaciones. Se conserva el borrador.')}
+ finally{if(epoch===sessionEpoch&&work===G2.work){G2.busy=false;if(mode==='gantts')gRender()}}
+}
 const baseCommit=gCommit;
 gCommit=async function(rows,options){
  const work=G2.work,epoch=sessionEpoch,revision=planOf(work).revision;
  availabilityDraft=null;
+ if(options?.reviewActivity&&!G2.busy&&!G2.unconfirmed.has(work)&&root.tcGanttViewIdentity?.().startsWith('updated:')){
+  const prepared=await reviewQuickAssignment(rows,{work,epoch,revision,activity:options.reviewActivity,reschedule:options.reschedule!==false});
+  if(!prepared||work!==G2.work||epoch!==sessionEpoch||revision!==planOf(work).revision)return false;
+  rows=prepared.rows;
+  if(prepared.reschedule===false)options={...options,reschedule:false,initialReview:prepared.initialReview};
+ }
  const ok=await baseCommit(rows,options);
  if(ok)await tcRefreshCapacity();
  else if(options?.reviewActivity&&G2.draft&&work===G2.work&&epoch===sessionEpoch&&revision===planOf(work).revision&&G2.message.startsWith('Conflicto de disponibilidad')){

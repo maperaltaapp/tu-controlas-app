@@ -163,7 +163,51 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await combined.waitFor({state:'detached'});
   assert.equal(await dialog.count(),0);
   assert.equal(seen.length,1);assert(seen[0]?.length);
+  await page.unroute('**/rest/v1/rpc/tc_save_gantt_reviewed');
+  const quick=await page.evaluate(async({work,a,b,d,company,remoteDate})=>{
+   const calendar=tcCalendarForWork(work),rows=gHydrate(gRows()),first=rows.find(p=>p.id===a),second=rows.find(p=>p.id===b);
+   const from=TCWorkCalendar.add(remoteDate,20,calendar),next=TCWorkCalendar.add(from,1,calendar),target=TCWorkCalendar.add(from,3,calendar);
+   rows.find(p=>p.id===d).contractor_id=null;
+   Object.assign(first,{start:from,end:from,duration_days:1,depends_on:[],dependency_links:[],lag_days:0,calendar_anchor:false});
+   Object.assign(second,{start:next,end:next,duration_days:1,depends_on:[a],dependency_links:[{id:a,type:'FS',lag:0}],lag_days:0,calendar_anchor:false});
+   if(!await gCommit(rows,{reschedule:false,reason:'Preparación aislada'}))throw Error(G2.message);
+   return {work,a,b,company,from,next,target,revision:planOf(work).revision};
+  },{...fixture,remoteDate});
+  let quickWrites=0;
+  await page.route(/\/rpc\/(tc_save_gantt_reviewed|elite_save_gantt)$/,route=>{quickWrites++;return route.continue()});
+  const stopped=page.evaluate(({a,target})=>gChange(a,'start',target),quick);
+  try{await dialog.getByText('Incidencia ficticia de disponibilidad',{exact:true}).waitFor({timeout:8000});}catch(error){
+   const observed=await page.evaluate(({work,a,b})=>({message:G2.message,view:tcGanttViewIdentity(),busy:G2.busy,revision:planOf(work).revision,
+    changed:(G2.draft||planOf(work).phases).filter(p=>p.id===a||p.id===b).map(p=>[p.start,p.end,p.contractor_id]),
+    capacity:ElitePlanning.capacity(capacityPlans(),CONTRACTORS),dialog:document.querySelector('#tcGanttOverlapReview')?.textContent}),quick);
+   throw Error('Quick review: '+JSON.stringify({quickWrites,...observed}),{cause:error});
+  }
+  assert.equal(quickWrites,0,'No Gantt write request before confirming');
+  await dialog.getByRole('button',{name:'Modificar',exact:true}).click();
+  await stopped;
+  assert.equal(quickWrites,0);
+  assert.equal(await page.evaluate(({work,revision})=>planOf(work).revision===revision,quick),true);
+  await page.getByRole('button',{name:'Revisar disponibilidad'}).click();
+  await dialog.getByText('Incidencia ficticia de disponibilidad',{exact:true}).waitFor();
+  await page.evaluate(async({company})=>{
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({
+    contractor_id:company,incident_date:planningToday(),description:'Incidencia posterior a la vista rápida'
+   })});
+  },quick);
+  await dialog.getByRole('button',{name:'Asignar igualmente'}).click();
+  await dialog.getByText('Incidencia posterior a la vista rápida',{exact:true}).waitFor();
+  assert.equal(quickWrites,0);
+  await dialog.getByRole('button',{name:'Asignar igualmente'}).click();
+  await page.waitForFunction(({work,revision})=>planOf(work).revision===revision+1,quick);
+  const confirmed=await page.evaluate(async({work,a,b})=>{
+   const [saved]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return [a,b].map(id=>saved.phases.find(row=>row.id===id)).map(row=>[row.start,row.company_incident_review?.count]);
+  },quick);
+  assert.equal(quickWrites,1);
+  assert.equal(confirmed[0][0],quick.target);
+  assert.notEqual(confirmed[1][0],quick.next);
+  assert(confirmed.every(row=>row[1]===2),'Both revised assignments retain the two incident approvals');
   assert.deepEqual(errors,[]);
-  console.log('PASS: editing, drag, calendars and common holidays; individual review once and combined global incident/availability review.');
+  console.log('PASS: editing, drag, calendars and common holidays; quick assignment checks propagated dates and prevents a write before fresh approval.');
  }finally{if(browser)await browser.close();server.kill();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

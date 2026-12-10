@@ -41,7 +41,7 @@ async function send(payload,{request=eliteRequest,review=ask,current=()=>true,en
  }
  return false;
 }
-function ask(issues,payload,entry){
+function ask(issues,payload,entry,incidentGroups=[]){
  const work=id=>NATIVE_WORKS.find(w=>w.id===id)?.name||'Obra';
  const company=id=>CONTRACTORS.find(c=>c.id===id)?.name||'Empresa';
  const phase=(a)=>((a.work_id===payload.target_work&&payload.new_phases?payload.new_phases:planOf(a.work_id).phases)||[]).find(p=>p.id===a.id)?.name||'Actividad';
@@ -50,10 +50,15 @@ function ask(issues,payload,entry){
   dialog.className='task-dialog';
   dialog.id='tcGanttOverlapReview';
   dialog.setAttribute('aria-labelledby','tcGanttOverlapTitle');
-  dialog.innerHTML='<h2 id="tcGanttOverlapTitle">Conflicto de disponibilidad</h2><p>Estas actividades coinciden. La empresa puede contar con equipos distintos.</p>'+
+  const history=incidentGroups.length&&incidentGroups.every(g=>g.rows.every(row=>row.status==='resolved'));
+  const incidents=incidentGroups.length?'<section class="tc-assignment-incidents"><h3>'+
+   (history?'Antecedentes resueltos':'Incidencias detectadas')+'</h3>'+
+   incidentGroups.map(g=>'<strong>'+esc(g.name)+' ('+g.rows.length+')</strong>'+root.tcAssignmentIncidentList(g.rows)).join('')+'</section>':'';
+  const availability=issues.length?'<p>Estas actividades coinciden. La empresa puede contar con equipos distintos.</p>'+
    '<ul>'+issues.map(i=>'<li><b>'+esc(company(i.contractor_id))+'</b>: '+esc(workDateLabel(i.from))+
     (i.from===i.to?'':' a '+esc(workDateLabel(i.to)))+'<br>'+
-    i.activities.map(a=>esc(work(a.work_id)+' · '+phase(a))).join(' / ')+'</li>').join('')+'</ul>'+
+    i.activities.map(a=>esc(work(a.work_id)+' · '+phase(a))).join(' / ')+'</li>').join('')+'</ul>':'';
+  dialog.innerHTML='<h2 id="tcGanttOverlapTitle">'+(issues.length?'Conflicto de disponibilidad':'Revisar asignaciones')+'</h2>'+incidents+availability+
    '<div class="top"><button type="button" class="light" data-overlap-edit autofocus>Modificar</button>'+
    '<button type="button" class="dark" data-overlap-accept>'+(entry==='gantt'?'Asignar igualmente':'Aplicar igualmente')+'</button></div>';
   const finish=value=>{dialog.remove();resolve(value);};
@@ -65,7 +70,7 @@ function ask(issues,payload,entry){
   dialog.showModal();
  });
 }
-root.TCGanttOverlapSave={send};
+root.TCGanttOverlapSave={send,ask};
 if(typeof sessionViewEnded==='function'){
  const previous=sessionViewEnded;
  sessionViewEnded=function(...args){
