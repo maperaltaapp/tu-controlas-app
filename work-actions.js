@@ -490,7 +490,7 @@ async function currentResourceWorks(ids,owner,read,current){
 async function assignmentOverlaps(company,resource){
  if(!resource?.concept||!resource.from||resource.to&&resource.from>resource.to)return [];
  const owner=session?.user?.id,epoch=sessionEpoch;
- const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,updated_at,work_id,activity_id,activity_name,concept_id,entry_date,planned_end');
+ const rows=await readActiveAssignments('contractor_id=eq.'+encodeURIComponent(company),'id,work_id,activity_id,activity_name,concept_id,concept_unit,entry_date,planned_end,planned_quantity');
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id;
  if(!current())return [];
  const initial=resourceOverlaps(rows,resource);
@@ -500,22 +500,29 @@ async function assignmentOverlaps(company,resource){
  if(!current())return [];
  // An incomplete work list is not proof that the reservation was retired.
  const attached=rows.filter(row=>!freshWorks.get(row.work_id)?.archived_at),byId=new Map(attached.map(row=>[row.id,row]));
- const withNames=items=>items.map(row=>({...row,workName:freshWorks.get(row.work_id)?.name}));
+ const withBooking=items=>items.map(row=>{
+  const booking=byId.get(row.id);
+  const date=value=>value?String(value).slice(0,10):null;
+  // Only reservation fields affect confirmation, not a note or an unrelated edit on that row.
+  const bookingKey=[booking.work_id,booking.activity_id??null,booking.concept_id,booking.concept_unit??null,
+   date(booking.entry_date),date(booking.planned_end),booking.planned_quantity==null?null:String(Number(booking.planned_quantity))];
+  return {...row,workName:freshWorks.get(row.work_id)?.name,bookingKey};
+ });
  const dates=resourceOverlaps(attached,resource);
  const candidates=dates.flatMap(row=>{const booking=byId.get(row.id);return booking?.activity_id?[booking.work_id]:[]});
- if(!resource.activity||!candidates.length)return withNames(dates);
+ if(!resource.activity||!candidates.length)return withBooking(dates);
  const scoped=[...new Set([resource.work,...candidates])],fresh=await currentResourceCalendars(scoped,owner,readAll,current);
  const calendarFor=(work,activity)=>{
   const checked=fresh.get(work);
   return checked?.activities.has(activity)?checked.calendar:null;
  };
  // When the server calendar cannot be verified, keep the possible conflict by dates.
- return current()?withNames(resourceOverlaps(attached,resource,calendarFor)):[];
+ return current()?withBooking(resourceOverlaps(attached,resource,calendarFor)):[];
 }
 async function assignmentReview(company,target,rows,overlaps=[]){
  if(!rows.length&&!overlaps.length)return null;
  const parts=[company,target,rows.map(row=>[row.id,row.updated_at])];
- if(overlaps.length)parts.push(overlaps.map(row=>[row.id,row.updated_at,row.from,row.to,...(row.calendarKey?[row.calendarKey]:[])]));
+ if(overlaps.length)parts.push(overlaps.map(row=>[row.id,row.bookingKey,row.from,row.to,...(row.calendarKey?[row.calendarKey]:[])]));
  const bytes=new TextEncoder().encode(JSON.stringify(parts));
  const hash=await crypto.subtle.digest('SHA-256',bytes);
  const fingerprint=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
