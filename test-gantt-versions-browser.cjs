@@ -265,6 +265,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.waitForFunction(()=>!G2.busy&&G2.error&&G2.draft===null);
   assert.equal(await page.evaluate(()=>planOf(G2.work).revision),confirmed.revision);
   assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),confirmed.value);
+  assert.equal(await page.locator('[data-gv-progress="'+created.id+'"]').inputValue({timeout:2000}),'65','An unconfirmed write must keep the original slider draft');
+  await page.getByRole('button',{name:'Descartar edición',exact:true}).click();
+  await page.locator('[data-gv-progress="'+created.id+'"]').waitFor({state:'detached'});
   await page.unroute('**/rest/v1/rpc/elite_save_gantt');
   const editBar=page.locator('[data-gv-activate="'+created.id+'"]'),slider=page.locator('[data-gv-progress="'+created.id+'"]');
   await editBar.focus();await editBar.press('Enter');
@@ -288,6 +291,66 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const returned=await page.locator('#gBoard').evaluate(board=>({left:board.scrollLeft,top:board.scrollTop}));
   assert.deepEqual(returned,position);
 
+  // The actual RPC writes to the isolated database, then Chromium loses its response.
+  await page.click('#gvProgressSwitch');
+  const progressRpc='**/rest/v1/rpc/elite_save_gantt';
+  const progressRead=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+progressWork;
+  const progressWork=await page.evaluate(()=>G2.work);
+  let progressWrites=0,blockProgressRead=false,outcome='saved',requests=[];
+  await page.route(progressRead,route=>blockProgressRead?route.abort():route.fallback());
+  await page.route(progressRpc,async route=>{
+   progressWrites++;const body=route.request().postDataJSON();requests.push(body);
+   if(outcome==='not-sent'){blockProgressRead=true;return route.abort()}
+   if(outcome==='saved'||outcome==='competing'){
+    const postData=outcome==='competing'?{...body,new_phases:body.new_phases.map(row=>row.id===created.id?
+     {...row,observations:row.observations.map(obs=>obs.date===measurementDay?{...obs,percent:83}:obs)}:row)}:body;
+    const result=await route.fetch({postData});assert.equal(result.ok(),true);
+    blockProgressRead=true;return route.abort();
+   }
+   return route.fallback();
+  });
+  const measurementDay=await page.evaluate(()=>planningToday());
+  const currentMeasurements=()=>page.evaluate(({id,day})=>{
+   const plan=planOf(G2.work),row=plan.phases.find(row=>row.id===id);
+   return {rev:plan.revision,percent:gProgress(row),observations:row.observations.filter(o=>o.date===day)};
+  },{id:created.id,day:measurementDay});
+  const submitProgress=async value=>{
+   await editBar.click();
+   await page.evaluate(({id,value})=>{const el=document.querySelector('[data-gv-progress="'+id+'"]');el.value=String(value);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))},{id:created.id,value});
+   await page.getByText('Avance sin confirmar: '+value+' %',{exact:true}).waitFor();
+   assert.equal(await slider.inputValue(),String(value));assert.equal(await slider.isDisabled(),true);
+  };
+  const verifyProgress=page.getByRole('button',{name:'Comprobar avance',exact:true});
+  const discardProgress=page.getByRole('button',{name:'Descartar edición',exact:true});
+  const beforeLost=await currentMeasurements();
+  await submitProgress(71);
+  assert.deepEqual(await currentMeasurements(),beforeLost);
+  await page.click('#gvProgressSwitch');
+  await page.locator('#gvProgressList').waitFor();
+  assert.equal(progressWrites,1,'Returning must not silently retry');
+  blockProgressRead=false;
+  await verifyProgress.click();await verifyProgress.waitFor({state:'detached'});
+  assert.equal(progressWrites,1,'A confirmed save must not write twice');
+  assert.deepEqual(await currentMeasurements(),{rev:beforeLost.rev+1,percent:71,observations:[{date:measurementDay,percent:71}]});
+
+  outcome='not-sent';await submitProgress(77);
+  outcome='retry';blockProgressRead=false;
+  await verifyProgress.click();await verifyProgress.waitFor({state:'detached'});
+  assert.equal(progressWrites,3);assert.deepEqual(requests[1],requests[2],'The retry must use the exact original payload');
+  assert.deepEqual(await currentMeasurements(),{rev:beforeLost.rev+2,percent:77,observations:[{date:measurementDay,percent:77}]});
+
+  outcome='competing';await submitProgress(80);
+  blockProgressRead=false;
+  await verifyProgress.click();
+  await page.waitForFunction(()=>!G2.busy&&G2.error&&G2.message.includes('lectura no coincide'));
+  assert.equal(progressWrites,4,'A revision with different content must never trigger another write');
+  await discardProgress.click();await discardProgress.waitFor({state:'detached'});
+  assert.equal(progressWrites,4);
+  assert.deepEqual(await currentMeasurements(),{rev:beforeLost.rev+3,percent:83,observations:[{date:measurementDay,percent:83}]});
+  await page.unroute(progressRead);await page.unroute(progressRpc);
+  console.log('PASS Gantt progress recovery: no duplicate after lost response and read; exact retry when not written; concurrent progress survives discard.');
+  await page.click('#gvProgressSwitch');
+
   const protectedBefore=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
   await page.selectOption('#gvKind','planned');
   const protectedView=await page.locator('#gvVersion').inputValue();
@@ -298,7 +361,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('columnheader',{name:'Subcontrata',exact:true}).click();
   await page.waitForFunction(rev=>planOf(G2.work).revision===rev+1,outsideRevision);
   assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),45);
-  assert.equal(await page.locator('.gv-progress-bar.is-editing').count(),0);
+  await page.locator('.gv-progress-bar.is-editing').waitFor({state:'detached'});
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),protectedBefore);
   await page.click('#gvProgressSwitch');
   assert.equal(await page.locator('#gvKind').inputValue(),'planned');
@@ -637,9 +700,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await resolvedHistory.getByText('Historial resuelto (1)',{exact:true}).click();
   await generalIncident.waitFor();
   assert.equal(await page.locator('[data-incident]').count(),2);
-  const selectedActivity=await page.evaluate(()=>{
+  const selectedActivity=await page.evaluate(async()=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
    openPlanning(work.id);
+   await tcGanttAwaitReferences();
    const activity=gRows().find(row=>row.name==='Actividad de prueba 1');
    gSelectRow(activity.id);
    return activity.id;
