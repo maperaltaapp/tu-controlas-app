@@ -1852,7 +1852,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const otherBooking=await page.evaluate(async id=>{
    const access='/rest/v1/elite_work_contractors?id=eq.'+encodeURIComponent(id);
    const before=(await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(id)))[0];
-   const [after]=await eliteRequest(access,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({notes:'Nota ajena al periodo QA'})});
+   const [after]=await eliteRequest(access+'&updated_at=eq.'+encodeURIComponent(before.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({notes:'Nota ajena al periodo QA'})});
    return {before,after};
   },linkedResource.id);
   assert.notEqual(otherBooking.after.updated_at,otherBooking.before.updated_at);
