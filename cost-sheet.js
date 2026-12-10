@@ -10,9 +10,9 @@ function number(value){const n=cents(value);return n===null?null:n/100}
 function sum(values){const amounts=values.map(cents);if(!amounts.length||amounts.some(n=>n===null))return null;const total=amounts.reduce((a,b)=>a+b,0);if(total>1e12)throw Error('El total supera el límite permitido.');return total/100}
 function totals(rows){return Object.fromEntries(columns.map(k=>[k,sum(rows.map(r=>r[k]))]))}
 function registeredActual(entries,date){
- const past=entries.filter(e=>e.entry_date<=date),replaced=new Set(past.filter(e=>e.kind==='accrual').map(e=>e.valuation?.input?.previous_id).filter(Boolean));
- const actual=past.filter(e=>e.kind==='actual'||e.kind==='accrual'&&!replaced.has(e.id)&&e.valuation?.input?.covered===false&&e.valuation?.input?.void===false);
- return actual.length?sum(actual.map(e=>e.amount)):null;
+ const execution=typeof module==='object'&&module.exports?require('./execution-costs.js'):globalThis.TCExecutionCosts;
+ const actual=execution.activeAt(entries,date).filter(row=>row.kind==='actual');
+ return sum(actual.map(row=>row.amount));
 }
 function sale(entries,date){const rows=entries.filter(e=>e.kind==='contract'&&e.entry_date<=date);return rows.length?sum(rows.map(r=>r.amount)):null}
 function calculation(input,entries,date){
