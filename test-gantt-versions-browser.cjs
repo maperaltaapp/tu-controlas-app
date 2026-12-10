@@ -360,6 +360,60 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const history=await page.evaluate(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1').completion_log);
   assert.deepEqual(history.map(e=>e.event),['completed','reopened']);
   assert.equal(history[0].comment,'Montaje confirmado & revisado');
+  await page.evaluate(()=>eliteNavigate('tasks'));
+  await box.click();await resolution.getByRole('button',{name:'Completar',exact:true}).click();
+  await page.waitForFunction(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1')?.completed===true);
+  const closedTask=await page.evaluate(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1'));
+  const closeAt=closedTask.completion_log.at(-1).at;
+  assert.equal(closedTask.completion_log.at(-1).comment,undefined);
+  await page.getByRole('button',{name:/Completadas/}).click();
+  await completed.getByRole('button',{name:'Ver resolución'}).click();
+  const addResolution=page.locator('#tcAddResolution'),resolutionDraft='Resolución añadida después del cierre QA';
+  await addResolution.getByLabel('Añadir resolución').fill(resolutionDraft);
+  const annotateRoute=url=>url.pathname.endsWith('/rest/v1/rpc/tc_add_task_resolution');
+  const annotateRead=url=>url.pathname.endsWith('/rest/v1/elite_tasks')&&url.searchParams.get('id')==='eq.'+closedTask.id;
+  const annotationCalls=[];let allowRead=true,annotationReads=0,broadTaskReads=0;
+  const trackReads=req=>{const url=new URL(req.url());if(req.method()==='GET'&&url.pathname.endsWith('/rest/v1/elite_tasks')&&!url.searchParams.has('id'))broadTaskReads++};
+  page.on('request',trackReads);
+  await page.route(annotateRead,async route=>{
+   annotationReads++;
+   assert.equal(new URL(route.request().url()).searchParams.get('user_id'),'eq.'+closedTask.user_id);
+   if(!allowRead)return route.fulfill({status:503,json:{message:'No se pudo leer al confirmar QA'}});
+   return route.continue();
+  });
+  await page.route(annotateRoute,async route=>{
+   annotationCalls.push(route.request().postDataJSON());
+   if(annotationCalls.length===1)return route.fulfill({status:503,json:{message:'No llegó el guardado QA'}});
+   if(annotationCalls.length===2){
+    const response=await route.fetch();
+    assert(response.ok(),'The exact task resolution was committed by PostgreSQL');
+    allowRead=false;return route.abort('failed');
+   }
+   return route.fulfill({status:500,json:{message:'Se reenviaría un guardado confirmado'}});
+  });
+  await addResolution.getByRole('button',{name:'Guardar resolución'}).click();
+  await addResolution.getByText(/Guardado sin confirmar/).waitFor();
+  assert.equal(await addResolution.locator('textarea').inputValue(),resolutionDraft);
+  await addResolution.getByRole('button',{name:'Comprobar'}).click();
+  await page.waitForFunction(()=>document.querySelector('#tcAddResolution button')?.disabled===false);
+  assert.equal(annotationCalls.length,2);
+  assert.deepEqual(annotationCalls[0],annotationCalls[1]);assert.equal(annotationCalls[0].expected_updated_at,closedTask.updated_at);
+  allowRead=true;await addResolution.getByRole('button',{name:'Comprobar'}).click();
+  await page.locator('#taskDialog .tc-resolution-comment').filter({hasText:resolutionDraft}).waitFor();
+  assert.equal(annotationCalls.length,2,'Exact committed resolution verified without a repeated write');
+  assert.equal(broadTaskReads,0,'Adding a resolution reads only the affected task');
+  assert(annotationReads>=4);
+  const annotated=await page.evaluate(id=>OWN_TASKS.find(t=>t.id===id),closedTask.id);
+  assert.deepEqual(annotated.completion_log.map(e=>e.event),['completed','reopened','completed']);
+  assert.equal(annotated.completion_log[0].comment,'Montaje confirmado & revisado');
+  assert.equal(annotated.completion_log.at(-1).at,closeAt);
+  assert.equal(annotated.completion_log.at(-1).comment,resolutionDraft);
+  await page.unroute(annotateRead);await page.unroute(annotateRoute);page.off('request',trackReads);
+  await page.locator('#taskDialog').getByRole('button',{name:'Cerrar'}).click();
+  await completed.getByRole('checkbox',{name:'Reabrir Tarea manual QA 1',exact:true}).click();
+  await page.waitForFunction(()=>OWN_TASKS.find(t=>t.title==='Tarea manual QA 1')?.completed===false);
+  console.log('PASS task annotation: retry a confirmed unchanged task once, recover a committed note after lost response and read without resending; original closing timestamp and history preserved.');
+
   await page.setViewportSize({width:390,height:900});
   await page.evaluate(()=>eliteNavigate('suppliers'));
   await page.getByText('Opciones',{exact:true}).click();

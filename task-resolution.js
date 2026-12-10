@@ -25,21 +25,60 @@ root.tcTaskResolutionDialog=function(id){
  dialog.setAttribute('aria-label','Resolución de tarea');
  if(canAdd){
   const form=dialog.querySelector('#tcAddResolution'),owner=session?.user?.id,epoch=sessionEpoch;
-  const currentSession=()=>owner&&owner===session?.user?.id&&epoch===sessionEpoch;
-  form.onsubmit=async event=>{
-   event.preventDefault();
-   const note=form.elements.resolution.value.trim(),button=form.querySelector('button');
-   if(!note||button.disabled||!currentSession())return;
-   button.disabled=true;
-   try{
-    await eliteRequest('/rest/v1/rpc/tc_add_task_resolution',{method:'POST',body:JSON.stringify({task_id:id,expected_updated_at:card.updated_at,resolution:note})});
-    if(!currentSession())return;
-    await fetchOwnTasks();
-    if(!currentSession()||!dialog.isConnected)return;
+  const active=()=>!!owner&&owner===session?.user?.id&&epoch===sessionEpoch&&!!session?.access_token&&dialog.isConnected&&document.getElementById('taskDialog')===dialog;
+  const field=form.elements.resolution,button=form.querySelector('button'),status=form.querySelector('[role=status]');
+  const scope='id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner);
+  let pending=null,stale=false;
+  async function check(note){
+   const rows=await readAll('elite_tasks',scope);
+   if(!active())return 'inactive';
+   const row=rows.length===1?rows[0]:null,last=row&&closing(row);
+   if(!row||row.id!==id||row.user_id!==owner||(row.work_id??null)!==(card.work_id??null)||row.deleted_at||row.completed!==true||
+      !row.updated_at||!last||last.at!==current.at||events(row).length!==events(card).length)return 'changed';
+   if(row.updated_at!==card.updated_at&&last.comment===note){
+    OWN_TASKS=OWN_TASKS.map(task=>task.id===id?row:task);
+    DATA=nativeBoards();
     if(mode==='tasks')renderTaskResults();
     root.tcTaskResolutionDialog(id);
-   }catch(error){if(currentSession()&&dialog.isConnected)form.querySelector('[role=status]').textContent=error.message}
-   finally{button.disabled=false}
+    return 'saved';
+   }
+   return row.updated_at===card.updated_at&&!last.comment?'unchanged':'changed';
+  }
+  const changed=()=>{
+   stale=true;
+   status.textContent='La tarea cambió. Vuelve a abrir la resolución antes de añadir otro comentario.';
+  };
+  const unconfirmed=()=>{
+   field.readOnly=true;
+   button.textContent='Comprobar';
+   status.textContent='Guardado sin confirmar. Comprueba el comentario antes de repetir.';
+  };
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   const note=pending??field.value.trim();
+   if(!note||button.disabled||stale||!active())return;
+   button.disabled=true;
+   try{
+    if(pending!==null){
+     let state;
+     try{state=await check(note)}catch{if(active())unconfirmed();return;}
+     if(state==='changed'){changed();return;}
+     if(state!=='unchanged')return;
+    }
+    pending=note;
+    let failure=null;
+    try{await eliteRequest('/rest/v1/rpc/tc_add_task_resolution',{method:'POST',body:JSON.stringify({task_id:id,expected_updated_at:card.updated_at,resolution:note})});}
+    catch(error){failure=error;}
+    if(!active())return;
+    let state;
+    try{state=await check(note)}catch{if(active())unconfirmed();return;}
+    if(state==='changed'){changed();return;}
+    if(state!=='unchanged')return;
+    if(failure?.status>=400&&failure.status<500&&![408,409,429].includes(failure.status)){
+     pending=null;field.readOnly=false;button.textContent='Guardar resolución';status.textContent=failure.message;return;
+    }
+    unconfirmed();
+   }finally{if(active())button.disabled=stale;}
   };
  }
 };
