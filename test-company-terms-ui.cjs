@@ -6,7 +6,7 @@ window.HTMLElement.prototype.getBoundingClientRect=function(){return {x:0,y:0,to
 window.HTMLElement.prototype.scrollIntoView=function(){};
 window.HTMLInputElement.prototype.setSelectionRange=function(){};
 Object.defineProperty(window.HTMLSelectElement.prototype,'value',{get(){return this.querySelector('option[selected]')?.value||this.querySelector('option')?.value||''},set(v){this.querySelectorAll('option').forEach(o=>{if(o.value===String(v))o.setAttribute('selected','');else o.removeAttribute('selected')})}});
-const prompts=[],messages=[],storage=new Map(),ctx=vm.createContext({document,console,crypto,Date,URL,URLSearchParams,Map,Set,TextEncoder,TextDecoder,Blob,structuredClone,location:{href:'http://qa.invalid/',origin:'http://qa.invalid',search:'',pathname:'/',hash:''},history:{replaceState(){}},navigator:{},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){},removeEventListener(){},setTimeout,clearTimeout,requestAnimationFrame:()=>0,cancelAnimationFrame(){},MutationObserver:window.MutationObserver,Event:window.Event,confirm:()=>true,prompt:()=>prompts.shift()??null});ctx.window=ctx;
+const prompts=[],messages=[],storage=new Map(),ctx=vm.createContext({document,console,crypto,Date,TypeError,URL,URLSearchParams,Map,Set,TextEncoder,TextDecoder,Blob,structuredClone,location:{href:'http://qa.invalid/',origin:'http://qa.invalid',search:'',pathname:'/',hash:''},history:{replaceState(){}},navigator:{},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){},removeEventListener(){},setTimeout,clearTimeout,requestAnimationFrame:()=>0,cancelAnimationFrame(){},MutationObserver:window.MutationObserver,Event:window.Event,confirm:()=>true,prompt:()=>prompts.shift()??null});ctx.window=ctx;
 for(const script of document.querySelectorAll('script')){const src=script.getAttribute('src')?.split('?')[0];if(src?.startsWith('http'))continue;vm.runInContext(src?fs.readFileSync(src,'utf8'):script.textContent,ctx,{filename:src||'index-inline.js'})}
 ctx.readAll=async()=>[];const run=s=>vm.runInContext(s,ctx),get=id=>document.getElementById(id);
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',work='33333333-3333-4333-8333-333333333333';
@@ -52,5 +52,26 @@ function reset(){ctx.assignment={id:'assignment',user_id:A,work_id:work,name:'Em
  assert.match(get('taskDialog').querySelector('[data-terms-planned]').textContent,/Coste previsto del recurso.*270,00/);
  run("assignment.planned_end='2099-01-02';TCCompanyTerms.open(assignment)");
  assert.equal(get('taskDialog').querySelector('[data-terms-planned]'),null);
+ reset();run("assignment.contractor_id='company';CONTRACTORS=[{id:'company',user_id:assignment.user_id,name:'Empresa QA',catalog:[]}];TCCompanyTerms.open(assignment)");
+ get('tcTermsPrice').value='85.025';get('tcTermsDate').value='2026-06-02';get('tcTermsNote').value='Bombeo';
+ get('tcTermsUnit').value='h';get('tcTermsResourceName').value='Bomba eléctrica';
+ let calls=[];
+ ctx.eliteRequest=async(path,opts)=>{
+  assert.equal(path,'/rest/v1/rpc/tc_save_contract_resource');
+  const body=JSON.parse(opts.body);calls.push(body);
+  assert.equal(body.p_assignment,'assignment');assert.equal(body.p_work,work);
+  assert.deepEqual(body.p_resource,{name:'Bomba eléctrica',unit:'h',kind:'machine'});
+  if(calls.length===1)throw new TypeError('Conexión perdida después de guardar');
+  return {assignment:{...ctx.assignment,id:'resource-assignment',updated_at:'v2',concept_id:'resource',concept_unit:'h',concept_name:'Bomba eléctrica',economic_terms:[body.p_term]},company:{id:'company',user_id:A,name:'Empresa QA',catalog:[{...body.p_resource,id:'resource',active:true}]}};
+ };
+ await saveTerms();assert.equal(calls.length,0);assert.match(get('tcTermsError').textContent,/nombre, tipo y unidad/);
+ get('tcTermsResourceKind').value='machine';await saveTerms();
+ assert.match(get('tcTermsError').textContent,/sin confirmar/);
+ get('tcTermsPrice').value='90';await saveTerms();assert.equal(calls.length,1);
+ get('tcTermsPrice').value='85.025';await saveTerms();
+ assert.equal(calls.length,2);assert.equal(calls[0].p_term.id,calls[1].p_term.id);
+ assert.equal(run("CONTRACTORS[0].catalog[0].name"),'Bomba eléctrica');
+ assert.equal(run("WORK_CONTRACTORS.find(row=>row.id==='assignment').economic_terms"),null);
+ assert.equal(run("WORK_CONTRACTORS.find(row=>row.id==='resource-assignment').economic_terms[0].price"),85.025);
  console.log('PASS: terms verify returned keys independent of JSONB ordering, reject old forms and concurrent revisions, and ignore late cross-account responses.');
 })().catch(e=>{console.error(e);process.exit(1)});

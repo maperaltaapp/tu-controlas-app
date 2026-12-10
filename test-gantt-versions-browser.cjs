@@ -1175,7 +1175,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#daNote1','Conservar nota de la actividad sustituida');
   await page.fill('#daPercent1','0');
   await page.fill('#daWorkers1','3');
+  assert.equal(await page.locator('#daMachines1').count(),0,'The individual report must not render a generic machine count');
   await page.selectOption('#daCompany1',companyId);
+  assert.equal(await page.locator('#daWorkers1').count(),0,'A company catalogue replaces the generic worker count');
   await page.selectOption('#daConcept1',{label:'Bomba estacionaria QA · h'});
   await page.fill('#daQuantity1','1.25');
   await dailyPicker.getByText('Elegir otra actividad',{exact:true}).click();
@@ -1681,6 +1683,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#daNote0','');
   await page.fill('#daWorkers0','3');
   await page.getByRole('button',{name:'Repetir en otros días'}).click();
+  assert.equal(await page.locator('[data-batch-field=machines]').count(),0,'The multi-day editor must not render a generic machine count');
   await page.locator('[data-batch-date-button][aria-pressed=false]').first().click();
   const progressByDay=page.locator('[data-batch-field=progress_pct]');
   assert.equal(await progressByDay.count(),2);
@@ -1722,8 +1725,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(new Set(lot.map(row=>row.batch_id)).size,1);
   assert(lot[0].batch_id);
   assert.deepEqual(lot.map(row=>row.activities[0].progress_pct).sort((a,b)=>a-b),[15,30]);
-  assert(lot.every(row=>row.activities[0].workers===3));
   const withMachine=lot.find(row=>row.activities[0].progress_pct===15);
+  assert.equal(withMachine.activities[0].workers,0,'A confirmed resource does not copy the hidden worker count.');
+  assert.equal(lot.find(row=>row.id!==withMachine.id).activities[0].workers,3,'Manual worker count remains for the day without a company resource.');
   assert.equal(withMachine.activities[0].contractor_id,companyId);
   assert.equal(withMachine.activities[0].concept_name,'Bomba estacionaria QA');
   assert.equal(withMachine.activities[0].actual_quantity,2.5);
@@ -1739,11 +1743,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('button',{name:'Editar jornadas del lote',exact:true}).click();
   await page.locator('[data-batch-date-button][aria-pressed=false]').click();
   const workersByDay=page.locator('[data-batch-field=workers]');
-  assert.equal(await workersByDay.count(),2);
-  await workersByDay.first().fill('4');
-  await workersByDay.last().fill('5');
+  assert.equal(await workersByDay.count(),1);
   await batchCompany.first().selectOption(anotherCompany.id);
   assert.equal(await page.locator('[data-batch-field=actual_quantity]').count(),0,'Changing the company clears only the incompatible resource and quantity');
+  assert.equal(await workersByDay.count(),2,'Manual workers become available for the company without catalogue resources.');
+  await workersByDay.first().fill('4');
+  await workersByDay.last().fill('5');
   assert.equal(await workersByDay.first().inputValue(),'4');
   assert.equal(await workersByDay.last().inputValue(),'5');
 
@@ -1757,7 +1762,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await saveBatchEdit.click();
   await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
   const beforeRetry=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
-  assert(beforeRetry.every(row=>row.activities[0].workers===3));
+  assert.equal(beforeRetry.find(row=>row.id===withMachine.id).activities[0].workers,0);
+  assert.equal(beforeRetry.find(row=>row.id!==withMachine.id).activities[0].workers,3);
   assert.equal(await workersByDay.first().inputValue(),'4');
   await saveBatchEdit.click();
   await page.waitForFunction(()=>!document.querySelector('#dailyBatchSave').disabled);
@@ -2164,15 +2170,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await termButton().waitFor();
   console.log('PASS contract terms retry: fresh exact assignment and owner/work scope, history if retired, no stale editor or write.');
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
-  await page.fill('#tcTermsPrice','40.125');
-  await page.fill('#tcTermsDate','2026-11-01');
-  await page.fill('#tcTermsReference','Contrato QA');
-  await page.fill('#tcTermsNote','Condiciones originales');
+  await page.getByText('Importar contrato',{exact:true}).click();
+  await page.locator('#tcTermsImportFile').setInputFiles({name:'contrato-qa.csv',mimeType:'text/csv',buffer:Buffer.from(
+   'Empresa;Recurso;Modalidad;Unidad;Importe;Vigente desde;Referencia;Alcance\nAridos QA;Bomba estacionaria QA;Tarifa por unidad;h;40,125;01/11/2026;Contrato QA;Condiciones originales'
+  )});
+  await page.getByRole('button',{name:'Aplicar a la revisión'}).waitFor();
+  assert.equal(await page.locator('#tcTermsPrice').inputValue(),'');
+  await page.getByRole('button',{name:'Aplicar a la revisión'}).click();
+  assert.equal(await page.locator('#tcTermsPrice').inputValue(),'40.125');
+  assert.equal(await page.locator('#tcTermsDate').inputValue(),'2026-11-01');
+  assert.equal((await storedAssignment()).economic_terms??null,null,'Applying the import only fills the review; no tariff is saved.');
   await page.locator('#tcTermsSave').click();
   await page.getByText('Revisiones (1)',{exact:true}).waitFor();
   assert.equal(await page.locator('#tcTermsForm').isVisible(),false);
   assert.equal(await page.locator('[data-terms-rate=current] time').getAttribute('datetime'),'2026-11-01');
-  await page.locator('#tcTermsEditor summary').click();
+  await page.getByText('Nueva revisión',{exact:true}).click();
   await page.selectOption('#tcTermsMode','fixed');
   await page.fill('#tcTermsPrice','1000');
   await page.fill('#tcTermsDate','2026-12-01');
@@ -2194,7 +2206,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(termRows[0].economic_terms[1].mode,'fixed');
   // Price actual quantities on a work without Gantt, using a dated unit revision.
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
-  await page.locator('#tcTermsEditor summary').click();
+  await page.getByText('Nueva revisión',{exact:true}).click();
   await page.fill('#tcTermsPrice','40.125');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Tarifa para partes QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (3)',{exact:true}).waitFor();
   const plannedCostCard=page.locator('[data-terms-planned]');
   const plannedFixture=await storedAssignment();
@@ -3072,7 +3084,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
   await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
-  await page.locator('#tcTermsEditor summary').click();
+  await page.getByText('Nueva revisión',{exact:true}).click();
   await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','1000');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Contrato cerrado aprobado QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (4)',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
@@ -3640,10 +3652,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(allFour.find(row=>row.report_date===occupiedDay),beforeFour);
   const dayFacts=rows=>rows.map(({activities:[a]})=>[a.progress_pct,a.workers,a.observations,a.contractor_id??null,a.concept_unit??null,a.actual_quantity??null]);
   assert.deepEqual(dayFacts(savedFour),[
-   [10,1,'Jornada 1',companyId,'h',2.5],
+   [10,0,'Jornada 1',companyId,'h',2.5],
    [20,2,'Jornada 2',anotherCompany.id,null,null],
    [30,3,'Jornada 3',null,null,null],
-   [40,4,'Jornada 4',companyId,'h',1.25],
+   [40,0,'Jornada 4',companyId,'h',1.25],
   ]);
   const historyPart=id=>page.locator('[data-report-id="'+id+'"]');
   const mondayNotes=historyPart(savedFour[0].id).locator('.tc-report-observations');

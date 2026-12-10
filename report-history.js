@@ -51,6 +51,7 @@ function historicalResources(report,company){
  return items;
 }
 const durationLabel=({duration,unit})=>String(duration).replace('.',',')+' '+unit;
+const hasRecordedResource=activity=>!!(activity.concept_id||activity.concept_name||activity.concept_unit);
 function reportsCsv(rows,works,company=''){
  const byWork=new Map(works.map(work=>[work.id,work.name]));
  const table=[['Fecha','Obra','Actividad','Empresa ejecutora','Avance acumulado (%)','Operarios de la actividad','Máquinas de la actividad','Recurso utilizado','Cantidad real','Unidad','Observaciones','Notas generales del parte']];
@@ -63,7 +64,7 @@ function reportsCsv(rows,works,company=''){
   if(!company&&!activities.length&&(!historical.length||reportNotes||oldProgress!==''))
    table.push([...base,'','',oldProgress,'','','','','','',reportNotes]);
   for(const activity of activities){
-   table.push([...base,activity.activity_name,activity.contractor_name,activity.progress_pct,activity.workers,activity.machines,activity.concept_name,activity.actual_quantity,activity.concept_unit,activity.observations,reportNotes]);
+   table.push([...base,activity.activity_name,activity.contractor_name,activity.progress_pct,hasRecordedResource(activity)?'':activity.workers,'',activity.concept_name,activity.actual_quantity,activity.concept_unit,activity.observations,reportNotes]);
   }
   // Keep the original grouping and duration; do not turn it into an activity, usage sum or contractor valuation.
   for(const item of historical)
@@ -106,8 +107,8 @@ function reportResources(report,company=''){
    const jornal=jornalUnit(a.concept_unit),name=jornal?conciseLaborName(a.concept_name):a.concept_name;
    parts.push(resourceNumber.format(a.actual_quantity)+' '+(jornal?jornalLabel(a.actual_quantity):a.concept_unit)+(name?' · '+name:''));
   }
-  if(Number.isFinite(a.workers)&&a.workers>0)parts.push(resourceNumber.format(a.workers)+' '+(a.workers===1?'operario':'operarios'));
-  if(Number.isFinite(a.machines)&&a.machines>0)parts.push(resourceNumber.format(a.machines)+' '+(a.machines===1?'máquina':'máquinas'));
+  if(!hasRecordedResource(a)&&Number.isFinite(a.workers)&&a.workers>0)
+   parts.push(resourceNumber.format(a.workers)+' '+(a.workers===1?'operario':'operarios'));
   return {activity:a.activity_name||'',text:parts.join(' · ')};
  }).filter(row=>row.text);
  return current.concat(historicalResources(report,company).map(item=>{
