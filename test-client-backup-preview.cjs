@@ -93,6 +93,37 @@ const asFile=text=>({size:Buffer.byteLength(text),text:async()=>text});
  let authorized=true;
  await assert.rejects(P.buildWorkCopy({...opts,file:{text:async()=>{authorized=false;return sample.json}},guard:()=>{if(!authorized)throw Error('Sesión cambiada')}}),/Sesión cambiada/);
  await assert.rejects(V4.verify(JSON.parse(single.json),A),/incompatible/);
+ const linked='77777777-7777-4777-8777-777777777777',unrelated='88888888-8888-4888-8888-888888888888';
+ const stamp='2026-12-01T10:00:00.123456Z';
+ const workTables={...v4Tables,
+  elite_contractors:[{id:linked,user_id:A,updated_at:stamp},{id:unrelated,user_id:A,updated_at:stamp}],
+  elite_work_contractors:[{id:'one-link',work_id:work,user_id:A,contractor_id:linked},
+   {id:'unrelated-link',work_id:otherWork,user_id:A,contractor_id:unrelated}],
+  elite_holiday_calendars:[{user_id:A,revision:7,updated_at:stamp}]};
+ const own=await V4.build({userId:A,read:async()=>({owner_id:A,exported_at:'2026-12-01T10:00:00Z',tables:workTables,
+  counts:Object.fromEntries(Object.entries(workTables).map(([name,rows])=>[name,rows.length]))})});
+ const workReadOpts={...opts,file:asFile(own.json),expectedHash:own.snapshot.integrity.sha256};
+ const seen=[];
+ const readCurrent=async(table,query)=>{
+  seen.push([table,query]);
+  if(table==='elite_contractors')return [{id:linked,user_id:A,updated_at:'2026-12-01 10:00:00.123456+00'}];
+  if(table==='elite_holiday_calendars')return [{user_id:A,revision:7,updated_at:stamp}];
+  return [];
+ };
+ assert.deepEqual(await P.checkWorkRecovery({...workReadOpts,read:readCurrent}),{workId:work,state:'basic-check',restoreEnabled:false});
+ assert.equal(seen.length,3);assert(seen.every(([,query])=>query.includes('user_id=eq.'+A)));
+ assert(seen.some(([,query])=>query.includes('id=in.('+linked+')')));
+ assert(!JSON.stringify(seen).includes(unrelated)&&!JSON.stringify(seen).includes(otherWork));
+ assert.equal((await P.checkWorkRecovery({...workReadOpts,read:async(t,q)=>t==='elite_contractors'?
+  [{id:linked,user_id:A,updated_at:'2026-12-01T10:00:00.123457Z'}]:readCurrent(t,q)})).state,'unverified');
+ let reads=0;
+ assert.equal((await P.checkWorkRecovery({...workReadOpts,read:async()=>{reads++;return [{id:work,user_id:A}]}})).state,'exists');
+ assert.equal(reads,1);
+ await assert.rejects(P.checkWorkRecovery({...workReadOpts,expectedHash:'new-preview',read:async()=>{throw Error('must not read')}}),/verificar la copia/);
+ await assert.rejects(P.checkWorkRecovery({...workReadOpts,read:async()=>[{id:otherWork,user_id:A}]}),/verificar el destino/);
+ let stillCurrent=true;
+ await assert.rejects(P.checkWorkRecovery({...workReadOpts,read:async()=>{stillCurrent=false;return [];},
+  guard:()=>{if(!stillCurrent)throw Error('Cambió la selección')}}),/Cambió la selección/);
  const companyId='company-1';
  const companyRows={elite_contractors:[{id:companyId,user_id:A}],elite_incidents:[{id:'incident-company',contractor_id:companyId,work_id:null,user_id:A}]};
  const companyCopy=await E.build({userId:A,read:async table=>companyRows[table]||[]});

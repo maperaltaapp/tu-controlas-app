@@ -357,6 +357,48 @@ function progressCompanies(row,assignments){
  return [...names].join(' · ');
 }
 function progressAlive(s,epoch,work){return state===s&&sessionEpoch===epoch&&G2.work===work&&mode==='gantts'&&s.progressMode&&isUpdated();}
+function progressAssignmentIndex(records,work){
+ const result=new Map();
+ for(const record of records)if(record.work_id===work&&record.activity_id&&!record.unlinked_at){
+  if(!result.has(record.activity_id))result.set(record.activity_id,[]);
+  result.get(record.activity_id).push(record);
+ }
+ return result;
+}
+function showProgressAssignmentStatus(s){
+ const notice=$('gvAssignmentStatus');if(!notice)return;
+ notice.replaceChildren();
+ if(s.assignmentReading)notice.textContent='Comprobando asignaciones…';
+ else if(s.assignmentReadFailed){
+  notice.append('No se pudieron comprobar las asignaciones. ');
+  const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar asignaciones';
+  retry.onclick=()=>void refreshProgressAssignments(s);notice.append(retry);
+ }
+}
+async function refreshProgressAssignments(s){
+ const work=G2.work,epoch=sessionEpoch,owner=uid();
+ if(!owner||!progressAlive(s,epoch,work))return;
+ const request={};s.assignmentReading=request;s.assignmentReadFailed=false;showProgressAssignmentStatus(s);
+ const previous=WORK_CONTRACTORS.filter(row=>row.work_id===work);
+ const current=()=>progressAlive(s,epoch,work)&&uid()===owner&&s.assignmentReading===request;
+ try{
+  const rows=await readActiveAssignments('work_id=eq.'+encodeURIComponent(work)+'&order=created_at.asc,id.asc');
+  if(!current())return;
+  if(rows.some(row=>row.work_id!==work||row.user_id!==owner||row.unlinked_at))throw Error('Asignaciones no verificadas.');
+  const cached=WORK_CONTRACTORS.filter(row=>row.work_id===work);
+  if(cached.length!==previous.length||cached.some((row,i)=>row!==previous[i]))return;
+  WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat(rows);
+  const assigned=progressAssignmentIndex(rows,work),phases=new Map(planOf(work).phases.map(row=>[row.id,row]));
+  // Update only company cells so a delayed result cannot interrupt a progress edit.
+  $('gvProgressList')?.querySelectorAll('[data-gv-resources]').forEach(button=>{
+   const row=phases.get(button.dataset.gvResources);if(!row)return;
+   const names=progressCompanies(row,assigned.get(row.id));
+   button.textContent=names||'Sin subcontrata';
+   button.setAttribute('aria-label','Recursos de '+row.name+(names?': '+names:''));
+  });
+ }catch{if(current())s.assignmentReadFailed=true;}
+ finally{if(current()){s.assignmentReading=null;showProgressAssignmentStatus(s);}}
+}
 async function saveProgressEdit(retry=false){
  const s=context(),edit=s.progressEdit,work=G2.work,epoch=sessionEpoch;
  if(!edit||G2.busy||edit.saving||edit.refreshing||edit.failed&&!retry||!progressAlive(s,epoch,work))return false;
@@ -397,7 +439,7 @@ async function toggleProgress(){
  const s=context();if(G2.busy)return;
  if(s.progressMode){
   if(s.progressEdit&&!await saveProgressEdit())return;
-  s.progressMode=false;
+  s.progressMode=false;s.assignmentReading=null;s.assignmentReadFailed=false;
   const previous=s.progressReturn;s.progressReturn=null;
   if(previous){s.kind=previous.kind;s.selected=previous.selected;G2.selected=previous.activity;if(previous.kind!=='updated'){s.undo=previous.undo;s.redo=previous.redo;s.revision=previous.revision;}}
   gRender();
@@ -409,6 +451,7 @@ async function toggleProgress(){
  s.progressReturn={kind:s.kind,selected:s.selected,activity:G2.selected,left:board?.scrollLeft||0,top:board?.scrollTop||0,undo:s.undo,redo:s.redo,revision:s.revision};
  if(s.kind!=='updated'){s.undo=[];s.redo=[];s.revision=planOf(G2.work).revision;}
  s.kind='updated';s.selected=null;s.progressMode=true;G2.selected=null;gRender();
+ void refreshProgressAssignments(s);
 }
 const renderPlanningAndExecution=gRender;
 gRender=function(){
@@ -427,7 +470,8 @@ gRender=function(){
  document.querySelector('.g-footer')?.setAttribute('hidden','');
  $('gSelection')?.setAttribute('hidden','');
  const fieldset=document.querySelector('.g-editable');if(!fieldset)return;
- const work=G2.work,epoch=sessionEpoch,rows=planOf(work).phases||[],nums=M.numbers(rows),assigned=new Map();
+ const work=G2.work,epoch=sessionEpoch,rows=planOf(work).phases||[],nums=M.numbers(rows),assigned=progressAssignmentIndex(WORK_CONTRACTORS,work);
+ const notice=document.createElement('div');notice.className='small';notice.id='gvAssignmentStatus';notice.setAttribute('role','status');fieldset.before(notice);showProgressAssignmentStatus(s);
  if(edit?.failed){
   const actions=document.createElement('div'),label=document.createElement('span'),notice=document.createElement('span'),retry=document.createElement('button'),discard=document.createElement('button');
   label.textContent='Avance sin confirmar: '+edit.value+' %';
@@ -438,10 +482,6 @@ gRender=function(){
   retry.onclick=()=>saveProgressEdit(true);discard.onclick=()=>discardProgressEdit(s,epoch,work);
   notice.setAttribute('role','status');notice.className='small';notice.textContent=edit.refreshing?'Cargando avance guardado…':G2.error?G2.message:'';
   actions.append(label,' ',retry,' ',discard,' ',notice);fieldset.before(actions);
- }
- for(const record of WORK_CONTRACTORS)if(record.work_id===work&&record.activity_id&&!record.unlinked_at){
-  if(!assigned.has(record.activity_id))assigned.set(record.activity_id,[]);
-  assigned.get(record.activity_id).push(record);
  }
  fieldset.innerHTML='<div id="gvProgressList" class="gv-progress-list"><table><thead><tr><th>Actividad · Avance</th><th>Subcontrata</th></tr></thead><tbody>'+rows.map(row=>{
   const progress=gProgress(row),group=TCGantt.isGroup(rows,row),active=s.progressEdit?.id===row.id,value=active?s.progressEdit.value:progress;

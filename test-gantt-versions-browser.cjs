@@ -1099,6 +1099,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),activityPlan);
   await page.click('#gvProgressSwitch');
   assert.equal(await page.locator('.g-grid-row [data-gv-resources]').count(),0);
+  // An assignment saved in another session can be absent from an old local cache.
+  await page.evaluate(({work,activity,company})=>{
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>!(row.work_id===work&&row.activity_id===activity&&row.contractor_id===company));
+  },{work:linkedResource.work_id,activity:selectedActivity,company:anotherCompany.id});
+  let releaseAssignmentRead,assignmentReads=0;
+  const assignmentGate=new Promise(resolve=>{releaseAssignmentRead=resolve});
+  const assignmentRead=async route=>{
+   if(++assignmentReads===1)return route.fulfill({status:503,json:{message:'Sin conexión QA'}});
+   await assignmentGate;return route.fallback();
+  };
+  await page.route(activeResourceReads,assignmentRead);
+  try{
+   await page.click('#gvProgressSwitch');
+   const retry=page.getByRole('button',{name:'Reintentar asignaciones',exact:true});
+   await retry.waitFor({timeout:3000});
+   assert(!(await companyCell.innerText()).includes(anotherCompany.name));
+   await retry.click();
+   await page.locator('[data-gv-activate="'+selectedActivity+'"]').click();
+   const slider=page.locator('[data-gv-progress="'+selectedActivity+'"]');
+   await slider.evaluate(el=>el.dataset.qaOriginal='yes');
+   releaseAssignmentRead();
+   await page.waitForFunction(({id,name})=>document.querySelector('[data-gv-resources="'+id+'"]')?.textContent.includes(name),{id:selectedActivity,name:anotherCompany.name});
+   assert.equal(await slider.getAttribute('data-qa-original'),'yes','Updating companies must not recreate the active range input');
+   assert.equal(assignmentReads,2);
+   await slider.press('Escape');
+   await page.click('#gvProgressSwitch');
+  }finally{releaseAssignmentRead();await page.unroute(activeResourceReads,assignmentRead)}
+  console.log('PASS Avances y Subcontratas: refresh linked companies after a failed read without replacing the open progress slider.');
 
   // Directory rename propagates once; views must keep the new name and revision
   // without waiting for a full reload or editing the assignment again.
@@ -4088,7 +4116,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    backupPage.on('request',duringVerification);
    await choose('Verificar copia');await status('Huella SHA-256 correcta');
    const scope=backupPage.getByRole('combobox',{name:'Ver obra en la copia'});
-   const preview=backupPage.locator('#tcBackupWorks [role=status]');
+   const preview=backupPage.locator('#tcBackupWorks [role=status]').first();
    await scope.selectOption({label:'Cimentación de prueba âé'});
    assert.equal(await preview.innerText(),'Partes: 1. No se ha restaurado ningún dato.');
    const individual=backupPage.waitForEvent('download');
@@ -4106,6 +4134,40 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(recoveryRequests,0,'Checking one work cannot restore');
    backupPage.off('request',duringVerification);
    assert.deepEqual(verificationRequests,[],'Verifying and viewing a work never sends the file or reads Supabase');
+   const checkOne=backupPage.getByRole('button',{name:'Comprobar recuperación',exact:true});
+   const resultOne=backupPage.locator('#tcBackupWorks [role=status]').last();
+   const W1=backupFixture.tables.elite_works[0].id,W2=backupFixture.tables.elite_works[1].id;
+   const scopedQueries=[];
+   const scopedMatch=url=>url.searchParams.get('user_id')==='eq.'+backupFixture.owner_id&&
+    (url.searchParams.get('select')==='id,user_id'||url.searchParams.get('select')==='user_id,revision,updated_at');
+   let releaseR1=null,seenR1=null,delayR1=false,calendarMissing=false;
+   const handleScoped=async route=>{
+    const request=route.request(),url=new URL(request.url()),id=url.searchParams.get('id');
+    scopedQueries.push([request.method(),url.pathname,url.search]);
+    if(url.pathname.endsWith('/elite_holiday_calendars'))return route.fulfill({json:calendarMissing?[{user_id:backupFixture.owner_id,revision:2,updated_at:'2026-12-06T00:00:00Z'}]:[]});
+    if(delayR1&&id==='eq.'+W1){
+     await new Promise(resolve=>{releaseR1=resolve;seenR1?.()});
+    }
+    return route.fulfill({json:id==='eq.'+W2?[{id:W2,user_id:backupFixture.owner_id}]:[]});
+   };
+   await backupPage.route(scopedMatch,handleScoped);
+   try{
+    await checkOne.click();await resultOne.filter({hasText:'La obra ya existe. No se sobrescribirá.'}).waitFor();
+    assert.equal(scopedQueries.length,1,'An existing work stops before reading dependencies');
+    await scope.selectOption({label:backupFixture.tables.elite_works[0].name});await checkOne.click();
+    await resultOne.filter({hasText:'Empresas y calendario comprobados.'}).waitFor();
+    calendarMissing=true;await checkOne.click();await resultOne.filter({hasText:'No se pudieron comprobar todas las dependencias.'}).waitFor();
+    calendarMissing=false;delayR1=true;
+    const r1=new Promise(resolve=>{seenR1=resolve});
+    await checkOne.click();
+    await Promise.race([r1,new Promise((_,reject)=>setTimeout(()=>reject(Error('No se inició la lectura de la obra seleccionada')),5000))]);
+    await scope.selectOption({label:backupFixture.tables.elite_works[1].name});await checkOne.click();
+    await resultOne.filter({hasText:'La obra ya existe. No se sobrescribirá.'}).waitFor();
+    releaseR1();await backupPage.waitForTimeout(100);
+    assert.match(await resultOne.innerText(),/La obra ya existe/);
+    assert(scopedQueries.every(([method])=>method==='GET'));assert.equal(recoveryRequests,0);
+    assert.equal(await backupPage.locator('#tcBackupWorks').getByRole('button',{name:/^Recuperar/}).count(),0);
+   }finally{releaseR1?.();await backupPage.unroute(scopedMatch,handleScoped);}
    await choose('Simular recuperación');await status('Cuenta CON DATOS');
    assert.equal(recoveryReads.size,23);assert.equal(recoveryRequests,0);
    await choose('Recuperar copia');await status('ya contiene datos');
@@ -4121,7 +4183,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(recoveryRequests,1);assert.equal(restorePrompts,2);
   }finally{await backupPage.close();}
   assert.deepEqual(backupErrors,[]);
-  console.log('PASS backup browser: V4 download/share identical bytes, file chooser, verification, nonempty/simulation/cancel without writes, confirmed RPC mock.');
+  console.log('PASS backup browser: V4 download/share, verification, selected-work simulation with stale result ignored, nonempty/cancel without writes, confirmed whole-account RPC mock.');
 
   const historicalPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
   try{
