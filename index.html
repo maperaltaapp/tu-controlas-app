@@ -686,6 +686,14 @@ async function readPortfolioMeasurements(works,cut,owner,guard=()=>true,read=rea
  }
  return measurements;
 }
+function portfolioSearchDate(value){
+ const civil=/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(value);
+ const iso=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
+ if(!civil&&!iso)return null;
+ const year=civil?(civil[3].length===2?'20'+civil[3]:civil[3]):iso[1];
+ const month=(civil?civil[2]:iso[2]).padStart(2,'0'),day=(civil?civil[1]:iso[3]).padStart(2,'0');
+ return year+'-'+month+'-'+day;
+}
 function works(){
  mode='works';selectSection('works');workDetailId=null;$('title').textContent='Panel de Control';
  DATA=nativeBoards(true);
@@ -717,9 +725,15 @@ function works(){
  function searchWorks(words){
   workSearchIndex??=ws.map(w=>{
    const d=workDetails(w);
-   return {work:w,entry:tcSearchIndex(w.name,d.location,d.number,d.address,w.start_date,w.end_date,workDateLabel(w.start_date),workDateLabel(w.end_date),workShortDate(w.start_date),workShortDate(w.end_date))};
+   return {work:w,number:tcSearchNormalize(d.number),entry:tcSearchIndex(w.name,d.location,d.number,d.address,w.start_date,w.end_date,workDateLabel(w.start_date),workDateLabel(w.end_date),workShortDate(w.start_date),workShortDate(w.end_date))};
   });
-  return workSearchIndex.filter(row=>tcSearchIndexMatches(row.entry,words)).map(row=>row.work);
+  const dates=[],text=[];
+  for(const token of words){
+   const date=portfolioSearchDate(token);
+   if(date)dates.push({token,date});else text.push(token);
+  }
+  return workSearchIndex.filter(row=>tcSearchIndexMatches(row.entry,text)&&dates.every(({token,date})=>
+   row.work.start_date===date||row.work.end_date===date||row.number===token)).map(row=>row.work);
  }
  query.value=portfolioQuery;
  query.oninput=()=>{if(!live())return;portfolioQuery=query.value;draw()};draw();
