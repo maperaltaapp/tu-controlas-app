@@ -1857,16 +1857,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   },manualWork);
   await page.locator('#ecEntryToggle').click();
   const completionRoute=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('id')==='eq.'+manualWork;
-  let completionWrites=0;
+  let completionWrites=0,completionReads=0,completionCommitted=false;
   await page.route(completionRoute,async route=>{
+   if(route.request().method()==='GET'&&completionCommitted&&++completionReads===1)return route.abort('failed');
    if(route.request().method()!=='PATCH')return route.continue();
-   const response=await route.fetch();assert(response.ok());completionWrites++;
+   const response=await route.fetch();assert(response.ok());completionWrites++;completionCommitted=true;
    return route.abort('failed');
   });
   await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#ecWorkLifecycle')&&!document.querySelector('#ecWorkLifecycle').disabled);
+  assert.equal(completionReads,1,'First read after the committed write was lost');
   const finishedRow=page.locator('[data-work-state="finished"]').getByRole('button',{name:'Obra de precio manual QA',exact:true});
-  await finishedRow.waitFor({state:'visible'});
-  assert.equal(completionWrites,1,'Finalization survives a lost response without writing twice');
+  await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  await finishedRow.waitFor({state:'visible',timeout:8000});
+  assert.equal(completionWrites,1,'Two interrupted responses must not trigger another write');
+  assert.equal(completionReads,2);
   await page.unroute(completionRoute);
 
   assert.equal(await page.getByRole('button',{name:'Archivo de obras',exact:true}).count(),0);
