@@ -520,11 +520,24 @@ renderFollowEditor=function(){
   if(action)action.onchange=syncPicker;
   add.onclick=()=>{
    const selected=options.find(p=>p.id===activity.value);
-   if(!selected)return;
+   if(!current()||busy||!selected)return;
    collect();
    const replacement=replaceable.find(row=>String(row.index)===action?.value);
-   if(replacement)draft.activities[replacement.index]=newEntry(selected);
-   else draft.activities.push(newEntry(selected));
+   const next=newEntry(selected);
+   if(replacement){
+    const row=draft.activities[replacement.index];
+    if(!row||recovered(row))return;
+    const hasExecution=row.progress_pct!=null||row.workers>0||row.machines>0||!!row.contractor_id||!!row.concept_id||row.actual_quantity!=null;
+    if(hasExecution){
+     if(!confirm('¿Cambiar a «'+selected.name+'» y conservar el avance, el personal y los recursos de esta fila?'))return;
+     if(!current()||busy)return;
+     for(const key of ['progress_pct','workers','machines','contractor_id','contractor_name','concept_id','concept_name','concept_unit','actual_quantity']){
+      if(Object.hasOwn(row,key))next[key]=row[key];else delete next[key];
+     }
+    }
+    next.observations=row.observations;
+    draft.activities[replacement.index]=next;
+   }else draft.activities.push(next);
    renderFollowEditor();
   };
  }

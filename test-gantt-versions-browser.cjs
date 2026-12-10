@@ -676,12 +676,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('.tc-daily-activity').count(),2);
   assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
   const added=await page.locator('.tc-daily-activity h3').nth(1).innerText();
+  await page.fill('#daNote1','Conservar nota de la actividad sustituida');
+  await page.fill('#daPercent1','0');
+  await page.fill('#daWorkers1','3');
+  await page.selectOption('#daCompany1',companyId);
+  await page.selectOption('#daConcept1',{label:'Bomba estacionaria QA · h'});
+  await page.fill('#daQuantity1','1.25');
   await dailyPicker.getByText('Elegir otra actividad',{exact:true}).click();
-  await page.selectOption('#dailyActivity',{index:1});
+  const [,pickedReplacement]=await page.locator('#dailyActivity option').evaluateAll(options=>options.map(option=>[option.value,option.textContent]));
+  await page.selectOption('#dailyActivity',pickedReplacement[0]);
   await page.selectOption('#dailyActivityAction','1');
-  await page.getByRole('button',{name:'Sustituir actividad',exact:true}).click();
-  assert.notEqual(await page.locator('.tc-daily-activity h3').nth(1).innerText(),added);
+  await page.evaluate(()=>{window.qaRealConfirm=window.confirm;window.qaReplaceMessages=[];window.confirm=msg=>{window.qaReplaceMessages.push(msg);return false}});
+  const replaceActivity=page.getByRole('button',{name:'Sustituir actividad',exact:true});
+  const draftFields=()=>page.evaluate(()=>['daNote1','daPercent1','daWorkers1','daCompany1','daConcept1','daQuantity1'].map(id=>document.getElementById(id)?.value));
+  const oldDraftFields=await draftFields();
+  try{
+   await replaceActivity.click();
+   assert.equal(await page.locator('.tc-daily-activity h3').nth(1).innerText(),added,'Cancel preserves the original activity');
+   assert.deepEqual(await draftFields(),oldDraftFields,'Cancel preserves the entire row');
+   const [message]=await page.evaluate(()=>window.qaReplaceMessages);
+   assert(message.includes(pickedReplacement[1]));
+   await page.evaluate(()=>{window.confirm=()=>true});
+   await replaceActivity.click();
+   assert.equal(await page.locator('.tc-daily-activity h3').nth(1).innerText(),pickedReplacement[1]);
+   assert.deepEqual(await draftFields(),oldDraftFields,'Reclassifying the same day keeps the note, measured zero, workers, and resource');
+   assert.equal((await page.evaluate(({work,date})=>readAll('elite_daily_reports','work_id=eq.'+work+'&report_date=eq.'+date),daily)).length,0,'Reclassification does not save the draft');
+  }finally{await page.evaluate(()=>{window.confirm=window.qaRealConfirm;delete window.qaRealConfirm;delete window.qaReplaceMessages})}
   assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
+  console.log('PASS report activity replacement: cancel preserves the original and explicit transfer retains the complete row without saving');
   await page.locator('[data-remove-activity="1"]').click();
   assert.equal(await page.locator('#dailyActivity').isVisible(),false);
   // Same editor and report ID: cut before server receipt, then lose the committed response.
