@@ -2850,7 +2850,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.evaluate(({work,day})=>{void editDailyReport(null,work,day)},{work:slowWork,day:nextDate});
    await page.getByText('No se pudo consultar el parte anterior.',{exact:true}).waitFor({timeout:5500});
    assert(slowReadStarted,'The previous-report lookup did start');
-   assert.equal(await page.getByRole('button',{name:/copiar.*anterior/i}).count(),0,'Do not offer to copy a report that was not loaded');
+   assert.equal(await page.locator('#dailyCopyLast').count(),0,'Do not offer to copy a report that was not loaded');
    await page.click('#dailyManual');
    await page.fill('#daName0','Trabajo nuevo sin copiar');
    await page.fill('#daNote0','La respuesta tardía no sustituye esta nota');
