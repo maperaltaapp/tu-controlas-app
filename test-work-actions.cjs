@@ -61,6 +61,11 @@ async function guardedAssignment(){
    context.eliteRequest=async()=>{throw error};
    await assert.rejects(call(async()=>{throw Error('Must not continue on a mandatory check failure')}),e=>e===error);
   }
+  const retired=Object.assign(Error('Missing public.tc_save_assignment_reviewed'),{status:404,code:'PGRST202'});
+  let fallback=0;context.eliteRequest=async()=>{throw retired};
+  await assert.rejects(context.tcWriteReviewedAssignment(data,{context_v1:token},()=>++fallback),e=>e===retired);
+  assert.equal(fallback,0);
+  assert.equal(await context.tcWriteReviewedAssignment(data,null,()=>++fallback),1);
   let live=true;context.eliteRequest=async()=>{live=false;return token};
   assert.equal((await context.tcReviewedAssignment(data,ok,()=>live)).ok,false);
  }finally{context.eliteRequest=oldRequest}

@@ -1952,13 +1952,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return {before,after};
   },linkedResource.id);
   assert.notEqual(otherBooking.after.updated_at,otherBooking.before.updated_at);
+  const assignmentWriteURL=url=>/\/(elite_work_contractors|rpc\/tc_save_assignment_reviewed)$/.test(url.pathname);
+  const assignmentInput=request=>{const sent=request.postDataJSON();return sent?.record_input??sent;};
   if(process.env.TC_QA_RESERVATION_REVIEW==='1'){
-   const createScope=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+   const createScope=assignmentWriteURL;
+   let unseenFallback=0;
+   await page.route(createScope,async route=>{
+    const incoming=route.request(),pathname=new URL(incoming.url()).pathname;
+    if(incoming.method()!=='POST')return route.continue();
+    if(pathname.endsWith('/rpc/tc_save_assignment_reviewed'))return route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find function public.tc_save_assignment_reviewed in schema cache'}});
+    unseenFallback++;return route.continue();
+   });
+   await page.locator('#controlSave').click();
+   await page.locator('#controlFormError').getByText(/Could not find function/).waitFor();
+   assert.equal(unseenFallback,0,'If rollback removes the write RPC, do not send a legacy write');
+   await page.unroute(createScope);
    let draftRequest,changed=false;
    await page.route(createScope,async route=>{
     const incoming=route.request();
     if(incoming.method()!=='POST'||changed)return route.continue();
-    draftRequest=incoming.postDataJSON();changed=true;
+    draftRequest=assignmentInput(incoming);changed=true;
     assert.match(draftRequest.incident_review.context_v1,/^[a-f0-9]{64}$/);
     await page.evaluate(async ({company})=>{
      await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({contractor_id:company,
@@ -3590,10 +3603,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const valuesBeforeLink=await batchDraftValues();
   assert.equal(await batchLink(companyId).count(),1,'One optional link even when two days use the same company');
   assert.equal(await batchLink(anotherCompany.id).count(),1);
-  const batchLinkRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+  const batchLinkRoute=assignmentWriteURL;
   let linkWrites=0,linkPayload;
   await page.route(batchLinkRoute,async route=>{
-   if(route.request().method()==='POST'){linkWrites++;linkPayload=route.request().postDataJSON()}
+   if(route.request().method()==='POST'){linkWrites++;linkPayload=assignmentInput(route.request())}
    await route.continue();
   });
   try{
@@ -4379,11 +4392,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await contextualPage.selectOption('#daCompany0',item.company);
    const open=()=>contextualPage.locator('#dailyForm [data-link-company]').click();
    const form=contextualPage.locator('#tcGeneralCompanyLink');
-   const linkRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+   const linkRoute=assignmentWriteURL;
    let writes=0,proposed;
    await contextualPage.route(linkRoute,async route=>{
     if(route.request().method()!=='POST')return route.continue();
-    writes++;proposed=route.request().postDataJSON();
+    writes++;proposed=assignmentInput(route.request());
     const response=await route.fetch();assert(response.ok(),await response.text());await route.abort('failed');
    });
    await open();await form.waitFor();
@@ -4519,7 +4532,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const mutations=[];
    await incidentPage.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
     const pathname=new URL(route.request().url()).pathname;
-    if(route.request().method()!=='GET'&&!pathname.endsWith('/rpc/tc_assignment_review_context'))mutations.push({url:pathname,body:route.request().postDataJSON()});
+    if(route.request().method()!=='GET'&&!pathname.endsWith('/rpc/tc_assignment_review_context'))mutations.push({url:pathname,body:assignmentWriteURL(new URL(route.request().url()))?assignmentInput(route.request()):route.request().postDataJSON()});
     await route.continue();
    });
    await link.click();
@@ -4539,7 +4552,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.deepEqual(await snapshot(),draft,'Draft keeps date, status, severity, report, Gantt activity and text');
    assert(await link.isHidden(),'An already linked company cannot be linked again');
    assert.equal(mutations.length,1);
-   assert.equal(mutations[0].url,'/rest/v1/elite_work_contractors');
+   assert.equal(mutations[0].url,process.env.TC_QA_RESERVATION_REVIEW==='1'?'/rest/v1/rpc/tc_save_assignment_reviewed':'/rest/v1/elite_work_contractors');
    assert.equal(mutations[0].body.activity_id,null);
    assert.equal(mutations[0].body.entry_date,null);
    assert(mutations[0].body.incident_review?.fingerprint);

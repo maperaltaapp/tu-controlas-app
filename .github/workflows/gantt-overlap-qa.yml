@@ -40,3 +40,7 @@ jobs:
         env:
           TC_GANTT_OVERLAP_QA: '1'
           CHROME_BIN: /usr/bin/google-chrome
+      - run: npm run test:gantt-versions-browser
+        env:
+          TC_QA_RESERVATION_REVIEW: '1'
+          CHROME_BIN: /usr/bin/google-chrome

@@ -635,6 +635,13 @@ root.tcReviewedAssignment=async function(data,review,current){
  if(latest!==starting)throw Error('La disponibilidad o las incidencias cambiaron. Revisa antes de guardar.');
  return {ok:true,review:{...(shown.review??{}),context_v1:latest}};
 };
+root.tcWriteReviewedAssignment=function(data,review,legacy,expectedUpdatedAt=null){
+ if(!review?.context_v1)return legacy();
+ // Never fall back after reading a supported server context. This includes a rollback
+ // between the final check and the write from an older tab.
+ return eliteRequest('/rest/v1/rpc/tc_save_assignment_reviewed',{method:'POST',
+  body:JSON.stringify({record_input:{...data,incident_review:review},expected_updated_at:expectedUpdatedAt})});
+};
 root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null,panelParent=null}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
@@ -719,7 +726,7 @@ root.tcConfirmGeneralCompanyLink=function(workId,companyId,{guard=()=>true,onRet
   write:async data=>{
    const checked=await root.tcReviewedAssignment(data,review,live);
    if(!checked.ok||!live())return false;
-   const rows=await eliteRequest('/rest/v1/elite_work_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...data,incident_review:checked.review})});
+   const rows=await root.tcWriteReviewedAssignment(data,checked.review,()=>eliteRequest('/rest/v1/elite_work_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...data,incident_review:checked.review})}));
    if(!Array.isArray(rows)||rows.length!==1||!scopeRow(rows[0])||rows[0].unlinked_at)throw Error('No se pudo confirmar la empresa vinculada.');
    return rows;
   }
