@@ -195,13 +195,13 @@ function contractDialog(balances,input,{live,apply}){
 }
 function importDialog(input,{live,allowNew,apply}){
  const library=root.TCEconomicImport;
- const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
+ const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
  const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
- const find=s=>dialog.querySelector(s),status=find('[data-import-status]'),preview=find('[data-import-preview]'),options=find('[data-import-options]'),button=find('[data-import-apply]');
- let tables=[],source=null,mapping=null,header=0,candidates=[],ticket=0;
+ const find=s=>dialog.querySelector(s),status=find('[data-import-status]'),preview=find('[data-import-preview]'),options=find('[data-import-options]'),formulaNotice=find('[data-import-formulas]'),button=find('[data-import-apply]');
+ let tables=[],source=null,formulaRows=[],mapping=null,header=0,candidates=[],ticket=0;
  find('#closeTask').onclick=()=>{if(active())closeTaskDialog()};
  find('[data-sheet-file]').onchange=async event=>{
-  const request=++ticket,file=event.target.files?.[0];tables=[];source=null;preview.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
+  const request=++ticket,file=event.target.files?.[0];tables=[];source=null;preview.innerHTML='';formulaNotice.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
   try{
    if(file.name.toLowerCase().endsWith('.pdf')&&!confirm('Se cargará PDF.js desde cdnjs para leer el PDF en este navegador. El archivo no se sube. ¿Continuar?'))return;
    status.textContent='Leyendo archivo…';
@@ -213,7 +213,7 @@ function importDialog(input,{live,allowNew,apply}){
  };
  function selectTable(index){
   const table=tables[index],fields=find('[data-import-mapping]');
-  source=table?.rows??[];candidates=[];preview.innerHTML='';fields.innerHTML='';button.disabled=true;
+  source=table?.rows??[];formulaRows=table?.formulaRows??[];candidates=[];preview.innerHTML='';formulaNotice.innerHTML='';fields.innerHTML='';button.disabled=true;
   if(!table||table.error){status.textContent=table?.error||'Elige una hoja disponible.';return;}
   header=source.findIndex((row,i)=>i<12&&row.some(cell=>/(partida|descripcion|actividad|concepto)/.test(library.key(cell))));
   fields.innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label><div data-import-columns></div>';
@@ -227,7 +227,7 @@ function importDialog(input,{live,allowNew,apply}){
  function renderMapping(){
   const columns=find('[data-import-columns]');
   if(!Number.isInteger(header)||header< -1||header>=source.length){
-   columns.innerHTML='';preview.innerHTML='';candidates=[];button.disabled=true;status.textContent='Revisa la fila de encabezados.';return;
+   columns.innerHTML='';preview.innerHTML='';formulaNotice.innerHTML='';candidates=[];button.disabled=true;status.textContent='Revisa la fila de encabezados.';return;
   }
   const headerCells=header>=0?source[header]:[];
   const cells=Array.from({length:Math.max(...source.map(row=>row.length),0)},(_,i)=>headerCells[i]||'');
@@ -252,28 +252,35 @@ function importDialog(input,{live,allowNew,apply}){
   buildPreview();
  }
  function buildPreview(){
-  if(!active())return;button.disabled=true;preview.innerHTML='';candidates=[];
+  if(!active())return;button.disabled=true;preview.innerHTML='';formulaNotice.innerHTML='';candidates=[];
   const assigned=model.columns.filter(k=>mapping[k]>=0),indexes=['name',...assigned].map(k=>mapping[k]);
   if(mapping.name<0||!assigned.length){status.textContent='Elige la columna de partida y al menos una columna de costes.';return}
   if(new Set(indexes).size!==indexes.length){status.textContent='Una columna del archivo no puede representar dos datos diferentes.';return}
   if(!Number.isInteger(header)||header< -1||header>=source.length){status.textContent='Revisa la fila de encabezados.';return}
   const names=new Map();for(const row of input.rows){const key=library.key(row.name);names.set(key,names.has(key)?null:row.id)}
   let invalid=0;
-  const sourceNames=new Map(),unnamed=[];
+  const sourceNames=new Map(),unnamed=[],unavailable=[];
   for(let i=header+1;i<source.length;i++){
-   const row=source[i],name=String(row[mapping.name]??'').trim();
-   if(!name){
-    if(assigned.some(k=>String(row[mapping[k]]??'').trim()!==''))unnamed.push(i+1);
-    continue;
-   }
+   const row=source[i],formula=formulaRows[i]??{},formulaName=formula[mapping.name];
+   const name=formulaName?'':String(row[mapping.name]??'').trim();
    const summary=library.summaryRow(name);
    if(summary==='summary')continue;
+   const derived=Object.fromEntries(assigned.filter(k=>formula[mapping[k]]).map(k=>[k,formula[mapping[k]]]));
+   for(const cell of Object.values(derived))if(cell.amount===null)unavailable.push(cell.address||'fila '+(i+1));
+   if(!name){
+    if(assigned.some(k=>derived[k]||String(row[mapping[k]]??'').trim()!==''))unnamed.push(i+1);
+    continue;
+   }
    const values=Object.fromEntries(model.columns.map(k=>[k,mapping[k]<0?null:library.number(row[mapping[k]])]));
    if(assigned.some(k=>String(row[mapping[k]]??'').trim()&&values[k]===null)){invalid++;continue}
    if(assigned.every(k=>values[k]===null))continue;
    const key=library.key(name);
    sourceNames.set(key,(sourceNames.get(key)||0)+1);
-   candidates.push({name,key,values,review:summary==='review',target:''});
+   candidates.push({name,key,values,derived,review:summary==='review',target:''});
+  }
+  if(unavailable.length){
+   status.textContent='Excel no guardó un importe válido para las fórmulas de '+unavailable.slice(0,8).join(', ')+(unavailable.length>8?' y '+(unavailable.length-8)+' más':'')+'. Recalcula y guarda el libro, o exporta los valores a CSV.';
+   return;
   }
   if(unnamed.length){
    status.textContent='Hay importes sin partida en '+(unnamed.length===1?'la fila ':'las filas ')+unnamed.slice(0,8).join(', ')+(unnamed.length>8?' y '+(unnamed.length-8)+' más':'')+'. Completa los nombres en el archivo antes de aplicar.';
@@ -286,8 +293,8 @@ function importDialog(input,{live,allowNew,apply}){
    row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&!row.review&&sourceNames.get(row.key)===1?'__new__':'';
   }
   const optionsForRows=input.rows.map((row,index)=>({id:row.id,label:row.name+(names.get(library.key(row.name))===null?' · fila '+(index+1):'')}));
-  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
-  preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;checkTargets()});checkTargets();
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;const box=find('[data-import-confirm-formulas]');if(box)box.checked=false;checkTargets()});checkTargets();
  }
  function result(){
   const draft=JSON.parse(JSON.stringify(input)),used=new Set();
@@ -303,8 +310,18 @@ function importDialog(input,{live,allowNew,apply}){
   }
   if(draft.rows.length>200)throw Error('La planilla supera las 200 partidas.');return model.validate(draft);
  }
- function checkTargets(){try{result();status.textContent='Vista previa: '+candidates.filter(c=>c.target!=='__skip__').length+' partidas. Los espacios vacíos conservan el valor de la planilla.';button.disabled=false}catch(e){status.textContent=e.message;button.disabled=true}}
- button.onclick=()=>{if(!active()||button.disabled)return;try{const draft=result();apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
+ const needsFormulaCheck=()=>candidates.some(c=>c.target!=='__skip__'&&Object.keys(c.derived).length);
+ function checkTargets(){
+  if(needsFormulaCheck()&&!find('[data-import-confirm-formulas]')){
+   formulaNotice.innerHTML='<p class="small">Los importes marcados «Fórmula» son los últimos que guardó Excel. No se recalculan aquí.</p><label><input type="checkbox" data-import-confirm-formulas> Revisé los importes de las fórmulas</label>';
+   find('[data-import-confirm-formulas]').onchange=checkTargets;
+  }else if(!needsFormulaCheck())formulaNotice.innerHTML='';
+  try{
+   result();status.textContent='Vista previa: '+candidates.filter(c=>c.target!=='__skip__').length+' partidas. Los espacios vacíos conservan el valor de la planilla.';
+   button.disabled=needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked;
+  }catch(e){status.textContent=e.message;button.disabled=true}
+ }
+ button.onclick=()=>{if(!active()||button.disabled||needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)return;try{const draft=result();apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
 }
 root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog};
 })(window);
