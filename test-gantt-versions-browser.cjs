@@ -2799,6 +2799,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await exceptionalNote(dates[2]).inputValue(),'Solo se ejecutó el viernes');
   for(const day of [dates[0],dates[1],dates[3]])await toggleRow(day,1).click();
   assert.equal(await exceptionalNote(dates[2]).inputValue(),'Solo se ejecutó el viernes');
+  await page.locator(`[data-batch-add-manual="${dates[0]}"]`).click({timeout:5000});
+  const mondayExtra=key=>page.locator(`[data-batch-date="${dates[0]}"][data-batch-index="2"][data-batch-field="${key}"]`);
+  assert(await mondayExtra('activity_name').evaluate(el=>document.activeElement===el));
+  assert.equal(await mondayExtra('progress_pct').inputValue(),'');
+  await mondayExtra('activity_name').fill('  Achique imprevisto QA  ');
+  await mondayExtra('observations').fill('Solo el lunes');
+  await mondayExtra('workers').fill('2');
+  assert.equal(await page.locator('[data-batch-field="activity_name"]').count(),1);
   for(const [i,day] of dates.entries()){
    assert.equal(await fourField(day,'progress_pct').inputValue(),'','Do not copy an accumulated measurement to every day');
    await fourField(day,'progress_pct').fill(String((i+1)*10));
@@ -2848,7 +2856,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyBatchForm').waitFor({state:'detached'});
   const allFour=await fourDayReports(),savedFour=allFour.filter(row=>row.batch_id);
   assert.deepEqual(savedFour.map(row=>row.report_date),dates);
-  assert.deepEqual(savedFour.map(row=>row.activities.length),[1,1,2,1]);
+  assert.deepEqual(savedFour.map(row=>row.activities.length),[2,1,2,1]);
+  assert.deepEqual(savedFour[0].activities.slice(1).map(({activity_id,activity_name,observations,workers,progress_pct})=>[activity_id,activity_name,observations,workers,progress_pct]),[[null,'Achique imprevisto QA','Solo el lunes',2,null]]);
   assert.equal(savedFour[2].activities[1].activity_name,'Replanteo puntual QA');
   assert.equal(savedFour[2].activities[1].observations,'Solo se ejecutó el viernes');
   assert.equal(new Set(savedFour.map(row=>row.batch_id)).size,1);
