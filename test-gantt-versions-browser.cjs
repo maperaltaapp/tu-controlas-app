@@ -786,6 +786,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(fullTables.every(row=>row.scope==='eq.'+checklistWork));
   assert.deepEqual(checklistReads.filter(row=>row.fields!=='*').map(row=>row.fields).sort(),['user_id,work_id','user_id,work_id,section']);
   console.log('PASS checklist entry reads full rows only for the selected work and lightweight cross-work template metadata.');
+  let metadataStarted,releaseMetadata,delayMetadata=true,templateReads=0;
+  const waitMetadata=new Promise(resolve=>{metadataStarted=resolve}),metadataGate=new Promise(resolve=>{releaseMetadata=resolve});
+  const metadataRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_checklist_items')&&url.searchParams.get('select')==='user_id,work_id,section';
+  await page.route(metadataRoute,async route=>{
+   templateReads++;
+   if(!delayMetadata)return route.fallback();
+   metadataStarted();await metadataGate;
+   return route.fulfill({status:503,json:{message:'No se pudieron leer plantillas externas QA'}});
+  });
+  const startSheetReads=checklistReads.length;
+  page.on('request',captureChecklist);
+  try{
+   await page.evaluate(()=>{window.qaSheetRefresh=tcSheetRefresh()});
+   await waitMetadata;
+   await page.locator('#sheetAddRow').waitFor({timeout:1800});
+   for(const type of ['prep','execution','providers','prep','providers']){
+    await page.selectOption('#tcTemplateSelect',type);
+    assert.equal(await page.locator('#sheetWork').inputValue(),checklistWork);
+    await page.locator('#sheetAddRow').waitFor();
+   }
+   assert.equal(templateReads,1);
+   const scoped=checklistReads.slice(startSheetReads).filter(row=>row.fields==='*');
+   assert.equal(scoped.length,3,'Changing types, including providers, must not repeat full reads');
+   assert(scoped.every(row=>row.scope==='eq.'+checklistWork));
+   releaseMetadata();
+   const retryTemplates=page.getByRole('button',{name:'Reintentar plantillas',exact:true});
+   await retryTemplates.waitFor();
+   const tableBody=await page.locator('.tc-sheet-table tbody').elementHandle();
+   delayMetadata=false;
+   await retryTemplates.click();
+   await retryTemplates.waitFor({state:'detached'});
+   assert.equal(await tableBody.evaluate(row=>row.isConnected),true,'Template retry must not replace the table');
+   assert.equal(templateReads,2);
+  }finally{releaseMetadata();await page.unroute(metadataRoute);page.off('request',captureChecklist)}
+  console.log('PASS checklist and providers open with delayed external templates, switch without duplicate work reads, and retry without replacing the table.');
   await page.evaluate(id=>openChecklist('prep',id),checklistWork);
   await page.locator('#sheetAddRow').waitFor();
   const checklistEndpoint=url=>url.pathname.endsWith('/rest/v1/elite_work_checklist_items');
