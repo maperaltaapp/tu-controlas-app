@@ -123,16 +123,19 @@ function workbookSheets(entries,DOM){
    return [node.getAttribute('Id'),target.startsWith('/')?target.slice(1):'xl/'+target];
   }));
   const declared=Array.from(parseSheetXML(workbook,DOM).getElementsByTagName('sheet'),node=>({
-   id:paths.get(node.getAttribute('r:id')),label:node.getAttribute('name')
-  })).filter(sheet=>/^xl\/worksheets\/sheet\d+\.xml$/.test(sheet.id||'')&&entries.has(sheet.id));
-  if(declared.length)return declared;
+   id:paths.get(node.getAttribute('r:id')),label:node.getAttribute('name'),state:node.getAttribute('state')
+  }));
+  const visible=declared.filter(sheet=>(sheet.state==null||sheet.state==='visible')&&/^xl\/worksheets\/sheet\d+\.xml$/.test(sheet.id||'')&&entries.has(sheet.id));
+  // Do not fall back to archive order when the workbook declares hidden calculation sheets.
+  if(!visible.length)throw Error('No se encontraron hojas visibles para importar.');
+  return visible.map(({id,label})=>({id,label}));
  }
  return [...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k))
   .sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).map((id,i)=>({id,label:'Hoja '+(i+1)}));
 }
 async function xlsxRows(buffer,DOM){
  const entries=await zipEntries(buffer);
- const sheet=[...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
+ const sheet=workbookSheets(entries,DOM)[0]?.id;
  return rowsFromSheet(entries,sheet,DOM,{typedNumbers:true,complete:true});
 }
 function rowsFromSheet(entries,sheet,DOM,{skipFormulas=false,typedNumbers=false,complete=false,formulaRows=null}={}){
