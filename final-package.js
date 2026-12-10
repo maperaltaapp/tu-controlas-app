@@ -130,12 +130,48 @@ function templateChoices(){
   })
  ).sort((a,b)=>a.label.localeCompare(b.label,'es'));
 }
-function templateSelector(){
+function templateOptions(){
  const choices=templateChoices();
- return `<select id="tcTemplateSelect" aria-label="Plantilla">
-  <optgroup label="Esta obra">${Object.entries(sections()).map(([id,name])=>`<option value="${id}" ${id===checkSection?'selected':''}>${E(name)}</option>`).join('')}</optgroup>
-  ${choices.length?`<optgroup label="Copiar desde otra obra">${choices.map(x=>`<option value="${E(x.work+'|'+x.section)}">${E(x.label)}</option>`).join('')}</optgroup>`:''}
- </select>`;
+ return `<optgroup label="Esta obra">${Object.entries(sections()).map(([id,name])=>`<option value="${id}" ${id===checkSection?'selected':''}>${E(name)}</option>`).join('')}</optgroup>
+  ${choices.length?`<optgroup label="Copiar desde otra obra">${choices.map(x=>`<option value="${E(x.work+'|'+x.section)}">${E(x.label)}</option>`).join('')}</optgroup>`:''}`;
+}
+function templateSelector(){
+ return '<select id="tcTemplateSelect" aria-label="Plantilla">'+templateOptions()+'</select><span id="tcTemplateStatus" class="small" role="status" hidden></span>';
+}
+function readChecklistTemplates(owner){
+ const scope='user_id=eq.'+encodeURIComponent(owner)+'&order=';
+ let timeout;
+ return Promise.race([
+  Promise.all([
+   readAll('elite_work_checklist_items',scope+'work_id.asc,section.asc,id.asc','user_id,work_id,section'),
+   readActiveAssignments(scope+'work_id.asc,id.asc','user_id,work_id')
+  ]),
+  new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),5000)})
+ ]).then(result=>result&&result.every(rows=>Array.isArray(rows)&&rows.every(row=>row.user_id===owner))?result:null)
+  .catch(()=>null).finally(()=>clearTimeout(timeout));
+}
+function updateTemplateStatus(snapshot,replaceOptions=false){
+ if(!snapshot||checklistSnapshot!==snapshot||!sameOwner(snapshot)||snapshot.work!==checkWorkId||!['checklist','supplierChecklist'].includes(mode))return;
+ const select=$('tcTemplateSelect'),status=$('tcTemplateStatus');
+ if(!select||!status)return;
+ if(replaceOptions)select.innerHTML=templateOptions();
+ status.hidden=snapshot.templateState==='ready';
+ status.textContent=snapshot.templateState==='loading'?'Buscando plantillas de otras obras…':'No se pudieron cargar las plantillas de otras obras. ';
+ if(snapshot.templateState!=='failed')return;
+ const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar plantillas';
+ retry.onclick=()=>{
+  if(checklistSnapshot!==snapshot||!sameOwner(snapshot)||busy||snapshot.templateState!=='failed')return;
+  snapshot.templateState='loading';updateTemplateStatus(snapshot);
+  void settleChecklistTemplates(snapshot,readChecklistTemplates(snapshot.owner));
+ };
+ status.append(retry);
+}
+async function settleChecklistTemplates(snapshot,pending){
+ const result=await pending;
+ if(checklistSnapshot!==snapshot||!sameOwner(snapshot))return;
+ if(result)[snapshot.templates,snapshot.providerWorks]=result;
+ snapshot.templateState=result?'ready':'failed';
+ updateTemplateStatus(snapshot,!!result);
 }
 const templateCopyKey=c=>JSON.stringify([c.owner,c.epoch,c.work]);
 const templateJSON=value=>Array.isArray(value)?value.map(templateJSON):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,templateJSON(value[key])])):value;
@@ -314,23 +350,22 @@ openChecklist=async function(section=checkSection,workId=checkWorkId,supplier=fa
  $('content').innerHTML='<p role="status">Cargando planilla…</p>';
  try{
   const filter='work_id=eq.'+encodeURIComponent(c.work)+'&';
-  const [rows,providers,tasks,templates,providerWorks]=await Promise.all([
+  const templateRead=readChecklistTemplates(owner);
+  const [rows,providers,tasks]=await Promise.all([
    readAll('elite_work_checklist_items',filter+'order=position.asc,created_at.asc,id.asc'),
    readActiveAssignments(filter+'order=created_at.asc,id.asc'),
-   readAll('elite_tasks',filter+'order=position.asc,created_at.asc,id.asc'),
-   readAll('elite_work_checklist_items','order=work_id.asc,section.asc,id.asc','user_id,work_id,section'),
-   readActiveAssignments('order=work_id.asc,id.asc','user_id,work_id')
+   readAll('elite_tasks',filter+'order=position.asc,created_at.asc,id.asc')
   ]);
   if(!live(c)||sequence!==loadSequence)return;
-  if([...rows,...providers,...tasks].some(row=>row.work_id!==c.work||row.user_id!==owner)||
-     [...templates,...providerWorks].some(row=>row.user_id!==owner))throw Error('No se pudieron comprobar los datos de esta obra.');
+  if([...rows,...providers,...tasks].some(row=>row.work_id!==c.work||row.user_id!==owner))throw Error('No se pudieron comprobar los datos de esta obra.');
   const mergeWork=(cache,confirmed)=>cache.filter(row=>row.work_id!==c.work).concat(confirmed);
   const originalOrder=(a,b)=>Number(a.position??Infinity)-Number(b.position??Infinity)||String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.id).localeCompare(String(b.id));
   CHECKLIST_ITEMS=mergeWork(CHECKLIST_ITEMS,rows).sort(originalOrder);
   WORK_CONTRACTORS=mergeWork(WORK_CONTRACTORS,providers);
   OWN_TASKS=mergeWork(OWN_TASKS,tasks).sort(originalOrder);
-  checklistSnapshot={owner,epoch,work:c.work,templates,providerWorks,confirmedAt:Date.now()};
-  renderChecklist();
+  const snapshot={owner,epoch,work:c.work,templates:[],providerWorks:[],templateState:'loading',confirmedAt:Date.now()};
+  checklistSnapshot=snapshot;renderChecklist();
+  void settleChecklistTemplates(snapshot,templateRead);
  }catch(e){
   if(live(c)&&sequence===loadSequence){checklistSnapshot=null;$('content').innerHTML='<p class="err">'+E(e.message)+'</p><button onclick="tcSheetRefresh()">Reintentar</button>'}
  }
@@ -374,7 +409,7 @@ renderChecklist=function(){
  <p class="tc-sheet-save-status" id="sheetSaveStatus" role="status" aria-live="polite"></p>${sheetMatrix(rows,cfg,providers)}
 </section>`;
 
- $('tcTemplateSelect').onchange=e=>applyTemplate(e.target.value);
+ $('tcTemplateSelect').onchange=e=>applyTemplate(e.target.value);updateTemplateStatus(checklistSnapshot);
  $('sheetWork').onchange=e=>{query='';openChecklist(null,e.target.value,supplier)};
  $('sheetSearch').oninput=e=>{const pos=e.target.selectionStart;query=e.target.value;renderChecklist();$('sheetSearch').focus();$('sheetSearch').setSelectionRange(pos,pos)};
  document.querySelectorAll('[data-found-work]').forEach(b=>b.onclick=()=>{query='';openChecklist(null,b.dataset.foundWork,supplier)});document.querySelectorAll('[data-column-menu]').forEach(b=>b.onclick=()=>tcSheetColumn(b.dataset.columnMenu));document.querySelectorAll('[data-sheet-delete]').forEach(b=>b.onclick=()=>removeRow(b.dataset.sheetDelete));$('sheetAddRow').onclick=()=>providers?editWorkContractor():addRow();bindTable(cfg,left,top);

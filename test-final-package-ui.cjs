@@ -228,6 +228,8 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  assert.equal(reads.length,10);assert(requests.slice(-5).filter(row=>row.columns==='*').every(row=>row.query.includes('work_id=eq.'+nextWork)));
  assert(document.querySelector('input[aria-label="Notas · Otra fila QA"]'));
  assert.equal(run(`CHECKLIST_ITEMS.some(r=>r.id==='${item}')`),true,'Changing works does not erase the other cached checklist');
+ // Cross-work template options load independently of the visible table.
+ await new Promise(resolve=>setImmediate(resolve));
  assert(document.querySelector('#tcTemplateSelect option[value="'+id+'|prep"]'));
  await run(`openChecklist('prep','${id}')`);
  run(`NATIVE_WORKS=NATIVE_WORKS.filter(w=>w.id!=='${nextWork}');CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(r=>r.work_id!=='${nextWork}')`);
