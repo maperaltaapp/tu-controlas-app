@@ -156,7 +156,13 @@ function calcMargin(r,k){if(!r)return null;return margin(Number(r.forecast_reven
 // a later edit to the current sale, even if it is backdated to the same cut.
 function worksheetSale(worksheet,versions,contract){
  const meta=worksheet.worksheet_meta,ref=meta.planning,id=ref?.reference_id;
- if(typeof id!=='string'||!id.trim())return {amount:valid(contract)?contract:null,basis:null};
+ if(typeof id!=='string'||!id.trim()){
+  // A worksheet can be committed without a Gantt: its captured selling price
+  // is still authoritative. Only old payloads without the field use the legacy fallback.
+  return Object.hasOwn(meta,'sale_total')
+   ?{amount:explicitAmount(meta.sale_total),basis:'saved'}
+   :{amount:valid(contract)?contract:null,basis:null};
+ }
  const saved=versions.find(v=>v.id===id&&v.kind==='planned'&&v.status==='approved'&&!v.legacy&&
   v.version===ref.reference_version&&String(v.scope??'').trim()===String(ref.reference_scope??'').trim()&&
   Number.isFinite(day(v.approved_date))&&day(v.approved_date)<=day(worksheet.as_of));
@@ -169,7 +175,7 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   const meta=worksheet.worksheet_meta,expectedSale=worksheetSale(worksheet,planningVersions,contract);
   const record=key=>{
    const total=meta.totals?.[key];if(total===null||total===undefined||!valid(Number(total)))return null;
-   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:key==='updated'?expectedSale.amount:valid(contract)?contract:null,
+   return {id:worksheet.id+':'+key,snapshot_type:{offer:'offer',initial:'pm_initial',updated:'forecast'}[key],as_of:worksheet.as_of,created_at:worksheet.created_at,total_cost:Number(total),forecast_revenue:key==='updated'||!meta.planning?.reference_id&&expectedSale.basis==='saved'?expectedSale.amount:valid(contract)?contract:null,
     actual_cost:key==='updated'?meta.actual_cost:null,remaining_cost:key==='updated'?meta.remaining_cost:null,activity_costs:[],cost_includes_indirect:meta.input.includes_indirect?.[key]??null,source_note:null,_worksheet:true,sale_basis:key==='updated'?expectedSale.basis:null};
   };
   // A formal contractual version owns both its sale and offer cost. The

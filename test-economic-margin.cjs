@@ -292,9 +292,19 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  const withSale=sale=>({...worksheet,worksheet_meta:{...worksheet.worksheet_meta,sale_total:sale}});
  assert.equal(show(withSale(null)).currentMargin,null);
  assert.equal(show(withSale(0)).currentSale,0);assert.equal(show(withSale(0)).currentMargin,null);
- assert.equal(show({...worksheet,worksheet_meta:{...worksheet.worksheet_meta,planning:null}}).currentSale,160000);
+ const unplanned={...worksheet,worksheet_meta:{...worksheet.worksheet_meta,planning:null,totals:{offer:110000,initial:112000,updated:115000}}};
+ const unplannedResult=show(unplanned,[],160000);
+ assert.equal(unplannedResult.currentSale,120000);
+ assert.equal(unplannedResult.initial.forecast_revenue,120000);assert.equal(unplannedResult.offer.forecast_revenue,120000);
+ assert.equal(unplannedResult.contract,160000);assert.equal(unplannedResult.currentMargin,locked.currentMargin);
+ for(const price of [null,0]){
+  const historical=show({...unplanned,worksheet_meta:{...unplanned.worksheet_meta,sale_total:price}});
+  assert.equal(historical.currentSale,price);assert.equal(historical.currentMargin,null);assert.equal(historical.finalCost,115000);
+ }
+ const {sale_total:ignored,...legacy}=unplanned.worksheet_meta;
+ assert.equal(show({...unplanned,worksheet_meta:legacy}).currentSale,160000,'Keep the fallback only when the old payload has no captured sale field');
  assert.equal(JSON.stringify(worksheet),initial);
- console.log('PASS: versioned forecast margin uses frozen sale only if the approved planning reference is proven; unversioned fallback unchanged.');
+ console.log('PASS: saved sale stays with the forecast even without Gantt, explicit zero or null is preserved, and version approval still guards a linked sheet.');
 }
 
 {
