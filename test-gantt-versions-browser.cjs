@@ -622,6 +622,62 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(id=>openChecklist('providers',id),checklistWork);
   await page.locator('#sheetAddRow').waitFor();
   console.log('PASS checklist rows: verify committed writes after two lost responses, resend only the same absent ID, and keep normal add afterwards.');
+  await page.evaluate(id=>openChecklist('prep',id),checklistWork);
+  const targetChecklistEdit=page.locator('[data-checklist-row="'+committedChecklistRow+'"]');
+  const checklistDate=targetChecklistEdit.locator('input[type=date]'),checklistCompleted=targetChecklistEdit.locator('input[type=checkbox]');
+  const checkEdit=page.locator('#sheetRetryCell');
+  const relevantChecklistEdit=url=>checklistEndpoint(url)&&url.searchParams.get('id')==='eq.'+committedChecklistRow;
+  let editReadFails=true,editCase='date',editAttempts=[];
+  await page.route(relevantChecklistEdit,async route=>{
+   const request=route.request();
+   if(request.method()==='PATCH'){
+    const data=request.postDataJSON();editAttempts.push(data);
+    assert(request.url().includes('section=eq.prep'));
+    if(editCase==='not-sent'){editCase='retry';return route.fulfill({status:503,json:{message:'Interrumpido antes del guardado QA'}});}
+    if(editCase==='date'){
+     const response=await route.fetch();
+     assert(response.ok()&&(await response.json()).length===1,'The isolated database saved the edit');
+     return route.abort('failed');
+    }
+    if(editCase==='concurrent'){
+     const response=await route.fetch({method:'PATCH',postData:JSON.stringify({notes:'Nota concurrente QA'})});
+     assert(response.ok()&&(await response.json()).length===1);
+     return route.abort('failed');
+    }
+   }
+   if(request.method()==='GET'&&editReadFails)return route.fulfill({status:503,json:{message:'Sin lectura temporal QA'}});
+   return route.continue();
+  });
+  await checklistDate.fill('2026-12-11');await checklistDate.press('Tab');
+  await checkEdit.waitFor({timeout:5000});
+  assert.equal(await checklistDate.inputValue(),'2026-12-11','Date draft survives both interruptions');
+  assert.equal(await checklistDate.getAttribute('aria-invalid'),'true');
+  await page.evaluate(id=>openChecklist('execution',id),checklistWork);
+  await page.evaluate(id=>openChecklist('prep',id),checklistWork);
+  assert.equal(await checklistDate.inputValue(),'2026-12-11','The pending date survives leaving the template');
+  editReadFails=false;await checkEdit.click();await checkEdit.waitFor({state:'detached'});
+  assert.equal(editAttempts.length,1,'A confirmed edited date is never patched again');
+  assert.equal(await checklistDate.inputValue(),'2026-12-11');
+  editCase='not-sent';
+  await checklistCompleted.check();await checkEdit.waitFor({timeout:5000});
+  assert(await checklistCompleted.isChecked());assert.equal(await checklistCompleted.getAttribute('aria-invalid'),'true');
+  assert.match(await targetChecklistEdit.locator('.tc-completion span').innerText(),/Sin confirmar/);
+  await checkEdit.click();await checkEdit.waitFor({state:'detached'});
+  assert.equal(editAttempts.length,3);assert.equal(editAttempts[1].completed_at,editAttempts[2].completed_at,'Reuses the original completion timestamp');
+  assert.match(await targetChecklistEdit.locator('.tc-completion span').innerText(),/^Completado$/);
+  editCase='concurrent';
+  const checklistNote=targetChecklistEdit.locator('input[aria-label^="Notas"]');
+  await checklistNote.fill('Mi borrador QA');await checklistNote.press('Tab');
+  await page.locator('#sheetSaveStatus').filter({hasText:/cambió en otro dispositivo/}).waitFor();
+  assert.equal(await checklistNote.inputValue(),'Mi borrador QA');
+  assert.equal(editAttempts.length,4,'The differing concurrent edit is never overwritten');
+  const storedChecklist=await page.evaluate(async id=>(await readAll('elite_work_checklist_items','id=eq.'+id))[0],committedChecklistRow);
+  assert.equal(storedChecklist.notes,'Nota concurrente QA');assert.equal(storedChecklist.due_date,'2026-12-11');assert.equal(Date.parse(storedChecklist.completed_at),Date.parse(editAttempts[1].completed_at));
+  await page.unroute(relevantChecklistEdit);
+  await page.evaluate(id=>openChecklist('providers',id),checklistWork);
+  await page.locator('#sheetAddRow').waitFor();
+  console.log('PASS checklist edit: date kept through response and read failure, completion retries with one stable timestamp, and concurrent edit preserved.');
+
 
   await page.locator('#sheetAddRow').click();
   assert.equal(await page.locator('#controlRowWork option:checked').innerText(),'Obra de prueba A');
