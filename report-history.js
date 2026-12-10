@@ -96,16 +96,25 @@ function resourceTotals(rows,company=''){
 
 function shortDate(day){return /^\d{4}-\d{2}-\d{2}$/.test(day||'')?day.slice(8,10)+'/'+day.slice(5,7)+'/'+day.slice(2,4):String(day||'');}
 const resourceNumber=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3});
+const jornalUnit=unit=>/^jornal(?:es)?$/i.test(String(unit||'').trim());
+const jornalLabel=count=>count===1?'jornal':'jornales';
+const conciseLaborName=name=>/^mano de obra$/i.test(String(name||'').trim())?'':name;
 function reportResources(report,company=''){
  const current=reportActivities(report,company).map(a=>{
   const parts=[];
-  if(Number.isFinite(a.actual_quantity)&&a.actual_quantity>=0&&a.concept_unit)
-   parts.push(resourceNumber.format(a.actual_quantity)+' '+a.concept_unit+(a.concept_name?' · '+a.concept_name:''));
+  if(Number.isFinite(a.actual_quantity)&&a.actual_quantity>=0&&a.concept_unit){
+   const jornal=jornalUnit(a.concept_unit),name=jornal?conciseLaborName(a.concept_name):a.concept_name;
+   parts.push(resourceNumber.format(a.actual_quantity)+' '+(jornal?jornalLabel(a.actual_quantity):a.concept_unit)+(name?' · '+name:''));
+  }
   if(Number.isFinite(a.workers)&&a.workers>0)parts.push(resourceNumber.format(a.workers)+' '+(a.workers===1?'operario':'operarios'));
   if(Number.isFinite(a.machines)&&a.machines>0)parts.push(resourceNumber.format(a.machines)+' '+(a.machines===1?'máquina':'máquinas'));
   return {activity:a.activity_name||'',text:parts.join(' · ')};
  }).filter(row=>row.text);
  return current.concat(historicalResources(report,company).map(item=>{
+  if(item.kind==='operario'&&item.unit==='día'&&item.duration===1){
+   const name=conciseLaborName(item.name);
+   return {activity:'',text:resourceNumber.format(item.count)+' '+jornalLabel(item.count)+(name?' · '+name:'')+' (registro anterior)'};
+  }
   const label=item.count===1?item.kind:item.kind==='máquina'?'máquinas':'operarios';
   return {activity:'',text:resourceNumber.format(item.count)+' '+label+' × '+durationLabel(item)+' · '+item.name+' (registro anterior)'};
  }));
@@ -117,12 +126,12 @@ function reportTable(rows,works,workId,company){
   const names=[...new Set(activities.map(a=>a.contractor_name).filter(Boolean))].join(', ');
   const note=String(r.notes||'').trim()||String(r.progress_note||'').trim();
   const workDone=activities.map(a=>String(a.activity_name||'').trim());
-  const description=[...new Set([...workDone,note].filter(Boolean))].join(' · ')||'Parte de obra';
+  const description=[...new Set(workDone.filter(Boolean))].join(' · ')||'Parte de obra';
   const summary=[names,description].filter(Boolean).join(' · '),resources=reportResources(r,company);
-  const known=new Set([...workDone,note].filter(Boolean).map(text=>text.replace(/\s+/g,' ')));
+  const known=new Set(workDone.filter(Boolean).map(text=>text.replace(/\s+/g,' ')));
   const notes=[];
-  for(const activity of activities){
-   const text=String(activity.observations??'').trim().replace(/\s+/g,' ');
+  for(const value of [note,...activities.map(activity=>activity.observations)]){
+   const text=String(value??'').trim().replace(/\s+/g,' ');
    if(!text||known.has(text))continue;
    known.add(text);notes.push(text);
   }

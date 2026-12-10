@@ -64,8 +64,14 @@ try{
  if(oldIntl===undefined)delete context.Intl;else context.Intl=oldIntl;
 }
 const perActivity=JSON.parse(JSON.stringify(context.TCReportHistory.resources(resourceInput)));
-assert.deepEqual(perActivity,[{activity:'Montaje',text:'2,5 h · Bomba · 2 operarios · 1 máquina'},{activity:'Ferralla',text:'0 jornal · Oficial · 2 operarios'}]);
+assert.deepEqual(perActivity,[{activity:'Montaje',text:'2,5 h · Bomba · 2 operarios · 1 máquina'},{activity:'Ferralla',text:'0 jornales · Oficial · 2 operarios'}]);
 assert.equal(JSON.stringify(resourceInput),resourceBefore);
+const jornalFixtures={activities:[
+ {activity_name:'Apoyo',actual_quantity:1,concept_unit:'jornales',concept_name:'Mano de obra'},
+ {activity_name:'Acabado',actual_quantity:3,concept_unit:'jornal',concept_name:'Pintor'},
+ {activity_name:'Guía',actual_quantity:2,concept_unit:'h',concept_name:'Mano de obra'}
+]};
+assert.deepEqual(Array.from(resources(jornalFixtures),r=>r.text),['1 jornal','3 jornales · Pintor','2 h · Mano de obra']);
 assert(!perActivity.some(row=>row.text.includes('4 operarios')));
 
 const legacy={work_id:'a',format_version:1,report_date:'2026-11-18',progress_pct:0,notes:'Parte original',
@@ -108,7 +114,7 @@ const queries=reads.length;
 await change('reportTo','2026-11-17');
 assert.equal(reads.length,queries);assert.match(node('followError').textContent,/fecha Desde/);assert(node('reportExportCsv').hidden);
 await change('reportDateKind','all');
-node('reportCompany').onchange({target:{value:'b-id'}});assert(node('reportResults').innerHTML.includes('Hormigón · Archivada'));assert(!node('reportResults').innerHTML.includes('Intermedia'));
+node('reportCompany').onchange({target:{value:'b-id'}});assert.match(node('reportResults').innerHTML,/Hormigón[^<]*<\/span><small class="tc-report-observations">Archivada/);assert(!node('reportResults').innerHTML.includes('Intermedia'));
 // The search and the displayed/exported activities honor the same company scope.
 records[1].activities[0].activity_name='Extendido';
 records[1].activities[0].observations='Compactación verificada';

@@ -3375,7 +3375,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await historicalPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
    const historical=await historicalPage.evaluate(async()=>{
     const work=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA'),id=crypto.randomUUID();
-    await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id,work_id:work.id,report_date:'2020-04-20',notes:'Cimentación antigua QA',progress_pct:0,labor:[{name:'Ferrallistas anteriores QA',quantity:2,duration:7.5,unit:'hour',admin:false}],machines:[{name:'Grúa oruga anterior QA',quantity:1,duration:1,unit:'day'}],incidents:[]})});
+    await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id,work_id:work.id,report_date:'2020-04-20',notes:'Cimentación antigua QA. '+'Detalle de registro anterior y referencia https://example.invalid/archivo-antiguo '.repeat(5)+' FINAL-QA',progress_pct:0,labor:[{name:'Ferrallistas anteriores QA',quantity:2,duration:7.5,unit:'hour',admin:false},{name:'Mano de obra',quantity:3,duration:1,unit:'day',admin:false}],machines:[{name:'Grúa oruga anterior QA',quantity:1,duration:1,unit:'day'}],incidents:[]})});
     return (await readAll('elite_daily_reports','id=eq.'+id))[0];
    });
    assert.equal(historical.format_version,1);
@@ -3383,16 +3383,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await historicalPage.locator('#reportSearch').fill('grua oruga anterior');
    const row=historicalPage.locator('[data-report-id="'+historical.id+'"]');
    await row.waitFor();
+   const note=row.locator('.tc-report-observations');
+   await note.waitFor({timeout:5000});
+   assert.equal(await note.textContent(),historical.notes.replace(/\s+/g,' '));
+   assert(await note.evaluate(el=>el.clientHeight<el.scrollHeight),'Long notes fit in the two-line preview');
+   await row.click();
+   await historicalPage.locator('.tc-daily-legacy summary').click();
+   assert.match(await historicalPage.locator('.tc-daily-legacy').innerText(),/FINAL-QA/);
+   await historicalPage.locator('#closeTask').click();
    const text=await row.locator('.tc-report-resources').innerText();
    assert(text.includes('2 operarios × 7,5 h · Ferrallistas anteriores QA (registro anterior)'));
    assert(text.includes('1 máquina × 1 día · Grúa oruga anterior QA (registro anterior)'));
+   assert(text.includes('3 jornales (registro anterior)'));
+   assert(!text.includes('Mano de obra'));
    const file=historicalPage.waitForEvent('download');
    await historicalPage.getByRole('button',{name:'Descargar CSV',exact:true}).click();
    const csv=fs.readFileSync(await (await file).path(),'utf8');
    assert(csv.includes('"Ferrallistas anteriores QA";"2";"operario";"Registro anterior · 7,5 h por operario"'));
    assert(csv.includes('"Grúa oruga anterior QA";"1";"máquina";"Registro anterior · 1 día por máquina"'));
    assert(csv.includes('Cimentación antigua QA'));
-   assert.equal(csv.trim().split('\r\n').length,4,'General row and separate resource rows');
+   assert.equal(csv.trim().split('\r\n').length,5,'General row and separate resource rows');
    assert.deepEqual(await historicalPage.evaluate(async id=>(await readAll('elite_daily_reports','id=eq.'+id))[0],historical.id),historical);
    console.log('PASS previous-format reports: legacy labor, equipment, units and duration visible and exported, unchanged in PostgreSQL.');
    await historicalPage.evaluate(async work=>{
