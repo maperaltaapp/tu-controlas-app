@@ -207,6 +207,41 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(confirmed[0][0],quick.target);
   assert.notEqual(confirmed[1][0],quick.next);
   assert(confirmed.every(row=>row[1]===2),'Both revised assignments retain the two incident approvals');
+  const multi=await page.evaluate(async({work,a,b,d,company,remoteDate})=>{
+   const [other]=await eliteRequest('/rest/v1/elite_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({name:'Segunda contrata de propagación QA',kind:'subcontractor',capacity:2})});
+   if(!other?.id)throw Error('No se pudo preparar la segunda contrata ficticia');
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({
+    contractor_id:other.id,incident_date:planningToday(),description:'Incidencia de la segunda contrata'
+   })});
+   await load();openPlanning(work);
+   const calendar=tcCalendarForWork(work),rows=gHydrate(gRows()),main=rows.find(p=>p.id===d),successor=rows.find(p=>p.id===b);
+   const from=TCWorkCalendar.add(remoteDate,30,calendar),next=TCWorkCalendar.add(from,1,calendar);
+   Object.assign(main,{start:from,end:from,duration_days:1,depends_on:[],dependency_links:[],lag_days:0,calendar_anchor:false,contractor_id:company});
+   Object.assign(successor,{start:next,end:next,duration_days:1,depends_on:[d],dependency_links:[{id:d,type:'FS',lag:0}],lag_days:0,calendar_anchor:false,contractor_id:other.id});
+   if(!await gCommit(rows,{reschedule:false,reason:'Preparación aislada'}))throw Error(G2.message);
+   gEdit(d);
+   return {work,d,b,from,next,company,other:other.id,remoteDate,revision:planOf(work).revision};
+  },{...fixture,remoteDate});
+  quickWrites=0;
+  await page.fill('#gaStart',multi.remoteDate);
+  await page.locator('#gActivityForm button.dark').click();
+  const group=page.getByRole('group',{name:'Avisos para esta asignación'});
+  await group.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  await group.getByText('Incidencia de la segunda contrata',{exact:true}).waitFor();
+  await group.getByText('Incidencia posterior a la vista rápida',{exact:true}).waitFor();
+  assert.equal(quickWrites,0);
+  assert.equal(await dialog.count(),0,'The second contractor is shown in the same editor');
+  await page.fill('#gaReason','QA: validar los dos equipos y el límite');
+  await page.locator('#gActivityForm button.dark').click();
+  await page.locator('#gActivityForm').waitFor({state:'detached'});
+  const both=await page.evaluate(async({work,d,b})=>{
+   const [plan]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return [d,b].map(id=>plan.phases.find(row=>row.id===id)).map(p=>[p.start,p.company_incident_review?.company_id,p.company_incident_review?.count]);
+  },multi);
+  assert.equal(quickWrites,1);
+  assert.deepEqual(both[0],[multi.remoteDate,multi.company,2]);
+  assert.notEqual(both[1][0],multi.next);
+  assert.deepEqual(both[1].slice(1),[multi.other,1]);
   assert.deepEqual(errors,[]);
   console.log('PASS: editing, drag, calendars and common holidays; quick assignment checks propagated dates and prevents a write before fresh approval.');
  }finally{if(browser)await browser.close();server.kill();}
