@@ -548,15 +548,53 @@ function assignmentScheduleChanged(before,after){
 }
 root.tcAssignmentScheduleChanged=assignmentScheduleChanged;
 root.tcAssignmentScheduleTarget=(work,row)=>JSON.stringify([work,row.id,row.start||null,row.end||null]);
-root.tcPlanAssignmentReview=async function(payload,previous){
+function changedPlanAssignments(payload,previous){
  const original=new Map(previous.map(row=>[row.id,row]));
- const changed=payload.new_phases.filter(row=>assignmentScheduleChanged(original.get(row.id),row));
+ return payload.new_phases.filter(row=>assignmentScheduleChanged(original.get(row.id),row));
+}
+root.tcPlanAssignmentReview=async function(payload,previous){
+ const changed=changedPlanAssignments(payload,previous);
  const companyIds=[...new Set(changed.map(row=>row.contractor_id).filter(Boolean))];
  const rows=await loadCompanyIncidents(companyIds);
  const incidentGroups=companyIds.map(company=>({company,name:CONTRACTORS.find(c=>c.id===company)?.name||'Empresa',rows:rows.filter(row=>row.contractor_id===company)})).filter(group=>group.rows.length);
  const incidentsByCompany=new Map(incidentGroups.map(group=>[group.company,group.rows]));
  const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,root.tcAssignmentScheduleTarget(payload.target_work,row),incidentsByCompany.get(row.contractor_id)||[])})));
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
+};
+root.tcPrepareGanttIncidentContext=async function(payload,previous,current){
+ const changes=changedPlanAssignments(payload,previous);
+ const ids=[...new Set(changes.map(row=>row.contractor_id).filter(Boolean))].sort();
+ if(!ids.length)return null;
+ const name='tc_gantt_incident_review_context';
+ const read=async()=>{
+  try{
+   const v=await eliteRequest('/rest/v1/rpc/'+name,{method:'POST',
+    body:JSON.stringify({target_work:payload.target_work,target_companies:ids})});
+   if(typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v))throw Error('No se pudo comprobar la revisión de la planificación.');
+   return v;
+  }catch(error){
+   if(error?.status===404&&error.code==='PGRST202'&&error.message.includes('public.'+name))return null;
+   throw error;
+  }
+ };
+ const context=await read();
+ if(!current())return false;
+ if(context===null)return null;
+ const review=await root.tcPlanAssignmentReview(payload,previous);
+ if(!current())return false;
+ const byId=new Map(changes.map(row=>[row.id,row]));
+ const needsReview=review.changes.some(change=>change.review&&byId.get(change.id)?.company_incident_review?.fingerprint!==change.review.fingerprint);
+ if(needsReview){
+  if(!await root.TCGanttOverlapSave.ask([],payload,'gantt',review.incidentGroups)||!current())return false;
+ }
+ if(await read()!==context)throw Error('Las incidencias de la planificación cambiaron. Revisa antes de guardar.');
+ if(!current())return false;
+ for(const {id,review:confirmed} of review.changes){
+  const row=byId.get(id);
+  if(confirmed)row.company_incident_review=confirmed;
+  else delete row.company_incident_review;
+ }
+ return context;
 };
 // Confirm the exact original write after a response is lost. No second write
 // is sent unless the stable ID has been checked and is absent or at its original revision.

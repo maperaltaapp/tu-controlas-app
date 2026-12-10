@@ -16,18 +16,20 @@ function details(error){
   date.test(item.from)&&date.test(item.to)&&Array.isArray(item.activities)&&item.activities.length===2&&
   item.activities.every(a=>a&&typeof a.work_id==='string'&&typeof a.id==='string'&&date.test(a.start)&&date.test(a.end)))?issues:null;
 }
-async function send(payload,{request=eliteRequest,review=ask,current=()=>true,entry='gantt',initialReview=null}={}){
- const [next,legacy]=endpoints[entry];
+async function send(payload,{request=eliteRequest,review=ask,current=()=>true,entry='gantt',initialReview=null,incidentContext=null}={}){
+ const [reviewed,legacy]=endpoints[entry];
+ const guarded=entry==='gantt'&&incidentContext!==null;
+ const next=guarded?'tc_save_gantt_assignments_reviewed':reviewed;
  let accepted=initialReview;
  while(current()){
   try{
-   await request(rpc+next,json({...payload,accepted_overlaps:accepted}));
+   await request(rpc+next,json({...payload,accepted_overlaps:accepted,...(guarded?{incident_context:incidentContext}:{})}));
    return current();
   }catch(error){
    if(!current())return false;
    // Compatibility only for a definitively missing endpoint, never a network
    // error, denied call, review challenge or ambiguous response after writing.
-   if(accepted===initialReview&&error.code==='PGRST202'&&error.status===404&&error.message.includes('public.'+next)){
+   if(!guarded&&accepted===initialReview&&error.code==='PGRST202'&&error.status===404&&error.message.includes('public.'+next)){
     await request(rpc+legacy,json(entry==='commonCalendar'?{...payload,simulate:false}:payload));
     return current();
    }

@@ -32,6 +32,11 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   const terms=[{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',mode:'unit',unit:'h',price:40.125,valid_from:'2026-11-01',reference:'Contrato QA',note:'Condiciones originales'},{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',mode:'unit',unit:'h',price:45,valid_from:'2026-12-01',reference:'Revisión QA',note:'Nueva tarifa'}];
   await db.query("update elite_work_contractors set economic_terms=$1::jsonb where id='assignment-A-active'",[JSON.stringify(terms)]);
   await db.exec(fs.readFileSync('company-contract-terms.sql','utf8'));
+  await db.exec(fs.readFileSync('company-assignment-reviews.sql','utf8'));
+  const assignmentReview={count:2,fingerprint:'a'.repeat(64),availability_count:1,reviewed_at:'2026-12-01T10:00:00Z'};
+  const retiredReview={count:1,fingerprint:'b'.repeat(64),reviewed_at:'2026-11-28T10:00:00Z'};
+  await db.query("update elite_work_contractors set incident_review=$1::jsonb where id='assignment-A-active'",[JSON.stringify(assignmentReview)]);
+  await db.query("update elite_work_contractors set incident_review=$1::jsonb where id='assignment-A-retired'",[JSON.stringify(retiredReview)]);
   const start=[{id:'p1',start:'2026-11-01',end:'2026-11-10',weight:40},{id:'p2',start:'2026-11-01',end:'2026-11-10',weight:60}];
   await db.query("insert into elite_work_plans(work_id,user_id,phases,baseline,baseline_at) values($1,$2,$3::jsonb,$3::jsonb,now()),($4,$5,$3::jsonb,$3::jsonb,now())",[WA,A,JSON.stringify(start),WB,B]);
   const add=async(work,owner,kind,amount,revenue,actual,remaining,lines,reference)=>db.query(
@@ -43,7 +48,7 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await add(WA,A,'forecast',127000,150000,54000,73000,[],null);
   await add(WB,B,'offer',90000,120000,null,null,[],null);
   // A historical BAC can refer to activities removed from the current Gantt.
-  const changed=[{id:'p3',start:'2026-11-03',end:'2026-11-12',weight:50},{id:'p4',start:'2026-11-13',end:'2026-11-22',weight:50}];
+  const changed=[{id:'p3',start:'2026-11-03',end:'2026-11-12',weight:50,company_incident_review:assignmentReview},{id:'p4',start:'2026-11-13',end:'2026-11-22',weight:50}];
   await db.query("update elite_work_plans set phases=$2::jsonb where work_id=$1",[WA,JSON.stringify(changed)]);
   await db.query("insert into elite_tasks(id,user_id,work_id,name) values('task-A',$1,$2,'Tarea A'),('task-B',$3,$4,'Tarea B')",[A,WA,B,WB]);
   const snapshot={format:'tu-controlas-structured-export',version:4,owner_id:A,counts:{},tables:{}};
@@ -88,6 +93,10 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   for(const [table] of V4.sources)assert.deepEqual(ordered(recovered[table]),ordered(snapshot.tables[table]),'Exact restored records in '+table);
   assert.deepEqual(recovered.elite_works[0].workspace_layout,layoutA);
   assert.deepEqual(recovered.elite_work_contractors.find(row=>row.id==='assignment-A-active').economic_terms,terms);
+  assert.deepEqual(recovered.elite_work_contractors.find(row=>row.id==='assignment-A-active').incident_review,assignmentReview);
+  assert.deepEqual(recovered.elite_work_contractors.find(row=>row.id==='assignment-A-retired').incident_review,retiredReview);
+  assert.deepEqual(recovered.elite_work_plans[0].phases[0].company_incident_review,assignmentReview);
+  assert(!('context_v1' in recovered.elite_work_contractors.find(row=>row.id==='assignment-A-active').incident_review));
   assert.equal(recovered.elite_work_contractors.filter(row=>row.unlinked_at).length,1);
   assert.equal(recovered.elite_work_contractors.filter(row=>!row.unlinked_at).length,1);
   assert.deepEqual(await readOwner(B),bBefore,'Every table of B stays intact');
@@ -101,9 +110,9 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
   await db.exec('reset role');
   // A file exported before the additive column still recovers without fabricating terms.
   for(const [table] of [...V4.sources].reverse())await db.query('delete from public."'+table+'" where user_id=$1',[A]);
-  const older=structuredClone(snapshot);for(const row of older.tables.elite_work_contractors)delete row.economic_terms;
+  const older=structuredClone(snapshot);for(const row of older.tables.elite_work_contractors){delete row.economic_terms;delete row.incident_review;}
   await db.exec("set role authenticated;set request.jwt.claim.sub='"+A+"';");await recover(older);
-  assert((await db.query('select economic_terms from elite_work_contractors')).rows.every(row=>row.economic_terms===null));
+  assert((await db.query('select economic_terms,incident_review from elite_work_contractors')).rows.every(row=>row.economic_terms===null&&row.incident_review===null));
   await db.exec('reset role');assert.deepEqual(await readOwner(B),bBefore);
 
   // Now exercise the complete reverse direction with B's own JSON export.

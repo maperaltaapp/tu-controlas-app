@@ -32,6 +32,7 @@ jobs:
       - run: node test-gantt-overlap-concurrent.cjs
         env:
           TC_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+      - run: node proposals/p2-2-availability/build-release-candidate.cjs
       - run: node proposals/p2-2-availability/test-reservation-review-context.cjs
       - run: node proposals/p2-2-availability/test-reservation-review-concurrent.cjs
         env:
@@ -39,6 +40,8 @@ jobs:
       - run: node test-gantt-overlap-browser.cjs
         env:
           TC_GANTT_OVERLAP_QA: '1'
+          TC_QA_RESERVATION_REVIEW: '1'
+          TC_QA_GANTT_INCIDENT_REVIEW: '1'
           CHROME_BIN: /usr/bin/google-chrome
       - run: npm run test:gantt-versions-browser
         env:

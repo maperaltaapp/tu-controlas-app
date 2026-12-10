@@ -11,6 +11,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
   const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
 
+  const gatedContext=url=>url.pathname.endsWith('/rpc/tc_gantt_incident_review_context');
+  if(process.env.TC_QA_GANTT_INCIDENT_REVIEW==='1')await page.route(gatedContext,route=>route.fulfill({
+   status:404,json:{code:'PGRST202',message:'Could not find function public.tc_gantt_incident_review_context in schema cache'}
+  }));
   await page.goto('http://127.0.0.1:'+port);
   await page.waitForFunction(()=>window.qaState&&qaState().plans>0);
   const fixture=await page.evaluate(async()=>{
@@ -242,6 +246,42 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(both[0],[multi.remoteDate,multi.company,2]);
   assert.notEqual(both[1][0],multi.next);
   assert.deepEqual(both[1].slice(1),[multi.other,1]);
+  if(process.env.TC_QA_GANTT_INCIDENT_REVIEW==='1'){
+   const race=await page.evaluate(async({work,d,b,other})=>{
+    const rows=gHydrate(gRows()),successor=rows.find(p=>p.id===b);
+    rows.find(p=>p.id===d).contractor_id=null;
+    if(!await gCommit(rows,{reschedule:false,reason:'Preparación aislada'}))throw Error(G2.message);
+    const target=TCWorkCalendar.add(successor.start,2,tcCalendarForWork(work));
+    return {work,b,other,target,revision:planOf(work).revision};
+   },multi);
+   await page.unroute(gatedContext);
+   const endpoint=url=>url.pathname.endsWith('/rpc/tc_save_gantt_assignments_reviewed');
+   let writes=0,legacyWrites=0;
+   await page.route(/\/rpc\/(tc_save_gantt_reviewed|elite_save_gantt)$/,route=>{legacyWrites++;return route.continue()});
+   await page.route(endpoint,async route=>{
+    writes++;
+    assert.match(route.request().postDataJSON().incident_context,/^[a-f0-9]{64}$/);
+    if(writes===1)await page.evaluate(async({other})=>{
+     await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({contractor_id:other,
+      incident_date:planningToday(),description:'Incidencia después de revisar el Gantt QA'})});
+    },race);
+    return route.continue();
+   });
+   const change=page.evaluate(({b,target})=>gChange(b,'start',target),race);
+   await dialog.getByText('Incidencia de la segunda contrata',{exact:true}).waitFor();
+   await dialog.getByRole('button',{name:'Asignar igualmente'}).click();
+   await change;
+   assert.equal(await page.evaluate(()=>G2.message),'Las incidencias de la planificación cambiaron. Revisa antes de guardar.');
+   assert.equal(await page.evaluate(({work,revision})=>!!G2.draft&&planOf(work).revision===revision,race),true);
+   assert.equal(writes,1);assert.equal(legacyWrites,0);
+   await page.locator('#gRetryDraft').click();
+   await dialog.getByText('Incidencia después de revisar el Gantt QA',{exact:true}).waitFor();
+   await dialog.getByRole('button',{name:'Asignar igualmente'}).click();
+   await page.waitForFunction(({work,revision})=>planOf(work).revision===revision+1,race);
+   assert.equal(writes,2);assert.equal(legacyWrites,0);
+   await page.unroute(endpoint);
+   console.log('PASS: late Gantt incident blocks the normalized save and linked tasks; fresh review retries the exact draft.');
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS: editing, drag, calendars and common holidays; quick assignment checks propagated dates and prevents a write before fresh approval.');
  }finally{if(browser)await browser.close();server.kill();}
