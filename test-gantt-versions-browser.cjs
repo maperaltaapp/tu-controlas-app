@@ -2175,6 +2175,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }
    await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
   }
+  // An invoice arrives from another screen while this worksheet is still open.
+  const ledgerWorksheet=()=>page.evaluate(work=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&snapshot_type=eq.worksheet'),cutoffWork);
+  const beforeInvoiceSheets=await ledgerWorksheet();
+  await page.evaluate(async work=>{
+   const item=TCCostMargin.leaves(planOf(work).phases)[0];
+   await eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:work,kind:'actual',activity_id:item.id,entry_date:'2026-11-22',amount:1250,source_name:'Factura registrada desde otro dispositivo QA',source_line:'factura-posterior-a-la-carga'})});
+  },cutoffWork);
+  await page.locator('[data-sheet-save]').click();
+  await page.getByText('Se actualizaron los costes registrados. Revisa los importes y vuelve a guardar.',{exact:true}).waitFor({timeout:6000});
+  assert.equal(await page.locator('[data-sheet-actual]').inputValue(),'41250');
+  assert.match(await page.locator('[data-sheet-remaining]').innerText(),/63.750/);
+  assert.equal(await page.locator('[data-sheet-column="updated"]').first().inputValue(),'105000');
+  assert.deepEqual(await ledgerWorksheet(),beforeInvoiceSheets,'Stale first save cannot commit an unreviewed revision');
+  console.log('PASS cost worksheet refreshes registered expenses after a concurrent invoice without losing the forecast draft or committing early');
   const saveWorksheet='**/rest/v1/rpc/tc_save_cost_sheet';
   let worksheetWrites=0;
   await page.route(saveWorksheet,async route=>{
@@ -2186,7 +2200,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(saveWorksheet);
   assert.equal(worksheetWrites,1,'When the worksheet committed, the lost response is confirmed without a retry write');
   const savedSheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),cutoffWork);
-  assert.equal(savedSheet.as_of,'2026-11-26');assert.equal(savedSheet.worksheet_meta.actual_cost,40000);assert.equal(savedSheet.worksheet_meta.totals.updated,105000);assert.equal(savedSheet.worksheet_meta.remaining_cost,65000);assert(savedSheet.created_at);
+  assert.equal(savedSheet.as_of,'2026-11-26');assert.equal(savedSheet.worksheet_meta.actual_cost,41250);assert.equal(savedSheet.worksheet_meta.totals.updated,105000);assert.equal(savedSheet.worksheet_meta.remaining_cost,63750);assert(savedSheet.created_at);
   const checkGanttCut=async date=>{
    const before=await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork);
    await page.evaluate(work=>openPlanning(work),cutoffWork);
