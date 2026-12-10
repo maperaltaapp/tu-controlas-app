@@ -345,6 +345,12 @@ assert.deepEqual(I.pdfColumnTable([[pdfHead,...pdfBody]]),[
  ['Instalación de protección','','0,00','1.800,50']
 ]);
 assert.deepEqual(I.pdfColumnTable([[pdfHead,pdfBody[0]],[pdfHead,pdfBody[1]]]).at(-1),['Instalación de protección','','0,00','1.800,50']);
+const realSubtotal=[pdfToken('Suma de horas de grúa',52,117),pdfToken('250,00',457,42)];
+const subtotalReview=[pdfToken('Subtotal cimentación',52,113),pdfToken('900,00',457,40)];
+const taxFooter=[pdfToken('IVA 21 %',52,47),pdfToken('189,00',457,40)];
+assert.deepEqual(I.pdfColumnTable([[pdfHead,realSubtotal,subtotalReview,taxFooter]]).slice(1),[
+ ['Suma de horas de grúa','','250,00',''],['Subtotal cimentación','','900,00','']
+]);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,[pdfToken('Partida ambigua',52,91),pdfToken('100,00',385,52)]]]),/con seguridad/);
 assert.throws(()=>I.pdfColumnTable([[pdfBody[0],pdfBody[1]]]),/con seguridad/);
 assert.throws(()=>I.pdfColumnTable([[pdfHead,pdfBody[0]],[pdfBody[1]]]),/con seguridad/);
