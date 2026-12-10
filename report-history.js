@@ -119,8 +119,17 @@ function reportTable(rows,works,workId,company){
   const workDone=activities.map(a=>String(a.activity_name||'').trim());
   const description=[...new Set([...workDone,note].filter(Boolean))].join(' · ')||'Parte de obra';
   const summary=[names,description].filter(Boolean).join(' · '),resources=reportResources(r,company);
+  const known=new Set([...workDone,note].filter(Boolean).map(text=>text.replace(/\s+/g,' ')));
+  const notes=[];
+  for(const activity of activities){
+   const text=String(activity.observations??'').trim().replace(/\s+/g,' ');
+   if(!text||known.has(text))continue;
+   known.add(text);notes.push(text);
+  }
+  const noteText=notes.join(' · ');
+  const observations=noteText?'<small class="tc-report-observations">'+esc(noteText)+'</small>':'';
   const resourceView=resources.map(item=>'<div>'+(resources.length>1&&item.activity?'<small>'+esc(item.activity)+'</small>':'')+esc(item.text)+'</div>').join('')||'—';
-  return '<tr data-hold-kind="report" data-hold-id="'+esc(r.id)+'" data-report-id="'+esc(r.id)+'" tabindex="0" aria-label="'+esc('Abrir parte del '+shortDate(r.report_date)+' de '+(work?.name||'Obra'))+'"><td><time datetime="'+esc(r.report_date)+'">'+shortDate(r.report_date)+'</time></td><td>'+(!workId?'<b class="tc-report-work">'+esc(work?.name||'Obra')+'</b>':'')+'<span>'+esc(summary)+'</span></td><td class="tc-report-resources">'+resourceView+'</td></tr>';
+  return '<tr data-hold-kind="report" data-hold-id="'+esc(r.id)+'" data-report-id="'+esc(r.id)+'" tabindex="0" aria-label="'+esc('Abrir parte del '+shortDate(r.report_date)+' de '+(work?.name||'Obra'))+'"><td><time datetime="'+esc(r.report_date)+'">'+shortDate(r.report_date)+'</time></td><td>'+(!workId?'<b class="tc-report-work">'+esc(work?.name||'Obra')+'</b>':'')+'<span>'+esc(summary)+'</span>'+observations+'</td><td class="tc-report-resources">'+resourceView+'</td></tr>';
  }).join('')+'</tbody></table>'+(rows.length?'':'<p class="small">No hay partes para estos filtros.</p>');
 }
 
