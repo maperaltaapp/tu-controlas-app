@@ -26,17 +26,25 @@ declare
      and p.valuation->'input'->>'void'='false' and p.valuation->'input'->>'covered'='false'
      and not exists(select 1 from past child where child.kind='accrual' and child.valuation->'input'->>'previous_id'=p.id::text))
    select sum(amount) into ac from costs;$new$;
+ from_gate constant text:=$fromgate$  -- Only requests that rendered the corresponding rule may add new registered-cost worksheets.
+  if data->>'actual_mode'='records' then
+   if new.worksheet_meta #>> '{expected_context,tc_accrual_rule}' is distinct from 'cutoff-v2'
+    then raise exception 'Actualiza la app antes de guardar costes de los registros.';end if;
+   new.worksheet_meta:=jsonb_set(new.worksheet_meta,'{expected_context}',(new.worksheet_meta->'expected_context')-'tc_accrual_rule');
+  end if;
+  if new.worksheet_meta->'expected_context' is distinct from public.tc_cost_sheet_context(new.work_id)$fromgate$;
+ to_gate constant text:=$togate$  if new.worksheet_meta->'expected_context' is distinct from public.tc_cost_sheet_context(new.work_id)$togate$;
  definition text;
 begin
  if (select md5(prosrc) from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure)
-    is distinct from '3fd91bca9ec25e8e989f2bcad98f69b6' then
+    is distinct from '93126717fd0d0b6f1e380d8c84e60d3b' then
    raise exception 'La validación de la planilla no coincide con la versión revisada.';
  end if;
  definition:=pg_get_functiondef('elite_private.tc_check_cost_sheet()'::regprocedure);
- if position(old_text in definition)=0 then
+ if position(old_text in definition)=0 or position(from_gate in definition)=0 then
    raise exception 'No coincide el cálculo de costes que se quería sustituir.';
  end if;
- execute replace(definition,old_text,new_text);
+ execute replace(replace(definition,old_text,new_text),from_gate,to_gate);
  if (select md5(prosrc) from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure)
     is distinct from '316d380185f4f8c28657c32ad3f413ff' then
    raise exception 'La reversión no restauró la definición exacta.';

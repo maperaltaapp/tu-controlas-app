@@ -11,7 +11,12 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const fixture=async(sql,params)=>{await db.exec('reset role');try{return await db.query(sql,params)}finally{await db.exec('set role authenticated')}};
  const uuid=async()=>(await db.query('select gen_random_uuid() id')).rows[0].id;
  const context=async work=>(await db.query('select tc_cost_sheet_context($1) data',[work])).rows[0].data;
- const save=async(input,{operation=null,work=WA,cut='2026-11-24',expected=null}={})=>(await db.query('select tc_save_cost_sheet($1,$2,$3,$4,$5) data',[operation||await uuid(),work,cut,JSON.stringify(expected||await context(work)),JSON.stringify(input)])).rows[0].data;
+ let clientRule=null;
+ const save=async(input,{operation=null,work=WA,cut='2026-11-24',expected=null,marker=clientRule}={})=>{
+  const canonical=expected||await context(work);
+  const supplied=input.actual_mode==='records'&&marker!=null?{...canonical,tc_accrual_rule:marker}:canonical;
+  return (await db.query('select tc_save_cost_sheet($1,$2,$3,$4,$5) data',[operation||await uuid(),work,cut,JSON.stringify(supplied),JSON.stringify(input)])).rows[0].data;
+ };
  const input={rows:[{id:'custom-1',activity_id:null,name:'Obra completa',offer:90000,initial:94000,updated:99000}],actual_mode:'manual',manual_actual:63500,includes_indirect:{offer:false,initial:false,updated:false}};
  await assert.rejects(db.query('update elite_work_plans set revision=revision'),/permission denied/i,'Clients keep read-only planning privileges');
  const operation=await uuid(),before=await context(WA);const saved=await save(input,{operation,expected:before});
@@ -58,6 +63,7 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  // Only the disposable PostgreSQL fixture may receive the proposed guard patch.
  const guardBefore=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
  await db.exec(fs.readFileSync('proposals/beta-f10-corte-factura/candidate.sql','utf8'));
+ clientRule='cutoff-v2';
  const guardAfter=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
  assert.equal(guardAfter.acl,guardBefore.acl);assert.equal(guardAfter.security_definer,guardBefore.security_definer);
  console.log('Guard hash after:',guardAfter.digest);
@@ -81,6 +87,23 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const phase={id:'leaf',start:'2026-11-01',end:'2026-11-30',weight:100,observations:[{date:'2026-11-09',percent:50}]};
  const plan={phases:[phase],baseline:[phase],baseline_at:'2026-11-01'};
  const approved={snapshot_type:'baseline',as_of:'2026-11-01',total_cost:1000,activity_costs:[{activity_id:'leaf',amount:1000}]};
+ const cutoverDay='2026-11-19',beforeCutover=await context(WC),versionedOperation=await uuid();
+ await assert.rejects(save(assumptionsFixture,{operation:versionedOperation,work:WC,cut:cutoverDay,marker:null}),/Actualiza la app/,'An old tab cannot save the new registered-cost rule');
+ await assert.rejects(save(assumptionsFixture,{operation:versionedOperation,work:WC,cut:cutoverDay,marker:'unknown'}),/Actualiza la app/);
+ // An authenticated table insert must respect the same application compatibility rule.
+ await assert.rejects(db.query(
+  "insert into tc_cost_forecast_snapshots(id,work_id,snapshot_type,as_of,total_cost,worksheet_meta) values($1,$2,'worksheet',$3,0,$4)",
+  [versionedOperation,WC,cutoverDay,JSON.stringify({input:assumptionsFixture,expected_context:beforeCutover})]
+ ),/Actualiza la app/);
+ assert.deepEqual(await context(WC),beforeCutover,'Rejected attempts create no worksheet');
+ const versioned=await save(assumptionsFixture,{operation:versionedOperation,work:WC,cut:cutoverDay,expected:beforeCutover});
+ assert.deepEqual(versioned.worksheet_meta.context,beforeCutover,'Transport marker never persists');
+ const reread=await save(assumptionsFixture,{operation:versionedOperation,work:WC,cut:cutoverDay,expected:beforeCutover});
+ assert.deepEqual(reread,versioned,'A verified duplicate request returns the same worksheet');
+ assert.deepEqual(await save(assumptionsFixture,{operation:versionedOperation,work:WC,cut:cutoverDay,marker:null}),versioned,
+  'An old retry for an already stored ID returns the confirmed worksheet without another write');
+ const manualDuringCutover=await save({...assumptionsFixture,actual_mode:'manual',manual_actual:99},{work:WC,cut:cutoverDay,marker:null});
+ assert.equal(manualDuringCutover.worksheet_meta.actual_cost,99,'Manual sheets remain independent of the rule');
  const outcomes=[];
  for(const [cut,wanted] of [['2026-11-09',null],['2026-11-10',120.38],['2026-11-19',170],['2026-11-20',300],['2026-11-21',325]]){
   const ledgerAt=C.activeAt(rows,cut);
@@ -118,7 +141,11 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const restored=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
  assert.deepEqual(restored,guardBefore,'Rollback restores the exact original guard and existing permissions');
  await db.exec(`set role authenticated;set request.jwt.claim.sub='${A}'`);
- assert.equal((await save(assumptionsFixture,{work:WC,cut:'2026-11-19'})).worksheet_meta.actual_cost,null);
+ const rollbackContext=await context(WC);
+ await assert.rejects(save(assumptionsFixture,{work:WC,cut:cutoverDay,expected:rollbackContext}),/cambiaron/,'A new tab cannot save the new registered-cost rule to the old server');
+ assert.deepEqual(await context(WC),rollbackContext,'Old server rejects the new marker without creating a row');
+ assert.equal((await save(assumptionsFixture,{work:WC,cut:cutoverDay,marker:null})).worksheet_meta.actual_cost,null);
+ console.log('PASS cutover: both mixed versions reject registered-cost writes; manual saves, canonical context, idempotency and rollback preserved.');
  assert.deepEqual((await db.query('select worksheet_meta from tc_cost_forecast_snapshots where id=$1',[frozen.id])).rows[0].worksheet_meta,frozen.worksheet_meta);
 
  await db.exec('set role anon');await assert.rejects(context(WA),/permission denied/i);await assert.rejects(save(input,{expected:before}),/permission denied/i);

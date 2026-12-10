@@ -153,7 +153,9 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
      }
      const intent=pending||{operation:state.operation,date:state.date,input};
      state.pending=intent;
-     try{await rpc('tc_save_cost_sheet',{operation_id:intent.operation,target_work:workId,cutoff:intent.date,expected_context:state.context,sheet_input:intent.input});}
+     // This marker is transport only; immutable saved worksheets keep the canonical context.
+     const context=intent.input.actual_mode==='records'?{...state.context,tc_accrual_rule:'cutoff-v2'}:state.context;
+     try{await rpc('tc_save_cost_sheet',{operation_id:intent.operation,target_work:workId,cutoff:intent.date,expected_context:context,sheet_input:intent.input});}
      catch(error){
       if(!live())return;
       if(!(error instanceof TypeError)&&error?.status!==408&&!(error?.status>=500)&&error?.message!=='Respuesta no válida del servidor'){

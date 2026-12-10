@@ -15,6 +15,8 @@ if(!(await db.query("select to_regprocedure('public.tc_set_manual_cost(uuid,text
 if(!(await db.query("select to_regprocedure('public.tc_save_work_editor(uuid,timestamptz,jsonb,jsonb,numeric)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'work-editor.sql'),'utf8'));
 if(!(await db.query("select to_regprocedure('public.tc_save_cost_sheet(uuid,uuid,date,jsonb,jsonb)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'cost-sheet.sql'),'utf8'));
 if((await db.query("select md5(prosrc) hash from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0].hash==='4b943c41682dd703dcf1dedc36f555b6')await db.exec(fs.readFileSync(path.join(root,'cost-sheet-reference-context.sql'),'utf8'));
+// Opt-in for the disposable browser fixture; the draft is never in the deployed migrations.
+if(process.env.TC_ACCRUAL_CUTOFF_DRAFT==='1')await db.exec(fs.readFileSync(path.join(root,'proposals/beta-f10-corte-factura/candidate.sql'),'utf8'));
 if(process.env.TC_GANTT_FIXED_SPLIT_LOCAL==='1'){
  if(!(await db.query("select prosrc like '%part_ceiling numeric%' present from pg_proc where oid='elite_private.tc_execution_cost_guard()'::regprocedure")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'fixed-price-activity-split.sql'),'utf8'));
  const id=uuid(910),concept=uuid(911),assignment=uuid(912);
