@@ -2331,7 +2331,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.waitForFunction(()=>document.querySelector('#ecForecast')?.textContent.includes('63.500'));assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
   assert.equal((await page.locator('.ec-cost [data-cost-key="updated"] dd').innerText()).replace(/\s/g,''),'99.000€','Keep the closing amount even without a verified timeline');
   assert.equal(await page.locator('.ec-cost path[data-series="updated"]').count(),0,'Manual aggregate must not fabricate a phased trajectory');
-  const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,45000,'Manual checkpoint never duplicates actual ledger expenses');
+  const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,46250,'Manual checkpoint never duplicates the invoice or other actual ledger expenses');
   await checkGanttCut('2026-11-24');
   console.log('PASS Gantt PDF economic cutoff: both saved worksheet revisions match the screen without changing planned dates');
 
