@@ -109,11 +109,19 @@ begin
   if data->>'actual_mode'='manual' then ac:=(data->>'manual_actual')::numeric;
   else
    -- Resolve revision chains AFTER the economic cut. Covered accruals are
-   -- represented by the original expense, never added a second time.
+   -- represented by the exact linked expense from its date, not before.
    with past as(select * from public.elite_work_economic_entries where work_id=new.work_id and user_id=auth.uid() and entry_date<=new.as_of),
    costs as(select amount from past where kind='actual' union all
     select p.amount from past p where p.kind='accrual'
-     and p.valuation->'input'->>'void'='false' and p.valuation->'input'->>'covered'='false'
+     and p.valuation->'input'->>'void'='false'
+     and (p.valuation->'input'->>'covered'='false' or (
+       p.valuation->'input'->>'covered'='true' and exists(
+        select 1 from public.elite_work_economic_entries invoice
+        where invoice.id::text=p.valuation->'input'->>'covered_by'
+          and invoice.kind='actual' and invoice.valuation is null
+          and invoice.work_id=p.work_id and invoice.user_id=p.user_id
+          and invoice.activity_id is not distinct from p.activity_id
+          and invoice.entry_date>new.as_of)))
      and not exists(select 1 from past child where child.kind='accrual' and child.valuation->'input'->>'previous_id'=p.id::text))
    select sum(amount) into ac from costs;
   end if;
