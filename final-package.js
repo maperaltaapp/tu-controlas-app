@@ -4,7 +4,7 @@
 const $=id=>document.getElementById(id),clone=x=>structuredClone(x),E=s=>esc(s),work=()=>NATIVE_WORKS.find(w=>w.id===checkWorkId);
 let query='',busy=false,loadSequence=0,navSequence=0,sheetObserver=null,checklistSnapshot=null;
 const baseSelect=selectSection;selectSection=function(...args){sheetObserver?.disconnect();sheetObserver=null;navSequence++;if(!['checklist','suppliers'].includes(args[0]))checklistSnapshot=null;return baseSelect(...args)};
-const pendingChecklistRows=new Map(),pendingChecklistEdits=new Map();
+const pendingChecklistRows=new Map(),pendingChecklistEdits=new Map(),pendingTemplateCopies=new Map();
 const checklistRowKey=c=>JSON.stringify([c.owner,c.epoch,c.work,c.section]);
 const ctx=()=>({owner:session?.user?.id,epoch:sessionEpoch,work:checkWorkId,section:checkSection,nav:navSequence});
 const live=c=>c.owner&&c.owner===session?.user?.id&&c.epoch===sessionEpoch&&c.work===checkWorkId&&c.section===checkSection&&c.nav===navSequence;
@@ -137,6 +137,81 @@ function templateSelector(){
   ${choices.length?`<optgroup label="Copiar desde otra obra">${choices.map(x=>`<option value="${E(x.work+'|'+x.section)}">${E(x.label)}</option>`).join('')}</optgroup>`:''}
  </select>`;
 }
+const templateCopyKey=c=>JSON.stringify([c.owner,c.epoch,c.work]);
+const templateJSON=value=>Array.isArray(value)?value.map(templateJSON):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,templateJSON(value[key])])):value;
+const templateEqual=(left,right)=>JSON.stringify(templateJSON(left))===JSON.stringify(templateJSON(right));
+const templateNulls=value=>Array.isArray(value)?value.map(templateNulls):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([,child])=>child!=null).map(([key,child])=>[key,templateNulls(child)])):value;
+async function templateWork(id,owner){
+ const rows=await readAll('elite_works','id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner));
+ if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==id||rows[0].user_id!==owner||!rows[0].updated_at)throw Error('No se pudo identificar la obra de la copia.');
+ return rows[0];
+}
+function templateRows(id,section,owner,columns='*'){
+ const filter='work_id=eq.'+encodeURIComponent(id)+'&section=eq.'+encodeURIComponent(section)+'&user_id=eq.'+encodeURIComponent(owner);
+ return readAll('elite_work_checklist_items',filter+'&order=position.asc,created_at.asc,id.asc',columns);
+}
+function showTemplateCopy(c,attempt){
+ sheetError(attempt.unclear?'No se pudo identificar una única copia. Actualiza y revisa el selector antes de copiar otra vez.':'Copia sin confirmar. Comprueba el resultado antes de copiar otra vez.');
+ const button=document.createElement('button');button.id='sheetCheckCopy';button.type='button';button.className='light';
+ button.textContent=attempt.unclear?'Actualizar plantillas':'Comprobar copia';
+ button.onclick=()=>{
+  if(!live(c)||busy)return;
+  if(attempt.unclear){pendingTemplateCopies.delete(templateCopyKey(c));return root.tcSheetRefresh();}
+  return finishTemplateCopy(c,attempt,true);
+ };
+ $('sheetSaveStatus')?.append(' ',button);
+}
+async function finishTemplateCopy(c,attempt,checkFirst){
+ const slot=templateCopyKey(c),{before,source,providers,expectedSheet,titles,label}=attempt;
+ const cacheWork=row=>{NATIVE_WORKS=NATIVE_WORKS.map(w=>w.id===row.id?row:w)};
+ const eligible=(row,section,rows)=>{
+  if(!row||row.id!==c.work||row.user_id!==c.owner||row.archived_at||!row.updated_at||row.updated_at===before.updated_at||!Array.isArray(rows))return false;
+  const old=layout(before),actual=layout(row);
+  if(providers){
+   if(section!=='providers'||Object.hasOwn(old.sheets||{},'providers')||rows.length)return false;
+  }else if(!customSection(section)||Object.hasOwn(old.checklist_types||{},section)||Object.hasOwn(old.sheets||{},section))return false;
+  const expected={...old,sheets:{...old.sheets,[section]:expectedSheet}};
+  if(!providers)expected.checklist_types={...old.checklist_types,[section]:label};
+  if(!templateEqual(actual,expected))return false;
+  return rows.length===titles.length&&new Set(rows.map(item=>item.id)).size===rows.length&&rows.every((item,i)=>item.id&&item.user_id===c.owner&&item.work_id===c.work&&item.section===section&&item.title===titles[i]&&Number(item.position)===i&&!item.notes&&!item.due_date&&!item.completed_at&&!Object.keys(item.cell_values||{}).length);
+ };
+ const confirm=(row,section,rows)=>{
+  pendingTemplateCopies.delete(slot);cacheWork(row);
+  if(!providers)CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(item=>item.work_id!==c.work||item.section!==section).concat(rows);
+  checklistSnapshot=null;checkSection=section;query='';renderChecklist();statusMessage(providers?'Formato de proveedores copiado.':'Plantilla copiada.');
+ };
+ const verify=async()=>{
+  const latest=await templateWork(c.work,c.owner);
+  if(!live(c))return false;
+  if(latest.updated_at===before.updated_at)return true;
+  const recent=layout(latest),old=layout(before);
+  const added=Object.keys(recent.checklist_types||{}).filter(id=>!Object.hasOwn(old.checklist_types||{},id));
+  const section=providers?'providers':added.length===1?added[0]:'';
+  const rows=section&&!providers?await templateRows(c.work,section,c.owner):[];
+  if(!live(c))return false;
+  if(section&&eligible(latest,section,rows)){confirm(latest,section,rows);return false;}
+  attempt.unclear=true;cacheWork(latest);checklistSnapshot=null;showTemplateCopy(c,attempt);
+  return false;
+ };
+ busy=true;lockSheet(true);
+ try{
+  if(checkFirst&&!await verify())return;
+  if(!live(c))return;
+  pendingTemplateCopies.set(slot,attempt);
+  let failure=null;
+  try{
+   const result=await eliteRequest('/rest/v1/rpc/tc_copy_checklist_template',{method:'POST',body:JSON.stringify({source_work:source.work,source_section:source.section,target_work:c.work,target_section:providers?'providers':null,expected_updated_at:before.updated_at})});
+   if(!live(c))return;
+   if(eligible(result?.work,result?.section,result?.rows)){confirm(result.work,result.section,result.rows);return;}
+  }catch(error){failure=error;}
+  if(!live(c)||!await verify())return;
+  if(failure?.status>=400&&failure.status<500&&![408,409,429].includes(failure.status)){
+   pendingTemplateCopies.delete(slot);sheetError(failure.message);return;
+  }
+  showTemplateCopy(c,attempt);
+ }catch(error){if(live(c))showTemplateCopy(c,attempt);}
+ finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}
+}
 async function applyTemplate(value){
  if(busy||!work())return;
  if(Object.hasOwn(sections(),value)){query='';return openChecklist(value,checkWorkId)}
@@ -144,19 +219,22 @@ async function applyTemplate(value){
  const select=$('tcTemplateSelect');
  if(select)select.value=checkSection;
  if(!source)return;
- const c=ctx(),w=work(),providers=source.section==='providers';
+ const c=ctx(),before=work(),providers=source.section==='providers',waiting=pendingTemplateCopies.get(templateCopyKey(c));
+ if(waiting){showTemplateCopy(c,waiting);return;}
  if(!confirm(providers?'¿Copiar el formato de Subcontratas y Proveedores?':'¿Crear una plantilla independiente con los nombres de filas y las columnas de «'+source.label+'»?'))return;
  busy=true;lockSheet(true);
+ let attempt;
  try{
-  const result=await eliteRequest('/rest/v1/rpc/tc_copy_checklist_template',{method:'POST',body:JSON.stringify({source_work:source.work,source_section:source.section,target_work:c.work,target_section:providers?'providers':null,expected_updated_at:w.updated_at})});
-  if(!sameOwner(c))return;
-  if(!result?.work||result.work.id!==c.work||typeof result.section!=='string'||!Array.isArray(result.rows))throw Error('No se pudo confirmar la copia. Actualiza la aplicación.');
-  NATIVE_WORKS=NATIVE_WORKS.map(x=>x.id===c.work?result.work:x);
-  const added=new Set(result.rows.map(r=>r.id));
-  CHECKLIST_ITEMS=CHECKLIST_ITEMS.filter(r=>!added.has(r.id)).concat(result.rows);
-  if(live(c)){checkSection=result.section;query='';renderChecklist();statusMessage('Plantilla copiada.')}
+  const [origin,rows]=await Promise.all([templateWork(source.work,c.owner),providers?[]:templateRows(source.work,source.section,c.owner,'user_id,work_id,section,title')]);
+  if(!live(c))return;
+  if(!Array.isArray(rows)||rows.some(item=>item.user_id!==c.owner||item.work_id!==source.work||item.section!==source.section||typeof item.title!=='string'))throw Error('No se pudo comprobar la plantilla de origen. No se inició la copia.');
+  const actual=layout(origin),sheet=actual.sheets?.[source.section]||{};
+  const label=String(actual.checklist_type_labels?.[source.section]||'').trim()||String(actual.checklist_types?.[source.section]||'').trim()||CHECK_SECTIONS[source.section]||'Checklist';
+  const expectedSheet=templateNulls(Object.fromEntries(['columns','hidden_columns','widths','scale'].map(key=>[key,sheet[key]])));
+  attempt={before,source,providers,expectedSheet,titles:rows.map(item=>item.title),label:label.slice(0,100),unclear:false};
  }catch(e){if(live(c))sheetError(e.message)}
  finally{if(sameOwner(c)){busy=false;if(live(c))lockSheet(false)}}
+ if(live(c)&&attempt)return finishTemplateCopy(c,attempt,false);
 }
 function defaultSection(w){
  return ({execution:'execution',closing:'close'})[w?.execution_state]||'prep';
@@ -300,7 +378,7 @@ renderChecklist=function(){
  $('sheetWork').onchange=e=>{query='';openChecklist(null,e.target.value,supplier)};
  $('sheetSearch').oninput=e=>{const pos=e.target.selectionStart;query=e.target.value;renderChecklist();$('sheetSearch').focus();$('sheetSearch').setSelectionRange(pos,pos)};
  document.querySelectorAll('[data-found-work]').forEach(b=>b.onclick=()=>{query='';openChecklist(null,b.dataset.foundWork,supplier)});document.querySelectorAll('[data-column-menu]').forEach(b=>b.onclick=()=>tcSheetColumn(b.dataset.columnMenu));document.querySelectorAll('[data-sheet-delete]').forEach(b=>b.onclick=()=>removeRow(b.dataset.sheetDelete));$('sheetAddRow').onclick=()=>providers?editWorkContractor():addRow();bindTable(cfg,left,top);
- const pending=!providers&&pendingChecklistEdits.get(checklistRowKey(ctx()));if(pending)showPendingChecklistEdit(ctx(),pending);
+ const pendingCopy=pendingTemplateCopies.get(templateCopyKey(ctx())),pending=!providers&&pendingChecklistEdits.get(checklistRowKey(ctx()));if(pendingCopy)showTemplateCopy(ctx(),pendingCopy);else if(pending)showPendingChecklistEdit(ctx(),pending);
 };
 function sheetRevisionConflict(){const error=Error('La fila cambió en otro dispositivo. Actualiza antes de guardar.');error.code='TC_CHECKLIST_REVISION';return error}
 async function writeRow(row,payload,providers,c){const table=providers?'elite_work_contractors':'elite_work_checklist_items',rows=await eliteRequest('/rest/v1/'+table+'?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});if(!live(c))return;if(rows?.length!==1)throw sheetRevisionConflict();if(providers)WORK_CONTRACTORS=WORK_CONTRACTORS.map(x=>x.id===row.id?rows[0]:x);else CHECKLIST_ITEMS=CHECKLIST_ITEMS.map(x=>x.id===row.id?rows[0]:x);renderChecklist()}
@@ -549,5 +627,5 @@ function bindTable(cfg,left,top){
  });
 }
 const oldControls=renderControlTable;renderControlTable=function(){if(['checklist','supplierChecklist'].includes(mode)&&checkSection==='providers'){checkWorkId=planningWork||checkWorkId;return renderChecklist()}return oldControls()};
-const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){sheetObserver?.disconnect();sheetObserver=null;query='';registryQuery='';registryKind='';registryArchived=false;loadSequence++;checklistSnapshot=null;pendingChecklistRows.clear();pendingChecklistEdits.clear();busy=false;return oldEnd(...args)};
+const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){sheetObserver?.disconnect();sheetObserver=null;query='';registryQuery='';registryKind='';registryArchived=false;loadSequence++;checklistSnapshot=null;pendingChecklistRows.clear();pendingChecklistEdits.clear();pendingTemplateCopies.clear();busy=false;return oldEnd(...args)};
 })(window);
