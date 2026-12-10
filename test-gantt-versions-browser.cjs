@@ -22,6 +22,45 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   });
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
+  for(const width of [390,1366]){
+   const taskPage=await browser.newPage({viewport:{width,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+   try{
+    await taskPage.goto('http://127.0.0.1:'+port);
+    await taskPage.waitForFunction(()=>window.qaState&&qaState().plans>0&&nativeReady);
+    const metric=await taskPage.evaluate(()=>{
+     const format=Intl.DateTimeFormat;let constructions=0;
+     Intl.DateTimeFormat=new Proxy(format,{construct(target,args){
+      if(args[0]==='sv-SE'&&args[1]?.timeZone==='Europe/Madrid')constructions++;
+      return Reflect.construct(target,args);
+     }});
+     try{
+      const today=new format('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      const days=[-1,0,1].map(delta=>new Date(Date.parse(today+'T12:00:00Z')+delta*86400000).toISOString());
+      OWN_TASKS=Array.from({length:450},(_,i)=>({id:'qa-task-'+i,title:'Rendimiento QA '+String(i).padStart(3,'0'),category:'personal',priority:i%10===0?'urgent':'normal',status:'pending',due_at:days[i%3]}));
+      CHECKLIST_ITEMS=[];
+      WORK_PLANS=[];
+      taskQuery='';
+      const start=performance.now();
+      tasks('all');
+      const rows=document.querySelectorAll('#taskResults .home-row').length;
+      const groups=['overdue','today','future'].map(key=>document.querySelectorAll('#home-'+key+' .home-row').length);
+      const search=document.getElementById('taskSearch');
+      search.value='Rendimiento QA 099';search.dispatchEvent(new Event('input',{bubbles:true}));
+      const remaining=document.querySelector('#taskResults .home-name')?.textContent.trim();
+      const elapsed=performance.now()-start;
+      return {rows,groups,remaining,elapsed,constructions,summer:madridDay('2026-07-01T22:05:00Z'),winter:madridDay('2026-12-01T22:05:00Z')};
+     }finally{Intl.DateTimeFormat=format;}
+    });
+    console.log('Tareas '+width+'px (Chromium): '+JSON.stringify(metric));
+    assert.equal(metric.rows,450);
+    assert.deepEqual(metric.groups,[150,150,150]);
+    assert.equal(metric.remaining,'Rendimiento QA 099');
+    assert.equal(metric.summer,'2026-07-02');
+    assert.equal(metric.winter,'2026-12-01');
+    assert(metric.constructions<=1,'Tareas reuses the Madrid civil-date formatter across rendering and search');
+   }finally{await taskPage.close();}
+  }
+
   const menus=await page.evaluate(()=>{
    const fire=el=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});el.dispatchEvent(e);return e.defaultPrevented};
    const board=document.querySelector('.g-board'),name=board.querySelector('.g-name b'),bar=board.querySelector('.g-bar');
