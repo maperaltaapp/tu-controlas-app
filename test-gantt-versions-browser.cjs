@@ -655,14 +655,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(id=>openChecklist('execution',id),checklistWork);
   await page.evaluate(id=>openChecklist('prep',id),checklistWork);
   assert.equal(await checklistDate.inputValue(),'2026-12-11','The pending date survives leaving the template');
-  editReadFails=false;await checkEdit.click();await checkEdit.waitFor({state:'detached'});
+  editReadFails=false;await checkEdit.click();
+  await targetChecklistEdit.locator('input[type=date]:not([aria-invalid])').waitFor();
   assert.equal(editAttempts.length,1,'A confirmed edited date is never patched again');
   assert.equal(await checklistDate.inputValue(),'2026-12-11');
   editCase='not-sent';
   await checklistCompleted.check();await checkEdit.waitFor({timeout:5000});
   assert(await checklistCompleted.isChecked());assert.equal(await checklistCompleted.getAttribute('aria-invalid'),'true');
   assert.match(await targetChecklistEdit.locator('.tc-completion span').innerText(),/Sin confirmar/);
-  await checkEdit.click();await checkEdit.waitFor({state:'detached'});
+  await checkEdit.click();
+  await targetChecklistEdit.locator('.tc-completion span').filter({hasText:/^Completado$/}).waitFor();
   assert.equal(editAttempts.length,3);assert.equal(editAttempts[1].completed_at,editAttempts[2].completed_at,'Reuses the original completion timestamp');
   assert.match(await targetChecklistEdit.locator('.tc-completion span').innerText(),/^Completado$/);
   editCase='concurrent';
