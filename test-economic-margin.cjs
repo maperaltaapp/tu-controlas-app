@@ -296,3 +296,21 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.equal(JSON.stringify(worksheet),initial);
  console.log('PASS: versioned forecast margin uses frozen sale only if the approved planning reference is proven; unversioned fallback unchanged.');
 }
+
+{
+ const cut='2026-11-30',start='2026-11-01',end='2026-12-10';
+ const rows=[{id:'a',start,end,observations:[{date:'2026-11-25',percent:50}]}];
+ const plan={phases:rows,baseline:rows,baseline_at:start};
+ const baseline={snapshot_type:'baseline',as_of:start,total_cost:1000,activity_costs:[{activity_id:'a',amount:1000}]};
+ const ledger=[{kind:'actual',activity_id:'a',amount:400,entry_date:'2026-11-25'}];
+ const clean=M.evm(plan,ledger,cut,baseline);
+ assert.equal(clean.ev,500);assert.equal(clean.ac,400);assert.equal(clean.cpi,1.25);assert.equal(clean.pv,750);
+ const corrupt={...plan,phases:[{...rows[0],observations:[...rows[0].observations,{date:'2026-11-28T10:00Z',percent:99},{date:'2026-11-00',percent:85}]}]};
+ const withBadPosting=[...ledger,{kind:'actual',activity_id:'a',entry_date:'2026-11-00',amount:1000}];
+ assert.deepEqual(M.evm(corrupt,withBadPosting,cut,baseline),clean,'PMI uses the same valid civil dates as Control de Avance');
+ const badBaseline={...plan,baseline:[{...rows[0],start:'2026-11-31'}]};
+ const unavailable=M.evm(badBaseline,ledger,cut,baseline);
+ assert.equal(unavailable.pv,null);assert.equal(unavailable.spi,null);
+ assert.equal(unavailable.ev,500);assert.equal(unavailable.ac,400);
+ assert.equal(M.evm(plan,ledger,cut,{...baseline,as_of:'2026-12-01'}).validBaseline,false,'Do not use a later cost reference at an earlier cutoff');
+}

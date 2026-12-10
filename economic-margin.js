@@ -193,17 +193,22 @@ function summary({records=[],date,offerCost=null,contract=null,referenceEconomic
   gapOffer:currentMarg!==null&&offerMarg!==null?currentMarg-offerMarg:null,
   gapInitial:currentMarg!==null&&initialMarg!==null?currentMarg-initialMarg:null};
 }
+function pmiDay(value){
+ if(typeof value!=='string')return NaN;
+ const n=day(value);
+ return Number.isFinite(n)&&new Date(n*86400000).toISOString().slice(0,10)===value?n:NaN;
+}
 function measured(row,date){
  let latest=null,value=null;
  for(const observation of row.observations||[]){
-  if(!(observation?.date<=date)||latest!==null&&observation.date<latest)continue;
+  if(!(observation?.date<=date)||latest!==null&&observation.date<latest||!Number.isFinite(pmiDay(observation.date)))continue;
   const percent=explicitAmount(observation.percent);
   if(percent!==null&&percent<=100){latest=observation.date;value=percent;}
  }
  return value;
 }
 function plannedCostFractions(rows,date,calendar){
- const cut=day(date),bounds=rows.map(b=>[day(b.start),day(b.end)]);
+ const cut=pmiDay(date),bounds=rows.map(b=>[pmiDay(b.start),pmiDay(b.end)]);
  if(!Number.isFinite(cut)||!bounds.length||bounds.some(([a,b])=>!Number.isFinite(a)||!Number.isFinite(b)||b<a))return null;
  if(!calendar)return bounds.map(([a,b])=>Math.max(0,Math.min(1,(cut-a+1)/(b-a+1))));
  const working=globalThis.TCWorkCalendar?.working,from=Math.min(...bounds.map(b=>b[0])),to=Math.max(...bounds.map(b=>b[1]));
@@ -228,7 +233,8 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  plan=globalThis.TCGanttVersions?.activePlan(plan,date)||plan;
  const empty={bac:null,pv:null,ev:null,ac:null,cpi:null,spi:null,eacTrend:null,validBaseline:false};
  if(Object.hasOwn(plan||{},'reference_economic_id')&&approved?.id!==plan.reference_economic_id)return empty;
- if(!approved||approved.snapshot_type!=='baseline'||!Array.isArray(approved.activity_costs))return empty;
+ if(!Number.isFinite(pmiDay(date))||!approved||approved.snapshot_type!=='baseline'||!Array.isArray(approved.activity_costs))return empty;
+ if(approved.as_of!==undefined&&(!Number.isFinite(pmiDay(approved.as_of))||approved.as_of>date))return empty;
  const now=leaves(plan?.phases),original=leaves(plan?.baseline),lines=approved.activity_costs;
  if(!now.length||lines.length!==now.length||original.length!==now.length)return empty;
  const byId=new Map(lines.map(i=>[i?.activity_id,explicitAmount(i?.amount)])),baseId=new Map(original.map(r=>[r.id,r]));
@@ -242,7 +248,7 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
   const accounted=new Set();
   let total=0;
   for(const entry of entries||[]){
-   if(entry.kind!=='actual'||!(entry.entry_date<=date))continue;
+   if(entry.kind!=='actual'||!(entry.entry_date<=date)||!Number.isFinite(pmiDay(entry.entry_date)))continue;
    const amount=explicitAmount(entry.amount);
    if(amount===null)continue;
    accounted.add(entry.activity_id);
