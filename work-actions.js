@@ -539,14 +539,23 @@ function assignmentIncidentList(rows){
   ${pending.length>3?`<details><summary>Ver las ${pending.length-3} incidencias pendientes restantes</summary><ul>${list(pending.slice(3))}</ul></details>`:''}
   ${resolved.length?`<details><summary>Historial resuelto (${resolved.length})</summary><ul>${list(resolved)}</ul></details>`:''}`;
 }
+function assignmentScheduleKey(row){
+ return JSON.stringify([row?.contractor_id||null,row?.start||null,row?.end||null]);
+}
+function assignmentScheduleChanged(before,after){
+ const company=after?.contractor_id||null;
+ return company?(assignmentScheduleKey(before)!==assignmentScheduleKey(after)):!!before?.contractor_id;
+}
+root.tcAssignmentScheduleChanged=assignmentScheduleChanged;
+root.tcAssignmentScheduleTarget=(work,row)=>JSON.stringify([work,row.id,row.start||null,row.end||null]);
 root.tcPlanAssignmentReview=async function(payload,previous){
- const original=new Map(previous.map(row=>[row.id,row.contractor_id]));
- const changed=payload.new_phases.filter(row=>(original.get(row.id)||null)!==(row.contractor_id||null));
+ const original=new Map(previous.map(row=>[row.id,row]));
+ const changed=payload.new_phases.filter(row=>assignmentScheduleChanged(original.get(row.id),row));
  const companyIds=[...new Set(changed.map(row=>row.contractor_id).filter(Boolean))];
  const rows=await loadCompanyIncidents(companyIds);
  const incidentGroups=companyIds.map(company=>({company,name:CONTRACTORS.find(c=>c.id===company)?.name||'Empresa',rows:rows.filter(row=>row.contractor_id===company)})).filter(group=>group.rows.length);
  const incidentsByCompany=new Map(incidentGroups.map(group=>[group.company,group.rows]));
- const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,payload.target_work+':'+row.id,incidentsByCompany.get(row.contractor_id)||[])})));
+ const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,root.tcAssignmentScheduleTarget(payload.target_work,row),incidentsByCompany.get(row.contractor_id)||[])})));
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
 };
 // Confirm the exact original write after a response is lost. No second write

@@ -1383,13 +1383,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.match(proposal.message,/Conflicto de disponibilidad/,JSON.stringify(proposal));
   assert.equal(proposal.button,true,JSON.stringify(proposal));
   const proposedDate=proposal.date;
+  await page.evaluate(async ({contractor})=>{
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:contractor,incident_date:planningToday(),description:'Nueva incidencia al reprogramar la misma empresa'})});
+  },bulk);
   await page.getByRole('button',{name:'Revisar disponibilidad'}).click();
-  await page.locator('#gaAvailability').getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  const movedReview=page.getByRole('group',{name:'Avisos para esta asignación'});
+  await movedReview.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  await movedReview.getByText('Nueva incidencia al reprogramar la misma empresa',{exact:true}).waitFor();
   assert.equal(await page.locator('#gaStart').inputValue(),proposedDate);
+  assert.notEqual(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
   await page.fill('#gaReason','QA: aceptar la nueva fecha propuesta');
   await page.locator('#gActivityForm button.dark').click();
   await page.locator('#gActivityForm').waitFor({state:'detached'});
-  assert.equal(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
+  const rescheduledAssignment=await page.evaluate(async ({work,activity})=>{
+   const [saved]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return saved.phases.find(row=>row.id===activity);
+  },bulk);
+  assert.equal(rescheduledAssignment.start,proposedDate);
+  assert.equal(rescheduledAssignment.company_incident_review.count,2);
+  assert.notEqual(rescheduledAssignment.company_incident_review.fingerprint,savedAssignment.fingerprint);
+  console.log('PASS assignment reschedule: same provider, updated incidents and new dates confirmed together.');
   assert.equal(await page.locator('#gReviewAvailability').count(),0);
   const incidentFixture=await page.evaluate(company=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;

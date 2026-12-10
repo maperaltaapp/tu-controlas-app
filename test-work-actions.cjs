@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const nodes=new Map(),node=key=>{if(!nodes.has(key))nodes.set(key,{hidden:false,innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null},append(){},setAttribute(){},querySelectorAll(){return[]}});return nodes.get(key)};
-const calls=[];let resolveReports;const context=vm.createContext({console,Date,structuredClone,crypto:{randomUUID:()=> 'new-id'},document:{createElement:()=>node('created'+nodes.size),getElementById:node,querySelector:node,querySelectorAll:()=>[]},session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,selectedSection:'gantts',mode:'gantts',G2:{work:'a'},NATIVE_WORKS:[{id:'a',name:'A'},{id:'b',name:'B'},{id:'archived',archived_at:'yes'}],taskWork:'all',checkWorkId:'b',planningWork:'b',followWork:'b',workDetailId:'b',followDraft:{incidents:[{name:'Anterior',state:'open',severity:'warning'}]},DAILY_REPORTS:[],selectSection(name){context.selectedSection=name},render(){},show(){},sessionViewEnded(){context.sessionEpoch++;context.session=null},collectFollowRows(kind){return kind},renderFollowEditor(){},openTaskForm(id,work){calls.push(['task',id,work])},editDailyReport(id,work){calls.push(['part',id,work])},planningToday:()=> '2026-11-20',statusMessage:(s)=>calls.push(['error',s]),readAll:()=>new Promise(resolve=>resolveReports=resolve),editContractor(){},dialogForm(){}});context.window=context;vm.runInContext(fs.readFileSync('work-actions.js','utf8'),context);const run=s=>vm.runInContext(s,context);
+const calls=[];let resolveReports;const context=vm.createContext({console,Date,structuredClone,TextEncoder,crypto:{randomUUID:()=> 'new-id'},document:{createElement:()=>node('created'+nodes.size),getElementById:node,querySelector:node,querySelectorAll:()=>[]},session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,selectedSection:'gantts',mode:'gantts',G2:{work:'a'},NATIVE_WORKS:[{id:'a',name:'A'},{id:'b',name:'B'},{id:'archived',archived_at:'yes'}],taskWork:'all',checkWorkId:'b',planningWork:'b',followWork:'b',workDetailId:'b',followDraft:{incidents:[{name:'Anterior',state:'open',severity:'warning'}]},DAILY_REPORTS:[],selectSection(name){context.selectedSection=name},render(){},show(){},sessionViewEnded(){context.sessionEpoch++;context.session=null},collectFollowRows(kind){return kind},renderFollowEditor(){},openTaskForm(id,work){calls.push(['task',id,work])},editDailyReport(id,work){calls.push(['part',id,work])},planningToday:()=> '2026-11-20',statusMessage:(s)=>calls.push(['error',s]),readAll:()=>new Promise(resolve=>resolveReports=resolve),editContractor(){},dialogForm(){}});context.window=context;vm.runInContext(fs.readFileSync('work-actions.js','utf8'),context);const run=s=>vm.runInContext(s,context);
 // Exercise the same search normalizer as the deployed page.
 vm.runInContext(fs.readFileSync('index.html','utf8').split('\n').filter(line=>/^function tcSearch/.test(line)).join('\n'),context);
 const overlaps=rows=>JSON.parse(JSON.stringify(context.tcResourceOverlaps(rows,{id:'self',concept:'pump',from:'2026-12-05',to:'2026-12-07'})));
@@ -20,6 +20,29 @@ assert.equal(checked(request,{...calendarResource,activity_id:null}).length,1,'G
 assert.equal(checked(request,calendarResource,work=>work==='work-a'?null:weekdays).length,1,'Missing calendar keeps the date-based warning');
 const common=checked({...request,from:'2026-12-04',to:'2026-12-08'},calendarResource,work=>work==='work-a'?{...weekdays,exceptions:[{date:'2026-12-07',working:false}]}:weekdays);
 assert.deepEqual(JSON.parse(common[0].calendarKey),[['2026-12-04','2026-12-04'],['2026-12-08','2026-12-08']]);
+async function assignmentDateReview(){
+ const oldRead=context.readAll,oldCrypto=context.crypto,oldCompanies=context.CONTRACTORS;
+ const before={id:'a',contractor_id:'company-a',start:'2026-12-01',end:'2026-12-04'};
+ const moved={...before,start:'2026-12-02',end:'2026-12-05'};
+ let calls=0;
+ context.crypto=require('node:crypto').webcrypto;
+ context.CONTRACTORS=[{id:'company-a',name:'Empresa A'}];
+ context.readAll=async (table,query)=>{
+  calls++;assert.equal(table,'elite_incidents');assert.match(query,/company-a/);
+  return [{id:'issue',contractor_id:'company-a',updated_at:'2026-12-02',status:'open'}];
+ };
+ try{
+  const review=async row=>context.tcPlanAssignmentReview({target_work:'a',new_phases:[row]},[before]);
+  assert.equal((await review({...before,name:'Otro nombre'})).changes.length,0);
+  assert.equal(calls,0,'A label edit does not even load incidents');
+  const movedReview=await review(moved);
+  assert.equal(movedReview.incidentGroups.length,1);
+  assert.equal(movedReview.changes[0].review.count,1);
+  assert.notEqual(movedReview.signature,(await review({...moved,end:'2026-12-06'})).signature);
+  assert.equal((await review({...moved,contractor_id:null})).changes[0].review,null);
+  assert.equal(calls,2,'A removal needs no incident lookup');
+ }finally{context.readAll=oldRead;context.crypto=oldCrypto;context.CONTRACTORS=oldCompanies;}
+}
 async function assignmentRetry(){
  const draft={id:'save-id',work_id:'a',contractor_id:'a-id',concept_id:'c-id',activity_id:'activity',entry_date:'2026-12-07',planned_end:'2026-12-08',planned_quantity:2.5,notes:'Prueba'};
  const saved={...draft,planned_quantity:'2.500',entry_date:'2026-12-07T00:00:00+00:00'};
@@ -55,7 +78,7 @@ async function assignmentRetry(){
  const beforeClose=confirmed.length;
  assert.equal(await save(draft),false);assert.equal(confirmed.length,beforeClose);
 }
-(async()=>{await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
+(async()=>{await assignmentDateReview();await assignmentRetry();assert.equal(run('tcActionContext()'),'a');context.selectedSection='checklist';assert.equal(run('tcActionContext()'),'b');context.selectedSection='contractors';assert.equal(run('tcActionContext()'),'b');context.selectedSection='calendar';assert.equal(run('tcActionContext()'),null);context.selectedSection='tasks';context.taskWork='a';assert.equal(run('tcActionContext()'),'a');context.taskWork='archived';assert.equal(run('tcActionContext()'),null);
 context.selectedSection='gantts';await run("tcQuickCreate('task')");assert.deepEqual(calls.pop(),['task',null,'a']);
 context.selectedSection='gantts';
 const headerOpen=run("tcQuickCreate('part')");assert.equal(resolveReports,undefined,'header delegates without downloading reports');await headerOpen;
