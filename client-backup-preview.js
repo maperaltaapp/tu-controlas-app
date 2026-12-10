@@ -1,8 +1,9 @@
-/* TU CONTROLAS: inspección LOCAL de exportaciones; jamás escribe ni envía datos a servidor. */
+/* TU CONTROLAS: verifica exportaciones localmente. El expediente nunca se sube para comprobar una obra. */
 (function(root){
 'use strict';
 const SIZE_LIMIT=60*1024*1024;
 const MAX_WARNINGS=20;
+const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const WORK_SECTIONS={
  elite_tasks:'Tareas',
  elite_work_plans:'Planificación de obra',
@@ -45,6 +46,64 @@ async function buildWorkCopy({file,userId,exportApi,workId,expectedHash,guard=()
  const digest=await root.crypto.subtle.digest('SHA-256',bytes);guard();
  const sha256=[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
  return {json:JSON.stringify({...copy,integrity:{algorithm:'SHA-256',sha256}}),filename:'tu-controlas-obra-'+sha256.slice(0,12)+'.json'};
+}
+function exactRevision(value){
+ if(typeof value!=='string')return null;
+ // Normalize UTC spelling, without rounding away microseconds of a row revision.
+ const match=/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(?:Z|\+00(?::?00)?)$/.exec(value);
+ return match?match[1]+'T'+match[2]+'.'+(match[3]||'').padEnd(6,'0')+'Z':null;
+}
+function workCompanyIds(rows){
+ const result=new Set(),pending=[rows];
+ while(pending.length){
+  const value=pending.pop();
+  if(!value||typeof value!=='object')continue;
+  for(const [key,item] of Object.entries(value)){
+   if((key==='contractor_id'||key==='company_id')&&typeof item==='string'&&item)result.add(item);
+   if(key==='activity_key'&&Array.isArray(item)&&typeof item[2]==='string'&&item[2])result.add(item[2]);
+   if(item&&typeof item==='object')pending.push(item);
+  }
+ }
+ return [...result].sort();
+}
+async function checkWorkRecovery({file,userId,exportApi,workId,expectedHash,guard=()=>{},read}){
+ if(!UUID.test(workId)||!UUID.test(userId)||typeof read!=='function')throw Error('No se puede comprobar la obra.');
+ const snapshot=await verifiedFile({file,userId,exportApi,guard});
+ if(snapshot.version!==4||!expectedHash||snapshot.integrity?.sha256!==expectedHash)
+  throw Error('Vuelve a verificar la copia de origen.');
+ const work=snapshot.tables.elite_works.find(row=>row.id===workId);
+ if(!work)throw Error('La obra seleccionada no aparece en la copia.');
+ const owner='user_id=eq.'+encodeURIComponent(userId);
+ const scopedRead=async(table,q)=>{guard();const rows=await read(table,q);guard();if(!Array.isArray(rows))throw Error('No se pudo verificar el destino.');return rows;};
+ const existing=await scopedRead('elite_works','select=id,user_id&'+owner+'&id=eq.'+encodeURIComponent(workId)+'&limit=1');
+ if(existing.length>1||existing.some(row=>row.id!==workId||row.user_id!==userId))throw Error('No se pudo verificar el destino.');
+ if(existing.length)return {workId,state:'exists',restoreEnabled:false};
+ const tables=snapshot.tables;
+ if(['elite_ai_learnings','elite_ai_corrections'].some(table=>tables[table].some(row=>row.work_id===workId)))
+  return {workId,state:'unverified',restoreEnabled:false};
+ const scoped=[work];
+ for(const table of [...Object.keys(WORK_SECTIONS),'elite_plan_exceptions'])for(const row of tables[table]||[]){
+  if(row.work_id===workId)scoped.push(row);
+ }
+ const ids=workCompanyIds(scoped);
+ if(ids.length>100||ids.some(id=>!UUID.test(id)))return {workId,state:'unverified',restoreEnabled:false};
+ const expected=new Map(tables.elite_contractors.filter(row=>ids.includes(row.id)).map(row=>[row.id,exactRevision(row.updated_at)]));
+ const sourceCalendars=tables.elite_holiday_calendars;
+ if(ids.some(id=>!expected.get(id))||sourceCalendars.length>1||sourceCalendars.some(row=>!exactRevision(row.updated_at)||!Number.isInteger(row.revision)))
+  return {workId,state:'unverified',restoreEnabled:false};
+ const companyReads=[];
+ for(let offset=0;offset<ids.length;offset+=25){
+  companyReads.push(scopedRead('elite_contractors','select=id,user_id,updated_at&'+owner+'&id=in.('+ids.slice(offset,offset+25).join(',')+')'));
+ }
+ const [calendar,...groups]=await Promise.all([
+  scopedRead('elite_holiday_calendars','select=user_id,revision,updated_at&'+owner+'&limit=1'),...companyReads
+ ]);
+ const companies=groups.flat();
+ const companiesMatch=companies.length===ids.length&&new Set(companies.map(row=>row.id)).size===ids.length&&
+  companies.every(row=>row.user_id===userId&&expected.has(row.id)&&exactRevision(row.updated_at)===expected.get(row.id));
+ const calendarMatches=calendar.length===sourceCalendars.length&&calendar.every(row=>row.user_id===userId&&
+   row.revision===sourceCalendars[0].revision&&exactRevision(row.updated_at)===exactRevision(sourceCalendars[0].updated_at));
+ return {workId,state:companiesMatch&&calendarMatches?'basic-check':'unverified',restoreEnabled:false};
 }
 async function inspect({file,userId,exportApi=root.TCExport}){
  const snapshot=await verifiedFile({file,userId,exportApi,guard:()=>{}});
@@ -136,6 +195,6 @@ async function inspect({file,userId,exportApi=root.TCExport}){
   message:'Integridad SHA-256 comprobada en este dispositivo. '+(issueCount?'Se detectaron incoherencias entre registros. ':'')+'No se han restaurado ni subido datos.'
  };
 }
-root.TCBackupPreview={inspect,buildWorkCopy};
+root.TCBackupPreview={inspect,buildWorkCopy,checkWorkRecovery};
 if(typeof module!=='undefined')module.exports=root.TCBackupPreview;
 })(typeof window==='undefined'?globalThis:window);
