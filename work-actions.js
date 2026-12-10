@@ -4,7 +4,15 @@
 const $=id=>document.getElementById(id),SEVERITY={info:'Informativa',warning:'Incidencia',critical:'Crítica'},STATES={open:'Abierta',doing:'En seguimiento',resolved:'Resuelta'};
 let incidents=[],incidentWorks=new Set(),requestGeneration=0,navigationGeneration=0,incidentWork='',incidentCompany='',incidentState='all';
 let incidentQuery='',incidentFrom='',incidentTo='';
-const beforeSection=selectSection;selectSection=function(...args){navigationGeneration++;return beforeSection(...args)};
+let renderedGanttWork=null;
+const beforeSection=selectSection;
+selectSection=function(name,options){
+ const work=name==='gantts'&&options?.ganttRedraw?G2.work:null;
+ // A refresh of the current Gantt is not navigation. A different work or screen still is.
+ if(!work||name!==selectedSection||work!==renderedGanttWork)navigationGeneration++;
+ renderedGanttWork=work;
+ return beforeSection(name,options);
+};
 const context=()=>{const id=selectedSection==='gantts'?G2.work:selectedSection==='checklist'?checkWorkId:selectedSection==='contractors'?planningWork:selectedSection==='followup'?followWork:selectedSection==='incidents'?incidentWork:selectedSection==='works'?workDetailId:selectedSection==='tasks'&&taskWork!=='all'?taskWork:null;return NATIVE_WORKS.some(w=>w.id===id&&!w.archived_at)?id:null};
 root.tcActionContext=context;
 const beforeRender=render;render=function(...args){if(mode==='incidents')return openIncidents(incidentWork,incidentCompany);return beforeRender(...args)};
