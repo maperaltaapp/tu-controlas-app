@@ -375,6 +375,61 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const company=page.locator('.tc-company-scroll tbody tr').filter({hasText:'Aridos QA'});
   assert.equal(await company.count(),1);
   assert((await company.innerText()).includes('001234'));
+  const directoryQA=await page.evaluate(()=>{
+   const original=CONTRACTORS,normalize=tcSearchNormalize,localeCompare=String.prototype.localeCompare;
+   const compareDescriptor=Object.getOwnPropertyDescriptor(Intl.Collator.prototype,'compare');
+   const owner=session.user.id,epoch=sessionEpoch;
+   const sample=Array.from({length:850},(_,i)=>({id:'directory-qa-'+i,user_id:owner,name:'Medición QA '+(850-i),trade:i%2?'Ferralla industrial':'Pavimentos',phone:'611'+String(i).padStart(6,'0'),archived_at:i<50?'2026-11-20T00:00:00Z':null}));
+   // Compute the exact pre-change search and sort first, on the same fictitious directory.
+   const querySeries=['med','medicion','medición qa','medicion ferralla','611000701','sin coincidencia'];
+   let normalizations=0,comparisons=0;
+   tcSearchNormalize=value=>{normalizations++;return normalize(value)};
+   String.prototype.localeCompare=function(...args){comparisons++;return localeCompare.apply(this,args)};
+   Object.defineProperty(Intl.Collator.prototype,'compare',{...compareDescriptor,get(){const compare=compareDescriptor.get.call(this);return (...args)=>{comparisons++;return compare(...args)}}});
+   const expected=[];
+   const duplicateA={id:'directory-qa-tie-a',user_id:owner,name:'Medición QA 4',trade:'Pavimentos',phone:''};
+   const duplicateB={...duplicateA,id:'directory-qa-tie-b',name:'Medicion QA 4'};
+   try{
+    CONTRACTORS=sample.concat(duplicateB,duplicateA);
+    for(const term of querySeries)expected.push(CONTRACTORS.filter(row=>!row.archived_at&&tcSearchMatches(term,row.name,row.trade,row.phone)).sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base',numeric:true})||a.id.localeCompare(b.id)).map(row=>row.id));
+    const baseline={normalizations,comparisons};
+    normalizations=0;comparisons=0;tcSupplierTab();
+    const search=document.getElementById('supplierSearch'),body=document.getElementById('supplierBody');
+    const ids=()=>Array.from(document.querySelectorAll('#supplierBody [data-company]'),node=>node.dataset.company);
+    const set=(term,input=search)=>{input.value=term;input.dispatchEvent(new Event('input',{bubbles:true}))};
+    const results=[];let sameDOM=false,before=null;
+    const start=performance.now();
+    for(const [index,term] of querySeries.entries()){
+     set(term);results.push(ids());
+     if(index===0)before=body.firstElementChild;
+     if(index===1)sameDOM=before===body.firstElementChild;
+    }
+    const elapsed=performance.now()-start,measured={normalizations,comparisons,elapsed};
+    set('611000701');
+    CONTRACTORS=CONTRACTORS.map(row=>row.id==='directory-qa-701'?{...row,phone:'911000701'}:row);
+    set('911000701');const updated=ids();
+    document.getElementById('supplierState').click();
+    const inactive=document.getElementById('supplierSearch');set('611000001',inactive);const archived=ids();
+    sessionEpoch++;session={...session,user:{...session.user,id:'stale-directory-qa'}};
+    CONTRACTORS=[{id:'directory-qa-other',user_id:session.user.id,name:'Cuenta distinta',phone:'611000001'}];
+    tcSupplierTab();
+    set('611000001',inactive);
+    const other=ids(),otherQuery=document.getElementById('supplierSearch').value;
+    session={...session,user:{...session.user,id:owner}};sessionEpoch=epoch+2;
+    return {expected,results,sameDOM,baseline,measured,updated,archived,other,otherQuery};
+   } finally{
+    CONTRACTORS=original;tcSearchNormalize=normalize;String.prototype.localeCompare=localeCompare;Object.defineProperty(Intl.Collator.prototype,'compare',compareDescriptor);tcSupplierTab();
+   }
+  });
+  assert.deepEqual(directoryQA.results,directoryQA.expected);
+  assert(directoryQA.sameDOM,'Identical results preserve DOM rows');
+  assert(directoryQA.measured.normalizations*5<directoryQA.baseline.normalizations);
+  assert(directoryQA.measured.comparisons<directoryQA.baseline.comparisons);
+  assert.deepEqual(directoryQA.updated,['directory-qa-701']);
+  assert.deepEqual(directoryQA.archived,['directory-qa-1']);
+  assert.deepEqual(directoryQA.other,['directory-qa-other']);
+  assert.equal(directoryQA.otherQuery,'');
+  console.log('PASS directory search 852 fictitious companies: '+JSON.stringify({before:directoryQA.baseline,after:directoryQA.measured}));
   await company.click();
   await page.getByRole('button',{name:'Catálogo',exact:true}).click();
   await page.locator('#catalogNew').click();
