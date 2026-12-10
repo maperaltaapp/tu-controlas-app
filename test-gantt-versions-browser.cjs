@@ -2889,6 +2889,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaExcelCost=result;}});
   });
   await page.locator('[data-sheet-file]').setInputFiles(path.join(__dirname,'test-fixtures','costes-formulas-qa.xlsx'));
+  const workbookTabs=page.locator('[data-import-table]');
+  await workbookTabs.waitFor();
+  assert.deepEqual(await workbookTabs.locator('option').allTextContents(),['Calculado','Sin recalcular'],'Hidden and very hidden Excel tabs cannot be offered for imports');
+  assert.equal(await workbookTabs.locator('option:checked').innerText(),'Calculado','Start with the first visible sheet, not the calculation sheet');
+
   const checkFormula=page.locator('[data-import-confirm-formulas]'),applyExcel=page.locator('[data-import-apply]');
   await checkFormula.waitFor({timeout:5000});
   assert.equal(await page.locator('[data-import-preview] td small').count(),3,'Mark only calculated values in the selected import columns; totals and actual costs are omitted');
