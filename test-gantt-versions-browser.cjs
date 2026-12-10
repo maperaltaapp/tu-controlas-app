@@ -1735,7 +1735,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#workSale').inputValue(),'118000');
   assert(await page.locator('#workSale').evaluate(el=>el.readOnly),'Imported sale is preserved');
   await page.locator('#workNumber').fill('02608');await page.locator('#workLocation').fill('Museros, Valencia');
-  await page.locator('#workStart').fill('2026-12-17');await page.locator('#workEnd').fill('2026-12-29');
+  await page.locator('#workStart').fill('2026-12-17');await page.locator('#workEnd').fill('2027-01-09');
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    assert(await page.locator('#workForm').evaluate(form=>form.scrollWidth<=form.clientWidth+1),'Compact work form fits at '+width);
@@ -1745,10 +1745,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#portfolioQuery').fill('02608');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.locator('#portfolioQuery').fill('museros');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.setViewportSize({width:390,height:900});
-  for(const query of ['17/12/26','29/12/26','17/12/2026','2026-12-29','museros 17/12/26']){
+  for(const query of ['17/12/26','09/01/27','9/1/27','9/1/2027','2027-1-9','17/12/2026','2027-01-09','museros 17/12/26','museros 9/1/27']){
    await page.locator('#portfolioQuery').fill(query);
    assert.equal(await page.getByRole('button',{name:'Obra editada desde ingreso QA',exact:true}).count(),1,'Edited work found by '+query);
   }
+  await page.locator('#portfolioQuery').fill('7/12/26');
+  assert.equal(await page.getByRole('button',{name:'Obra editada desde ingreso QA',exact:true}).count(),0,'7 December must not match a 17 December start');
+  await page.locator('#portfolioQuery').fill('9/1/27');
   const listedPrice=page.locator('.tc-work-price:visible');
   await page.waitForFunction(()=>document.querySelector('.tc-work-price [data-price]')?.textContent.includes('118.000'));
   for(const width of [320,390,1366]){
