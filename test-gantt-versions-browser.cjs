@@ -2830,6 +2830,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#workName','Parte con historial lento QA');
   await page.click('#workSave');
   await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(()=>NATIVE_WORKS.some(row=>row.name==='Parte con historial lento QA'));
   const slowWork=await page.evaluate(()=>NATIVE_WORKS.find(row=>row.name==='Parte con historial lento QA').id);
   const slowDate='2026-10-26',nextDate='2026-10-27';
   const slowReports=()=>page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),slowWork);
@@ -2843,9 +2844,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const slowRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')
    &&url.searchParams.get('work_id')==='eq.'+slowWork
    &&url.searchParams.get('report_date')==='lt.'+nextDate;
-  let releaseSlow,slowReadStarted=false;
+  let releaseSlow,slowReadStarted=false,handledSlow;
   const holdSlow=new Promise(resolve=>{releaseSlow=resolve});
-  await page.route(slowRoute,async route=>{slowReadStarted=true;await holdSlow;await route.continue()});
+  await page.route(slowRoute,route=>{slowReadStarted=true;handledSlow=holdSlow.then(()=>route.continue());return handledSlow});
   try{
    await page.evaluate(({work,day})=>{void editDailyReport(null,work,day)},{work:slowWork,day:nextDate});
    await page.getByText('No se pudo consultar el parte anterior.',{exact:true}).waitFor({timeout:5500});
@@ -2861,7 +2862,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.locator('#daNote0').inputValue(),'La respuesta tardía no sustituye esta nota');
    await page.click('#dailySave');
    await page.locator('#dailyForm').waitFor({state:'detached'});
-  }finally{releaseSlow();await page.unroute(slowRoute)}
+  }finally{releaseSlow();await handledSlow;await page.unroute(slowRoute)}
   const [unchangedPrior,newSlow]=await slowReports();
   assert.deepEqual(unchangedPrior,slowPrior,'The history is unchanged');
   assert.equal(newSlow.report_date,nextDate);
