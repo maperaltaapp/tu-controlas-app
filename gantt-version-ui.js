@@ -18,35 +18,63 @@ function updatedCost(s){
  if(sheet)return sheet.worksheet_meta.totals?.updated==null?null:sheet;
  return s.costs.filter(c=>c.snapshot_type==='forecast'&&c.as_of<=planningToday()).sort((a,b)=>String(b.as_of).localeCompare(String(a.as_of)))[0];
 }
-function updatedCostLabel(s){const cost=updatedCost(s);return cost?'Coste previsto actualizado · '+String(cost.as_of).slice(0,10):'Sin costes actualizados'}
+function updatedCostLabel(s){if(s.economicFailed)return 'Corte económico no verificado';const cost=updatedCost(s);return cost?'Coste previsto actualizado · '+String(cost.as_of).slice(0,10):'Sin costes actualizados'}
 root.tcGanttPrintContext=()=>{const s=context(),v=current(),cost=isUpdated()?updatedCost(s):s.costs.find(c=>c.id===v?.economic_id);return {kind:s.kind,version:v,economicDate:cost?.as_of||null,references:isUpdated()?['contractual','planned'].filter(k=>s[k]).map(k=>reference(k)).filter(Boolean):[],phases:gRows()}};
 function loadReferences(){const s=context();if(s.loading)return s.loading;const epoch=sessionEpoch,work=G2.work,request=++loading;const live=()=>state===s&&sessionEpoch===epoch&&request===loading&&G2.work===work;s.loading=(async()=>{try{const [contracts,costs,proposals]=await Promise.all([readAll('elite_contract_plan_versions','work_id=eq.'+work+'&order=revision.desc'),readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc'),readAll('elite_contract_plan_drafts','work_id=eq.'+work)]);if(!live())return;s.legacy=contracts;s.proposals=proposals.map(proposal=>({id:'proposal-'+proposal.work_id,kind:'contractual',status:'legacy-draft',legacy:true,title:proposal.title,phases:M.durationWeights(proposal.items.map((p,i)=>({...p,id:p.source_activity_id||(p.activity_ids?.length===1?p.activity_ids[0]:crypto.randomUUID()),level:1,parent_id:null,weight:1,depends_on:[]})),TCWorkCalendar,tcCalendarForWork(work))}));s.costs=costs.map(c=>({...c,as_of:String(c.as_of).slice(0,10)}));s.loaded=true;s.loadFailed=false;if(mode==='gantts')gRender()}catch(e){if(live()){s.loaded=true;s.loadFailed=true;if(mode==='gantts')gMessage('No se pudieron cargar las referencias. '+e.message,true)}}finally{if(live())s.loading=null}})();return s.loading}
 function refreshEconomicCosts(){
  const s=context(),work=G2.work,epoch=sessionEpoch;
  if(s.economicRequest)return s.economicRequest;
  const live=()=>state===s&&sessionEpoch===epoch&&G2.work===work;
+ const show=(pending=false)=>{
+  if(!live()||mode!=='gantts')return;
+  const notice=pending?'Comprobando corte económico…':s.economicFailed?'Corte económico no verificado':null;
+  const date=document.querySelector('.gv-cost-date'),linked=document.querySelector('.gv-linked-cost');
+  if(date)date.textContent=notice||updatedCostLabel(s);
+  if(linked)linked.textContent=notice||costLabel(current());
+ };
+ show(true);
  s.economicRequest=(async()=>{try{
   const costs=await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc');
   if(!live())return;
-  s.costs=costs.map(c=>({...c,as_of:String(c.as_of).slice(0,10)}));s.economicFailed=false;
-  if(mode==='gantts'){
-   const date=document.querySelector('.gv-cost-date'),linked=document.querySelector('.gv-linked-cost');
-   if(date)date.textContent=updatedCostLabel(s);
-   if(linked)linked.textContent=costLabel(current());
-  }
- }catch(e){if(live())s.economicFailed=true}finally{if(live())s.economicRequest=null}})();
+  s.costs=costs.map(c=>({...c,as_of:String(c.as_of).slice(0,10)}));s.economicFailed=false;show();
+ }catch(e){if(live()){s.economicFailed=true;show()}}finally{if(live())s.economicRequest=null}})();
  return s.economicRequest;
 }
-root.tcGanttAwaitReferences=async()=>{const s=context();await Promise.all([s.loading,s.economicRequest]);return s===state&&!s.loadFailed&&!s.economicFailed};
+root.tcGanttAwaitReferences=async({forPrint=false}={})=>{
+ const s=context();
+ if(forPrint&&!s.loading&&!s.economicRequest){
+  if(!s.loaded||s.loadFailed)await loadReferences();
+  else await refreshEconomicCosts();
+ }else await Promise.all([s.loading,s.economicRequest]);
+ return s===state&&!s.loadFailed&&!s.economicFailed;
+};
 const baseOpen=openPlanning;openPlanning=function(id){if(G2.busy)return;const previous=G2.work,returning=mode!=='gantts';if(previous!==id&&G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de obra?'))return;if(previous!==id){G2.draft=null;state=null}baseOpen(id);const s=context();if(!s.loaded||s.loadFailed)loadReferences();else if(returning)refreshEconomicCosts()};
 function setView(kind,id=null){if(G2.busy)return;if(G2.draft&&!confirm('Hay cambios sin guardar. ¿Descartarlos y cambiar de planificación?'))return;const s=context();G2.draft=null;G2.selected=null;s.kind=kind;s.selected=id||(kind==='updated'?null:M.latest(versions(),kind)?.id||versions().filter(v=>v.kind===kind).at(-1)?.id||null);s.undo=[];s.redo=[];gRender()}
 function versionLabel(v){if(v.status==='legacy-draft')return 'Propuesta anterior · '+v.title;return (v.kind==='contractual'?'Contractual':v.version===0?'Planificación inicial':'Planificación')+' V'+v.version+' · '+(v.status==='approved'?'Aprobada':'Borrador')+(v.approved_date?' · '+v.approved_date:'')}
-function costLabel(v){const c=context().costs.find(c=>c.id===v?.economic_id);return c?(v.kind==='contractual'?'Coste de oferta':'Coste planificado')+' · '+String(c.as_of).slice(0,10):'Sin costes vinculados'}
+function costLabel(v){const s=context();if(s.economicFailed)return 'Corte económico no verificado';const c=s.costs.find(c=>c.id===v?.economic_id);return c?(v.kind==='contractual'?'Coste de oferta':'Coste planificado')+' · '+String(c.as_of).slice(0,10):'Sin costes vinculados'}
 const orderedJSON=value=>JSON.stringify(value,(_,part)=>part&&typeof part==='object'&&!Array.isArray(part)?Object.fromEntries(Object.keys(part).sort().map(key=>[key,part[key]])):part);
 function sameApproval(saved,pending){
  return saved?.id===pending.id&&saved.kind===pending.kind&&saved.status==='approved'&&
   Object.keys(pending.meta).every(key=>(saved[key]??null)===(pending.meta[key]??null))&&
   orderedJSON(saved.phases)===pending.phases;
+}
+function draftPhase(p){
+ return {id:p.id,name:p.name.trim(),start:p.start,end:p.end,level:p.level??1,parent_id:p.parent_id??null,
+  is_group:p.is_group??false,milestone:p.milestone??false,weight:p.weight,
+  weight_source:['manual','duration','cost'].includes(p.weight_source)?p.weight_source:null,
+  depends_on:p.depends_on??[],lag_days:p.lag_days??0,duration_days:p.duration_days??null,calendar_anchor:p.calendar_anchor??false,
+  ...(Object.hasOwn(p,'dependency_links')?{dependency_links:p.dependency_links}:{})};
+}
+function confirmedDraft(plan,intent){
+ if(!Array.isArray(plan?.reference_versions)||plan.revision!==intent.revision+1)return null;
+ const originals=plan.reference_versions.filter(v=>intent.ids.includes(v.id));
+ if(orderedJSON(originals)!==intent.originals)return null;
+ const added=plan.reference_versions.filter(v=>!intent.ids.includes(v.id));
+ if(added.length!==1)return null;
+ const [draft]=added;
+ return draft.id&&(!intent.id||(draft.id===intent.id&&draft.version===intent.version))&&draft.kind===intent.kind&&draft.status==='draft'&&draft.approved_date==null&&
+  Object.keys(intent.meta).every(k=>(draft[k]??null)===(intent.meta[k]??null))&&Array.isArray(draft.phases)&&
+  orderedJSON(draft.phases.map(draftPhase))===intent.phases?draft:null;
 }
 async function persistReference(rows,meta=null,approve=false,create=false){const s=context(),v=current(),work=G2.work,epoch=sessionEpoch,plan=planOf(work);if(G2.busy||!isUpdated()&&!create&&v?.status!=='draft')throw Error('Crea una nueva revisión para editar la referencia protegida.');if(!s.loaded)throw Error('Espera a que se carguen las referencias.');const kind=s.kind;if(!['planned','contractual'].includes(kind))throw Error('Selecciona el tipo de planificación.');
  if(approve&&meta?.economic_id){
@@ -66,28 +94,68 @@ async function persistReference(rows,meta=null,approve=false,create=false){const
   throw Error('La planificación cambió. Actualiza antes de volver a aprobar.');
  };
  const intent=approve?{id:v.id,kind,revision:plan.revision,meta,phases:orderedJSON(rows)}:null;
+ const submittedMeta=meta||{title:v.title,scope:v.scope,reason:v.reason,economic_id:v.economic_id};
+ const requestedDraft=!approve?orderedJSON({rows:rows.map(draftPhase),meta:submittedMeta}):null;
+ const draftKey=create?'create:'+kind:'edit:'+v?.id;
+ const pendingDrafts=s.pendingDrafts||(s.pendingDrafts=Object.create(null));
+ const readDraft=async pending=>{
+  const found=await readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(work)+'&user_id=eq.'+encodeURIComponent(uid()));
+  if(!active())return null;
+  const [stored]=found;
+  if(found.length===1&&stored.work_id===work&&stored.user_id===uid()){
+   if(stored.revision===pending.revision&&orderedJSON(stored.reference_versions||[])===pending.before)return null;
+   if(confirmedDraft(stored,pending))return stored;
+  }
+  throw Error('La planificación cambió. Actualiza antes de volver a guardar el borrador.');
+ };
  G2.busy=true;try{
  if(create){const identifiers=new Map(rows.map(p=>[p.id,/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p.id)?p.id:crypto.randomUUID()]));rows=rows.map(p=>({...p,id:identifiers.get(p.id),parent_id:p.parent_id?identifiers.get(p.parent_id)||null:null,depends_on:(p.depends_on||[]).map(id=>identifiers.get(id)),...(p.dependency_links?{dependency_links:p.dependency_links.map(e=>({...e,id:identifiers.get(e.id)}))}:{})}));if(rows.reduce((n,p)=>n+Number(p.weight||0),0)===0)rows=M.durationWeights(rows,TCWorkCalendar,tcCalendarForWork(work));}
+ const previous=plan.reference_versions||[];
+ const untouched=create?previous:previous.filter(r=>r.id!==v?.id);
+ const draftIntent=!approve?{kind,id:create?null:v.id,version:create?null:v.version,revision:plan.revision,request:requestedDraft,
+  ids:untouched.map(x=>x.id),originals:orderedJSON(untouched),before:orderedJSON(previous),
+  meta:{title:submittedMeta.title,scope:submittedMeta.scope||'',reason:submittedMeta.reason||'',economic_id:submittedMeta.economic_id||null,time_impact:submittedMeta.time_impact??null,cost_impact:submittedMeta.cost_impact??null},
+  phases:orderedJSON(rows.map(draftPhase))}:null;
  let raw=null;
  if(intent&&s.pendingApproval?.id===intent.id){
   raw=await checkPending(s.pendingApproval);if(!active())return false;
   if(raw&&!sameApproval(raw.reference_versions.find(r=>r.id===intent.id),intent))throw Error('La aprobación anterior ya existe con datos distintos. Revisa la versión aprobada.');
   s.pendingApproval=null;
  }
+ if(draftIntent&&pendingDrafts[draftKey]){
+  const pending=pendingDrafts[draftKey];
+  try{raw=await readDraft(pending)}catch(error){
+   if(error instanceof TypeError||error.status>=500)throw Error('Borrador sin confirmar. Vuelve a pulsar Guardar para comprobarlo.');
+   throw error;
+  }
+  if(!active())return false;
+  if(raw&&requestedDraft!==pending.request)throw Error('El borrador anterior ya existe con datos distintos. Restituye los datos para confirmar lo guardado.');
+  if(raw){draftIntent.phases=pending.phases;draftIntent.meta=pending.meta;}
+  delete pendingDrafts[draftKey];
+ }
  if(!raw)try{
-  raw=await eliteRequest('/rest/v1/rpc/tc_save_gantt_reference',{method:'POST',body:JSON.stringify({target_work:work,expected_revision:plan.revision,reference_kind:kind,reference_id:create?null:v?.id,new_phases:rows,reference_meta:meta||{title:v.title,scope:v.scope,reason:v.reason,economic_id:v.economic_id},approve})});
+  raw=await eliteRequest('/rest/v1/rpc/tc_save_gantt_reference',{method:'POST',body:JSON.stringify({target_work:work,expected_revision:plan.revision,reference_kind:kind,reference_id:create?null:v?.id,new_phases:rows,reference_meta:submittedMeta,approve})});
  }catch(error){
   if(!active())return false;
+  if(draftIntent&&(error instanceof TypeError||error.status>=500)){
+   pendingDrafts[draftKey]=draftIntent;
+   try{raw=await readDraft(draftIntent)}catch(verification){if(!(verification instanceof TypeError)&&!(verification.status>=500))throw verification;}
+   if(!active())return false;
+   if(!raw)throw Error('Borrador sin confirmar. Vuelve a pulsar Guardar para comprobarlo.');
+   delete pendingDrafts[draftKey];
+  }else{
   if(!intent||!(error instanceof TypeError))throw error;
   s.pendingApproval=intent;
   try{raw=await checkPending(intent)}catch(verification){if(!(verification instanceof TypeError))throw verification;}
   if(!active())return false;
   if(!raw)throw Error('Aprobación sin confirmar. Vuelve a pulsar Aprobar para comprobarla.');
   s.pendingApproval=null;
+  }
  }
  if(!active())return false;
  const result=Array.isArray(raw)?raw[0]:raw;if(result?.work_id!==work||result.user_id!==uid()||result.revision!==plan.revision+1)throw Error('No se pudo verificar la versión guardada.');
- WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat(result);s.selected=create?result.reference_versions.at(-1).id:v.id;G2.draft=null;s.revision=result.revision;if(approve||create){s.undo=[];s.redo=[]}gMessage(approve?'Versión aprobada y protegida.':'Versión guardada.');return true;
+ const savedDraft=draftIntent?confirmedDraft(result,draftIntent):null;if(draftIntent&&!savedDraft)throw Error('No se pudo verificar el borrador guardado.');
+ WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==work).concat(result);s.selected=savedDraft?.id??v.id;G2.draft=null;s.revision=result.revision;if(approve||create){s.undo=[];s.redo=[]}gMessage(approve?'Versión aprobada y protegida.':'Versión guardada.');return true;
  }finally{if(sessionEpoch===epoch&&state===s){G2.busy=false;gRender()}}}
 const baseCommit=gCommit;gCommit=async function(rows,options={}){if(isUpdated())return baseCommit(rows,options);const s=context(),before=copy(current()?.phases||gRows());try{rows=ElitePlanning.derive(rows);ElitePlanning.validate(rows);if(options.reschedule!==false)rows=TCWorkCalendar.schedule(rows,tcCalendarForWork(G2.work),ElitePlanning);const ok=await persistReference(rows);if(ok&&options.remember!==false){s.undo.push(before);s.redo=[];s.toastUntil=Date.now()+6000;gRender()}return ok}catch(e){gMessage(e.message,true);return false}};
 function revisionForm(approve=false){const s=context(),v=current(),work=G2.work,epoch=sessionEpoch;if(!s.loaded)return;const own=versions();const sources=[{id:'updated',label:'Planificación actualizada',phases:planOf(work).phases},...own.map(x=>({...x,label:versionLabel(x)}))];if(!approve&&v?.status==='draft'){gMessage('Termina el borrador actual antes de crear otra revisión.',true);return}
@@ -187,7 +255,7 @@ const renderHistory=gRender;gRender=function(){renderHistory();const s=context()
 gNew=function(){if(!editable())return;const s=context(),work=G2.work,epoch=sessionEpoch,revision=planOf(work).revision,kind=s.kind,selectedVersion=s.selected,rows=copy(gRows()),chosen=rows.find(p=>p.id===G2.selected),calendar=tcCalendarForWork(work),nums=M.numbers(rows),eligible=rows.filter(p=>!TCGantt.isGroup(rows,p));
  dialogForm(`<form id="gvNewActivity"><div class="top"><h2>Nueva actividad</h2><button id="closeTask" type="button" class="light">✕</button></div><label>Nombre<input id="gvName" maxlength="160" required></label><div class="form-pair"><label>Duración laborable<input type="number" id="gvDuration" min="1" max="3660" value="1" required></label><label>Desfase laborable<input type="number" id="gvLag" min="-3660" max="3660" value="0" step="1" required></label></div><label>Predecesora<select id="gvPre"><option value="">Sin predecesora</option>${eligible.map(p=>`<option value="${p.id}" ${(chosen?.id||eligible.at(-1)?.id)===p.id?'selected':''}>${nums.get(p.id)} · ${esc(p.name)}</option>`).join('')}</select></label><label>Sucesora de la cadena<select id="gvNext"></select></label><details><summary>Posición, nivel y opciones</summary><label>Insertar después de<select id="gvPosition"><option value="">Al final</option>${rows.map(p=>`<option value="${p.id}" ${chosen?.id===p.id?'selected':''}>${nums.get(p.id)} · ${esc(p.name)}</option>`).join('')}</select></label><label>Incluir en<select id="gvParent"><option value="">Nivel principal</option>${rows.filter(p=>TCGantt.isGroup(rows,p)&&Number(p.level||1)<3).map(p=>`<option value="${p.id}" ${chosen?.parent_id===p.id?'selected':''}>${nums.get(p.id)} · ${esc(p.name)}</option>`).join('')}</select></label><label>Relación<select id="gvLinkType"><option value="FS">Fin–Inicio</option><option value="SS">Inicio–Inicio</option></select></label><label><input id="gvMilestone" type="checkbox">Hito</label></details><label id="gvCapacityRow" hidden>Motivo de excepción de disponibilidad<textarea id="gvCapacityReason" maxlength="2000"></textarea></label><div id="gvNewError" class="status err"></div><button class="dark">Crear y guardar</button></form>`);
  const form=$('gvNewActivity'),updateNext=()=>{const id=$('gvPre').value; $('gvLag').disabled=!id;const next=rows.filter(p=>(p.depends_on||[]).includes(id));$('gvNext').innerHTML=`<option value="">Conservar ramificaciones</option>${next.map(p=>`<option value="${p.id}">${nums.get(p.id)} · ${esc(p.name)}</option>`).join('')}`;if(next.length===1){const edge=(next[0].dependency_links||[]).find(e=>e.id===id);if(!edge||edge.type==='FS')$('gvNext').value=next[0].id}if(!chosen){$('gvPosition').value=id;$('gvParent').value=rows.find(p=>p.id===id)?.parent_id||''}};$('gvPre').onchange=updateNext;updateNext();$('gvMilestone').onchange=()=>$('gvDuration').disabled=$('gvMilestone').checked;
- form.onsubmit=async e=>{e.preventDefault();if(state!==s||sessionEpoch!==epoch||G2.work!==work||s.kind!==kind||s.selected!==selectedVersion)return;try{if(planOf(work).revision!==revision)throw Error('La planificación cambió. Vuelve a abrir la actividad.');const milestone=$('gvMilestone').checked,duration=milestone?0:Number($('gvDuration').value),start=TCWorkCalendar.next(calendar.anchor,calendar);if(!Number.isInteger(duration)||duration<(milestone?0:1)||duration>3660)throw Error('Duración no válida.');if(milestone&&!eligible.some(p=>!p.milestone))throw Error('Añade primero una actividad.');const created={id:crypto.randomUUID(),name:$('gvName').value.trim(),start,end:TCWorkCalendar.add(start,Math.max(0,duration-1),calendar),milestone,duration_days:duration,calendar_anchor:!$('gvPre').value,weight:0,observations:[],economic_observations:[],budget:null,activity_status:'pending',request_status:'pending'};let next=M.insert(rows,created,{predecessor:$('gvPre').value||null,successor:$('gvNext').value||null,position:$('gvPosition').value||null,parent:$('gvParent').value||null,lag:Number($('gvLag').value),type:$('gvLinkType').value});next=M.durationWeights(next,TCWorkCalendar,calendar);next=TCWorkCalendar.schedule(ElitePlanning.derive(next),calendar,ElitePlanning);if(rows.some(p=>p.weight_source==='manual')||TCGantt.leaves(rows).some(p=>!p.milestone&&!p.weight_source)){const leaves=TCGantt.leaves(next).filter(p=>!p.milestone),old=leaves.filter(p=>p.id!==created.id),sum=old.reduce((n,p)=>n+Number(rows.find(r=>r.id===p.id)?.weight||0),0),share=leaves.length===1?100:100/leaves.length;for(const p of leaves){p.weight=p.id===created.id?share:sum?Number(rows.find(r=>r.id===p.id)?.weight||0)/sum*(100-share):(100-share)/old.length;p.weight_source='manual'}}else next=M.durationWeights(next,TCWorkCalendar,calendar);next=ElitePlanning.derive(next);if(await gCommit(next,{reschedule:false,reason:$('gvCapacityReason').value.trim()}))closeTaskDialog();else{$('gvNewError').textContent=G2.message;if(/capacidad|disponibilidad|CAPACITY_CONFLICT/i.test(G2.message))$('gvCapacityRow').hidden=false}}catch(error){if(form.isConnected)$('gvNewError').textContent=error.message}};
+ form.onsubmit=async e=>{e.preventDefault();if(state!==s||sessionEpoch!==epoch||G2.work!==work||s.kind!==kind||s.selected!==selectedVersion)return;try{if(planOf(work).revision!==revision)throw Error('La planificación cambió. Vuelve a abrir la actividad.');const milestone=$('gvMilestone').checked,duration=milestone?0:Number($('gvDuration').value),start=TCWorkCalendar.next(calendar.anchor,calendar);if(!Number.isInteger(duration)||duration<(milestone?0:1)||duration>3660)throw Error('Duración no válida.');if(milestone&&!eligible.some(p=>!p.milestone))throw Error('Añade primero una actividad.');const created={id:crypto.randomUUID(),name:$('gvName').value.trim(),start,end:TCWorkCalendar.add(start,Math.max(0,duration-1),calendar),milestone,duration_days:duration,calendar_anchor:!$('gvPre').value,weight:0,observations:[],economic_observations:[],budget:null,activity_status:'pending',request_status:'pending'};let next=M.insert(rows,created,{predecessor:$('gvPre').value||null,successor:$('gvNext').value||null,position:$('gvPosition').value||null,parent:$('gvParent').value||null,lag:Number($('gvLag').value),type:$('gvLinkType').value});next=M.durationWeights(next,TCWorkCalendar,calendar);next=TCWorkCalendar.schedule(ElitePlanning.derive(next),calendar,ElitePlanning);if(rows.some(p=>p.weight_source==='manual')||TCGantt.leaves(rows).some(p=>!p.milestone&&!p.weight_source)){const leaves=TCGantt.leaves(next).filter(p=>!p.milestone);if(milestone){const oldWeights=new Map(rows.map(p=>[p.id,p.weight]));for(const p of leaves)if(oldWeights.has(p.id))p.weight=oldWeights.get(p.id)}else{const old=leaves.filter(p=>p.id!==created.id),sum=old.reduce((n,p)=>n+Number(rows.find(r=>r.id===p.id)?.weight||0),0),share=leaves.length===1?100:100/leaves.length;for(const p of leaves){p.weight=p.id===created.id?share:sum?Number(rows.find(r=>r.id===p.id)?.weight||0)/sum*(100-share):(100-share)/old.length;p.weight_source='manual'}}}else next=M.durationWeights(next,TCWorkCalendar,calendar);next=ElitePlanning.derive(next);if(await gCommit(next,{reschedule:false,reason:$('gvCapacityReason').value.trim()}))closeTaskDialog();else{$('gvNewError').textContent=G2.message;if(/capacidad|disponibilidad|CAPACITY_CONFLICT/i.test(G2.message))$('gvCapacityRow').hidden=false}}catch(error){if(form.isConnected)$('gvNewError').textContent=error.message}};
 };
 // Dragging is explicit: select a bar first. Unselected touch gestures keep scrolling.
 function barPlacement(row,edge,delta,calendar){

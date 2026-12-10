@@ -594,3 +594,44 @@ console.log('PASS: prepared cost distribution matches original daily cents, half
  assert.equal(E.saleSaveState([],[row('a',0,{entry_date:'2026-12-10'})],0,scope),'conflict');
  console.log('PASS price save identity: updated row IDs, exact cents, source and cutoff, and explicit zero.');
 }
+
+{
+ const date='2026-11-30',phase={id:'qa',name:'Excavación',start:'2026-11-01',end:'2026-12-20',weight:100};
+ const readings=[{date:'2026-11-03',percent:0},{date:'2026-11-10',percent:20},{date:'2026-11-20',percent:55}];
+ const normal={baseline_at:'2026-11-01',baseline:[phase],phases:[{...phase,observations:readings}]};
+ const damaged={...normal,phases:[{...phase,observations:[{date:'',percent:91},...readings,{date:'2026-11-29T08:00:00Z',percent:99},{date:'2026-11-31',percent:96}]}]};
+ assert.equal(E.physical(damaged,date),55,'An invalid observation cannot replace the last valid measurement');
+ assert.deepEqual(E.curve(damaged,date),E.curve(normal,date),'An invalid date cannot suppress physical or planned curves');
+ const noReadings={...normal,phases:[{...phase,observations:[{date:'2026-02-30',percent:44},{date:'!',percent:0}]}]};
+ assert.equal(E.physical(noReadings,date),null);
+ assert(E.curve(noReadings,date).points.some(p=>p.planned>0));
+ assert(!E.curve(noReadings,date).points.some(p=>p.real!==null));
+}
+
+{
+ const cut='2026-11-30',phase={id:'qa',name:'Excavación',start:'2026-11-01',end:'2026-12-20',weight:100};
+ const observations=[{date:'2026-11-03',percent:0},{date:'2026-11-10',percent:20},{date:'2026-11-20',percent:55}];
+ const validPlan={baseline_at:'2026-11-01',baseline:[phase],phases:[{...phase,observations}]};
+ const invalid={...phase,start:'2026-11-31'};
+ const series=E.curve({...validPlan,baseline:[invalid]},cut);
+ assert.deepEqual(series.points.filter(p=>p.real!==null).map(p=>[p.date,p.real]),observations.map(p=>[p.date,p.percent]),'A damaged planning range must not hide confirmed actual measurements');
+ assert(series.points.every(p=>p.planned===null),'Never infer a plan from an invalid date');
+ assert.equal(E.planned({...validPlan,baseline:[invalid]},cut),null);
+ const badActual={...validPlan,phases:[{...phase,start:'',end:'',observations}]};
+ assert.deepEqual(E.curve(badActual,cut),E.curve(validPlan,cut),'Actual measurements are independent of the editable Gantt dates');
+}
+
+{
+ const measured=[{date:'2026-11-01',real:10},{date:'2026-11-10',real:45},{date:'2026-11-20',real:45}];
+ const part={id:'part',weight:100,start:'2026-11-01',end:'2027-01-20'},cut='2026-11-20';
+ const make=points=>({phases:[{...part,observations:points.map(p=>({date:p.date,percent:p.real}))}]});
+ const stalled=E.reportProgressCurve(measured,cut),physical=E.curve(make(measured),cut);
+ assert.equal(stalled.projection,null,'A stall in the latest measured interval cannot estimate a completion date from older momentum');
+ assert.equal(physical.projection,null,'The same rule applies to Gantt measurements');
+ assert.equal(E.physical(make(measured),cut),45);
+ assert.deepEqual(physical.points.filter(p=>p.real!==null).map(({date,real})=>({date,real})),measured);
+ assert.equal(E.reportProgressCurve([...measured,{date:'2026-11-25',real:51}],cut).projection,null,'Ignore a later measurement at an earlier cut');
+ const resumed=[...measured,{date:'2026-11-25',real:51}];
+ assert(E.reportProgressCurve(resumed,'2026-11-25').projection);
+ assert(E.curve(make(resumed),'2026-11-25').projection);
+}

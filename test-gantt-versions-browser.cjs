@@ -22,6 +22,45 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   });
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
+  for(const width of [390,1366]){
+   const taskPage=await browser.newPage({viewport:{width,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+   try{
+    await taskPage.goto('http://127.0.0.1:'+port);
+    await taskPage.waitForFunction(()=>window.qaState&&qaState().plans>0&&nativeReady);
+    const metric=await taskPage.evaluate(()=>{
+     const format=Intl.DateTimeFormat;let constructions=0;
+     Intl.DateTimeFormat=new Proxy(format,{construct(target,args){
+      if(args[0]==='sv-SE'&&args[1]?.timeZone==='Europe/Madrid')constructions++;
+      return Reflect.construct(target,args);
+     }});
+     try{
+      const today=new format('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      const days=[-1,0,1].map(delta=>new Date(Date.parse(today+'T12:00:00Z')+delta*86400000).toISOString());
+      OWN_TASKS=Array.from({length:450},(_,i)=>({id:'qa-task-'+i,title:'Rendimiento QA '+String(i).padStart(3,'0'),category:'personal',priority:i%10===0?'urgent':'normal',status:'pending',due_at:days[i%3]}));
+      CHECKLIST_ITEMS=[];
+      WORK_PLANS=[];
+      taskQuery='';
+      const start=performance.now();
+      tasks('all');
+      const rows=document.querySelectorAll('#taskResults .home-row').length;
+      const groups=['overdue','today','future'].map(key=>document.querySelectorAll('#home-'+key+' .home-row').length);
+      const search=document.getElementById('taskSearch');
+      search.value='Rendimiento QA 099';search.dispatchEvent(new Event('input',{bubbles:true}));
+      const remaining=document.querySelector('#taskResults .home-name')?.textContent.trim();
+      const elapsed=performance.now()-start;
+      return {rows,groups,remaining,elapsed,constructions,summer:madridDay('2026-07-01T22:05:00Z'),winter:madridDay('2026-12-01T22:05:00Z')};
+     }finally{Intl.DateTimeFormat=format;}
+    });
+    console.log('Tareas '+width+'px (Chromium): '+JSON.stringify(metric));
+    assert.equal(metric.rows,450);
+    assert.deepEqual(metric.groups,[150,150,150]);
+    assert.equal(metric.remaining,'Rendimiento QA 099');
+    assert.equal(metric.summer,'2026-07-02');
+    assert.equal(metric.winter,'2026-12-01');
+    assert(metric.constructions<=1,'Tareas reuses the Madrid civil-date formatter across rendering and search');
+   }finally{await taskPage.close();}
+  }
+
   const menus=await page.evaluate(()=>{
    const fire=el=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});el.dispatchEvent(e);return e.defaultPrevented};
    const board=document.querySelector('.g-board'),name=board.querySelector('.g-name b'),bar=board.querySelector('.g-bar');
@@ -41,10 +80,62 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return {id:offer.id,date,earlier:day(-2),work};
   });
   async function approve(){await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Sin costes vinculados');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));}
-  await page.selectOption('#gvKind','contractual');await page.click('#gvNew');await page.fill('#gvTitle','Contrato QA V0');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Original cliente QA');await page.click('#gvRevision button.dark');await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
+  await page.selectOption('#gvKind','contractual');await page.click('#gvNew');await page.fill('#gvTitle','Contrato QA V0');await page.fill('#gvScope','Alcance QA');await page.fill('#gvReason','Original cliente QA');
+  const draftWrite=url=>url.pathname.endsWith('/rpc/tc_save_gantt_reference');
+  const draftRead=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+costAtApproval.work;
+  let draftWrites=0,draftReads=0,draftCommitted=false;
+  await page.route(draftWrite,async route=>{
+   draftWrites++;
+   const response=await route.fetch();assert(response.ok(),await response.text());
+   draftCommitted=true;await route.abort('failed');
+  });
+  await page.route(draftRead,async route=>{
+   if(draftCommitted&&++draftReads===1)return route.abort('failed');
+   return route.continue();
+  });
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:/./}).waitFor();
+  assert.match(await page.locator('#gvError').textContent(),/Borrador sin confirmar/);
+  assert.equal(draftReads,1,'When creation might have committed, verify the draft by reading the plan');
+  await page.fill('#gvTitle','Contrato QA cambiado antes de confirmar');
+  await page.click('#gvRevision button.dark');
+  await page.locator('#gvError').filter({hasText:'El borrador anterior ya existe con datos distintos.'}).waitFor();
+  assert.equal(draftWrites,1,'An altered draft cannot resubmit a creation that already committed');
+  await page.fill('#gvTitle','Contrato QA V0');
+  await page.click('#gvRevision button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gvRevision'));
+  await page.unroute(draftWrite);await page.unroute(draftRead);
+  assert.equal(draftWrites,1,'Readback of the exact draft avoids a second write');
+  assert.equal(await page.evaluate(()=>planOf(G2.work).reference_versions.filter(v=>v.kind==='contractual').length),1);
+
   assert((await page.locator('#gvVersion').innerText()).includes('Borrador'));
   const leaf=await page.evaluate(()=>gRows().find(p=>!TCGantt.isGroup(gRows(),p)).id);
-  await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');await page.click('#gActivityForm button.dark');await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
+  await page.evaluate(id=>gEdit(id),leaf);await page.fill('#gaName','Nombre contractual independiente');
+  let editWrites=0,editReads=0,editCommitted=false;
+  await page.route(draftWrite,async route=>{
+   editWrites++;
+   const response=await route.fetch();assert(response.ok(),await response.text());
+   editCommitted=true;await route.abort('failed');
+  });
+  await page.route(draftRead,async route=>{
+   if(editCommitted&&++editReads===1)return route.abort('failed');
+   return route.continue();
+  });
+  await page.click('#gActivityForm button.dark');
+  await page.locator('#gaError').filter({hasText:/./}).waitFor();
+  assert.match(await page.locator('#gaError').textContent(),/Borrador sin confirmar/);
+  assert.equal(editReads,1);
+  await page.fill('#gaName','Nombre distinto sin confirmar');
+  await page.click('#gActivityForm button.dark');
+  await page.locator('#gaError').filter({hasText:'El borrador anterior ya existe con datos distintos.'}).waitFor();
+  assert.equal(editWrites,1);
+  await page.fill('#gaName','Nombre contractual independiente');
+  await page.click('#gActivityForm button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gActivityForm'));
+  await page.unroute(draftWrite);await page.unroute(draftRead);
+  assert.equal(editWrites,1,'An existing contractual draft edit reads the matching save rather than resubmitting');
+  assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).name,leaf),'Nombre contractual independiente');
+
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).phases)),operational,'Reference edit never writes operational phases');
   await page.click('#gvApprove');await page.fill('#gvTimeImpact','Sin variación autorizada');await page.fill('#gvCostImpact','Oferta con fecha efectiva');
   await page.selectOption('#gvCost',costAtApproval.id);
@@ -128,6 +219,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count,before.count);
   await page.getByLabel('Rehacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
   assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).task_id,created.id),created.task_id,'Redo reuses the same task');
+  // Adding a milestone must preserve a manual distribution on real activities.
+  const beforeMilestone=await page.evaluate(async()=>{
+   const rows=gHydrate(gRows()),leaves=TCGantt.leaves(rows).filter(p=>!p.milestone),weights=TCWeights.allocate(leaves.map((p,i)=>i===0?0:i+2));
+   leaves.forEach((p,i)=>{p.weight=weights[i];p.weight_source='manual';p.weight_reference=null;});
+   if(!await gCommit(rows,{reschedule:false}))throw Error(G2.message);
+   const plan=planOf(G2.work);
+   return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision};
+  });
+  await page.click('button[onclick="gNew()"]');
+  await page.fill('#gvName','Hito contractual de control QA');
+  await page.selectOption('#gvPre',created.id);
+  await page.selectOption('#gvNext','');
+  await page.locator('#gvNewActivity details summary').click();
+  await page.locator('#gvMilestone').check();
+  await page.click('#gvNewActivity button.dark');
+  await page.waitForFunction(()=>!document.querySelector('#gvNewActivity')||!!document.querySelector('#gvNewError')?.textContent);
+  assert.equal(await page.locator('#gvNewActivity').count(),0,await page.locator('#gvNewError').allTextContents().then(x=>x.join(' ')));
+  const afterMilestone=await page.evaluate(()=>{
+   const plan=planOf(G2.work),hito=plan.phases.find(p=>p.name==='Hito contractual de control QA');
+   return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision,hito};
+  });
+  assert.deepEqual(afterMilestone.weights,beforeMilestone.weights);
+  assert.equal(afterMilestone.refs,beforeMilestone.refs);
+  assert.equal(afterMilestone.hito.weight,0);assert.equal(afterMilestone.hito.start,afterMilestone.hito.end);
+  assert.deepEqual(afterMilestone.hito.depends_on,[created.id]);
+  assert.equal(afterMilestone.revision,beforeMilestone.revision+1);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await page.waitForFunction(id=>!planOf(G2.work).phases.some(p=>p.id===id),afterMilestone.hito.id);
   const revision=await page.evaluate(()=>planOf(G2.work).revision);
 
   const position=await page.locator('#gBoard').evaluate(board=>{board.scrollLeft=40;board.scrollTop=25;return {left:board.scrollLeft,top:board.scrollTop}});
@@ -1655,7 +1774,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#workSale').inputValue(),'118000');
   assert(await page.locator('#workSale').evaluate(el=>el.readOnly),'Imported sale is preserved');
   await page.locator('#workNumber').fill('02608');await page.locator('#workLocation').fill('Museros, Valencia');
-  await page.locator('#workStart').fill('2026-12-17');await page.locator('#workEnd').fill('2026-12-29');
+  await page.locator('#workStart').fill('2026-12-17');await page.locator('#workEnd').fill('2027-01-09');
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    assert(await page.locator('#workForm').evaluate(form=>form.scrollWidth<=form.clientWidth+1),'Compact work form fits at '+width);
@@ -1665,10 +1784,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#portfolioQuery').fill('02608');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.locator('#portfolioQuery').fill('museros');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
   await page.setViewportSize({width:390,height:900});
-  for(const query of ['17/12/26','29/12/26','17/12/2026','2026-12-29','museros 17/12/26']){
+  for(const query of ['17/12/26','09/01/27','9/1/27','9/1/2027','2027-1-9','17/12/2026','2027-01-09','museros 17/12/26','museros 9/1/27']){
    await page.locator('#portfolioQuery').fill(query);
    assert.equal(await page.getByRole('button',{name:'Obra editada desde ingreso QA',exact:true}).count(),1,'Edited work found by '+query);
   }
+  await page.locator('#portfolioQuery').fill('7/12/26');
+  assert.equal(await page.getByRole('button',{name:'Obra editada desde ingreso QA',exact:true}).count(),0,'7 December must not match a 17 December start');
+  await page.locator('#portfolioQuery').fill('9/1/27');
   const listedPrice=page.locator('.tc-work-price:visible');
   await page.waitForFunction(()=>document.querySelector('.tc-work-price [data-price]')?.textContent.includes('118.000'));
   for(const width of [320,390,1366]){
@@ -1774,16 +1896,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   },manualWork);
   await page.locator('#ecEntryToggle').click();
   const completionRoute=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('id')==='eq.'+manualWork;
-  let completionWrites=0;
+  let completionWrites=0,completionReads=0,completionCommitted=false;
   await page.route(completionRoute,async route=>{
+   if(route.request().method()==='GET'&&completionCommitted&&++completionReads===1)return route.abort('failed');
    if(route.request().method()!=='PATCH')return route.continue();
-   const response=await route.fetch();assert(response.ok());completionWrites++;
+   const response=await route.fetch();assert(response.ok());completionWrites++;completionCommitted=true;
    return route.abort('failed');
   });
   await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#ecWorkLifecycle')&&!document.querySelector('#ecWorkLifecycle').disabled);
+  assert.equal(completionReads,1,'First read after the committed write was lost');
   const finishedRow=page.locator('[data-work-state="finished"]').getByRole('button',{name:'Obra de precio manual QA',exact:true});
-  await finishedRow.waitFor({state:'visible'});
-  assert.equal(completionWrites,1,'Finalization survives a lost response without writing twice');
+  await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  await finishedRow.waitFor({state:'visible',timeout:8000});
+  assert.equal(completionWrites,1,'Two interrupted responses must not trigger another write');
+  assert.equal(completionReads,2);
   await page.unroute(completionRoute);
 
   assert.equal(await page.getByRole('button',{name:'Archivo de obras',exact:true}).count(),0);
@@ -2055,6 +2182,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork),before);
   };
   await checkGanttCut('2026-11-26');
+  const cutRequest='**/rest/v1/tc_cost_forecast_snapshots?*work_id=eq.'+cutoffWork+'*';
+  let cutUnavailable=true,printCutReads=0;
+  await page.route(cutRequest,async route=>{
+   if(route.request().method()!=='GET')return route.continue();
+   printCutReads++;
+   if(cutUnavailable)return route.fulfill({status:503,contentType:'application/json',body:'{"message":"Corte no disponible QA"}'});
+   return route.continue();
+  });
+  await page.evaluate(()=>gPrint());
+  assert.equal(printCutReads,1,'Print must recheck the selected work even while the Gantt stays open');
+  assert.equal(await page.locator('#gpForm').count(),0,'An unavailable economic read never starts a stale PDF');
+  assert.match(await page.locator('.gv-cost-date').textContent(),/Corte económico no verificado/);
+  cutUnavailable=false;
+  await page.evaluate(()=>gPrint());
+  await page.locator('#gpForm').waitFor();
+  assert.equal(printCutReads,2,'A second click retries in the same view');
+  assert.match(await page.locator('.gv-cost-date').textContent(),/2026-11-26/);
+  await page.locator('#closeTask').click();
+  await page.unroute(cutRequest);
+
   await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
   await page.locator('#ecForecast>summary').click();
   await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
@@ -2124,12 +2271,18 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-sheet-file]').setInputFiles({name:'costes-dañados.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Plan inicial\nExcavación;1"25"\n')});
   await page.getByText(/comillas mal cerradas o fuera de sitio/).waitFor();
   assert(await page.locator('[data-import-apply]').isDisabled(),'A damaged amount must not become an applicable amount');
+  const withoutName='Partida;Oferta;Plan inicial;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;99000\n;;0;1250\nTotal;90000;94000;100250\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-sin-partida.csv',mimeType:'text/csv',buffer:Buffer.from(withoutName)});
+  await page.getByText(/importes sin partida en la fila 3/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A nonempty amount without its activity blocks the full draft import');
+  assert.equal(await page.locator('[data-import-target]').count(),0,'An incomplete preview cannot be applied');
   const overLimit='Partida;Plan inicial\n'+Array.from({length:275},(_,i)=>'Actuación '+i+';'+i).join('\n');
   await page.locator('[data-sheet-file]').setInputFiles({name:'costes-extensos.csv',mimeType:'text/csv',buffer:Buffer.from(overLimit)});
   await page.getByText(/supera 275 filas/).waitFor();
   assert(await page.locator('[data-import-apply]').isDisabled(),'A partial import must never reach the draft');
-  await page.locator('[data-sheet-file]').setInputFiles({name:'planilla-costes.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Oferta;Plan inicial;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;99000\nTotal;90000;94000;99000\n')});
+  await page.locator('[data-sheet-file]').setInputFiles({name:'planilla-costes.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Oferta;Plan inicial;Coste real actualizado;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;63500;99000\nTotal;90000;94000;63500;99000\n')});
   await page.locator('[data-import-apply]:not([disabled])').waitFor();
+  assert.equal(await page.locator('[data-import-col="updated"]').inputValue(),'4','Actual costs next to the forecast do not enter the updated plan');
   for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Worksheet import preview fits at '+width)}
   await page.locator('[data-import-apply]').click();await page.locator('#taskDialog').waitFor({state:'detached'});
   assert.equal(await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork),beforeImport,'Import only changes the draft');
@@ -2166,8 +2319,33 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#ecMarginForm input:visible').count(),1);
   assert.equal(await page.locator('#ecMarginForm select').count(),0);
   assert.equal(await page.locator('#ecMarginForm input[type=checkbox]').count(),0);
-  await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
-  await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  const kRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots');
+  let kWrites=0,kReads=0,kId;
+  await page.route(kRoute,async route=>{
+   const request=route.request(),url=new URL(request.url());
+   if(request.method()==='POST'&&request.postDataJSON().snapshot_type==='k_setting'){
+    kWrites++;
+    if(kWrites===1){const response=await route.fetch();assert(response.ok());kId=(await response.json())[0].id;return route.abort('failed')}
+   }
+   if(request.method()==='GET'&&kId&&url.searchParams.get('id')==='eq.'+kId){
+    assert.equal(url.searchParams.get('work_id'),'eq.'+cutoffWork);assert(url.searchParams.has('user_id'));
+    if(++kReads===1)return route.fulfill({status:503,json:{message:'No llegó la lectura de K QA'}});
+   }
+   return route.continue();
+  });
+  try{
+   await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginError').filter({hasText:/\S/}).waitFor();
+   assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
+   await page.fill('#ecMarginK','9');await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginError').filter({hasText:'El factor K anterior sí se guardó'}).waitFor();
+   assert.equal(await page.locator('#ecMarginK').inputValue(),'9');assert.equal(kWrites,1);
+   await page.fill('#ecMarginK','8');
+   await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginForm').waitFor({state:'detached'});
+   assert.equal(kWrites,1,'A confirmed factor K must not be recorded a second time');
+   assert.equal(kReads,3);
+  }finally{await page.unroute(kRoute)}
   const savedK=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(row=>row.snapshot_type==='k_setting'),cutoffWork);
   assert.equal(Number(savedK.k_indirect_pct),8);assert.equal(savedK.as_of,'2026-11-24','K applies to the same economic cut as the current worksheet');
   await page.locator('#ecEntryToggle').click();
@@ -2228,11 +2406,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     saved.worksheet_meta.sale_total=scenario==='saved-sale'?120000:null;
     return route.fulfill({json:[saved]});
    }
-   if(scenario==='historical'||scenario==='v0missing'){
+   if(['historical','historical-records','v0missing'].includes(scenario)){
     const baseline=(v,as_of,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of,total_cost:total,
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
     if(scenario==='v0missing')return route.fulfill({json:[make(1,200000,220000,'Ampliación QA',false),baseline(1,'2026-11-02',200000)]});
-    return route.fulfill({json:[make(0,100000,120000,'Alcance QA',false),baseline(0,'2026-11-02',100000),baseline(1,'2026-12-01',200000)]});
+    const closing=make(0,100000,120000,'Alcance QA',false);
+    if(scenario==='historical-records')closing.worksheet_meta.input.actual_mode='records';
+    return route.fulfill({json:[closing,baseline(0,'2026-11-02',100000),baseline(1,'2026-12-01',200000)]});
    }
    return route.fulfill({json:[make(0,350000,350000,'Alcance QA',false),make(1,350000,365000,scenario==='scope'?'Ampliación QA':'Alcance QA',scenario==='basis')]});
   });
@@ -2324,6 +2504,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.match(await plannedAtCut.innerText(),/^75\.000\s*€$/u,'Initial curve uses the approved calendar, including its nonworking day');
    assert.equal(await metric('Plazo · SPI').innerText(),'0,67','SPI uses the calendar saved with the approved reference');
    assert.equal(await metric('Coste · CPI').innerText(),'1,25','The work calendar does not change incurred costs');
+   scenario='historical-records';
+   assert(scopeWork.ids.length>1,'Fixture needs at least two activities');
+   const pmiPostingRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
+   let includeZeros=false;
+   await page.route(pmiPostingRoute,async route=>{
+    const response=await route.fetch();const all=await response.json();
+    assert(all.some(row=>row.kind==='actual'&&Number(row.amount)===0),'Fixture must include known zero entries');
+    return route.fulfill({json:all.filter(row=>row.kind!=='actual'||includeZeros||row.activity_id===scopeWork.ids[0])});
+   });
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await metric('Coste · CPI').innerText(),'No calculable','A worksheet from records does not turn partial incurred costs into complete CPI');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67','Incomplete actual cost does not change the schedule index');
+   assert.match(await page.locator('.ec-cost .ec-lead-values div').first().locator('dd').innerText(),/^40\.000\s*€$/u,'Keep displaying the amount that was actually recorded');
+   includeZeros=true;
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await metric('Coste · CPI').innerText(),'1,25','Explicit zero costs provide genuine coverage');
+   await page.unroute(pmiPostingRoute);
    scenario='v0missing';
    await page.evaluate(work=>{const [v0,v1]=planOf(work).reference_versions;v0.economic_id=null;v1.approved_date='2026-11-24'},cutoffWork);
    await compareAt(390,'Corte económico: 26/11/2026');
@@ -2367,7 +2564,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const heading=columns.at(-1).querySelector('span')||columns.at(-1),style=getComputedStyle(heading),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;const widest=Math.max(...heading.textContent.trim().split(/\s+/).map(word=>context.measureText(word).width));
     return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width,headingWidth:heading.getBoundingClientRect().width,widest,headingFont:style.font};
    });
-   assert.equal(fit.columns,3);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);assert(fit.widest<=fit.headingWidth+1,'Weight heading words remain whole at '+width+': '+JSON.stringify(fit));
+   assert.equal(fit.columns,2,'Approved weight table contains only activity and percentage');assert.deepEqual(await page.locator('#ecWeightsForm thead th').allTextContents(),['Partida','Ponderación (%)']);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);assert(fit.widest<=fit.headingWidth+1,'Weight heading words remain whole at '+width+': '+JSON.stringify(fit));
    await page.screenshot({path:path.join(dir,'ponderacion-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
@@ -2629,6 +2826,51 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#daNote0').inputValue(),'Solo se corrige el miércoles');
   await page.locator('#closeTask').click();
   console.log('PASS four nonconsecutive report days: occupied day excluded, Sunday included, separate resources, targeted edit and history');
+  await page.evaluate(()=>openWorkForm());
+  await page.fill('#workName','Parte con historial lento QA');
+  await page.click('#workSave');
+  await page.locator('#workForm').waitFor({state:'detached'});
+  const slowWork=await page.evaluate(()=>NATIVE_WORKS.find(row=>row.name==='Parte con historial lento QA').id);
+  const slowDate='2026-10-26',nextDate='2026-10-27';
+  const slowReports=()=>page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),slowWork);
+  await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:slowWork,day:slowDate});
+  await page.click('#dailyManual');
+  await page.fill('#daName0','Trabajo anterior no reutilizado');
+  await page.fill('#daNote0','La jornada anterior no cambia');
+  await page.click('#dailySave');
+  await page.locator('#dailyForm').waitFor({state:'detached'});
+  const [slowPrior]=await slowReports();
+  const slowRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')
+   &&url.searchParams.get('work_id')==='eq.'+slowWork
+   &&url.searchParams.get('report_date')==='lt.'+nextDate;
+  let releaseSlow,slowReadStarted=false;
+  const holdSlow=new Promise(resolve=>{releaseSlow=resolve});
+  await page.route(slowRoute,async route=>{slowReadStarted=true;await holdSlow;await route.continue()});
+  try{
+   await page.evaluate(({work,day})=>{void editDailyReport(null,work,day)},{work:slowWork,day:nextDate});
+   await page.getByText('No se pudo consultar el parte anterior.',{exact:true}).waitFor({timeout:5500});
+   assert(slowReadStarted,'The previous-report lookup did start');
+   assert.equal(await page.getByRole('button',{name:/copiar.*anterior/i}).count(),0,'Do not offer to copy a report that was not loaded');
+   await page.click('#dailyManual');
+   await page.fill('#daName0','Trabajo nuevo sin copiar');
+   await page.fill('#daNote0','La respuesta tardía no sustituye esta nota');
+   const slowResponse=page.waitForResponse(res=>slowRoute(new URL(res.url())));
+   releaseSlow();
+   assert((await slowResponse).ok());
+   assert.equal(await page.locator('#daName0').inputValue(),'Trabajo nuevo sin copiar');
+   assert.equal(await page.locator('#daNote0').inputValue(),'La respuesta tardía no sustituye esta nota');
+   await page.click('#dailySave');
+   await page.locator('#dailyForm').waitFor({state:'detached'});
+  }finally{releaseSlow();await page.unroute(slowRoute)}
+  const [unchangedPrior,newSlow]=await slowReports();
+  assert.deepEqual(unchangedPrior,slowPrior,'The history is unchanged');
+  assert.equal(newSlow.report_date,nextDate);
+  assert.equal(newSlow.activities.length,1);
+  assert.equal(newSlow.activities[0].activity_name,'Trabajo nuevo sin copiar');
+  assert.equal(newSlow.activities[0].progress_pct,null);
+  assert.equal((await slowReports()).length,2,'Exactly one new report is saved');
+  console.log('PASS optional slow prior report: bounded wait, manual save, no copied measurement and history unchanged');
+
 
   // Keep the original account-wide assignment and frozen expense when planning starts later.
   await page.evaluate(id=>openChecklist('providers',id),fourDayWork);
@@ -2726,6 +2968,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('[data-gantt-resource]:not(details *)').count(),2);
   assert.equal(await page.locator('details [data-gantt-resource="'+linkPayload.id+'"]').count(),1,'The general link is still available but does not count as a third planned resource');
   assert.deepEqual(await costHistory(),frozenCosts,'A total based on estimates creates no actual cost');
+  await page.locator('#closeTask').click();
+  await page.evaluate(async({work,id})=>{
+   const [row]=await readAll('elite_work_contractors','work_id=eq.'+work+'&id=eq.'+id);
+   await eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({economic_terms:[...row.economic_terms,{id:crypto.randomUUID(),mode:'fixed',unit:'contrato',price:9000,valid_from:'2026-10-01',reference:'',note:'Contrato fijo QA vinculado a una sola partida'}]})});
+  },{work:fourDayWork,id:secondResource.id});
+  await page.evaluate(id=>tcGanttActivityResources(id),partId);
+  assert.match(await page.locator('[data-gantt-resource-estimate]').innerText({timeout:5000}),/9481,50|9[.\s]481,50/);
+  assert.deepEqual(await costHistory(),frozenCosts,'A fixed planned contract never rewrites accrued costs or the ledger');
   await page.locator('#closeTask').click();
   console.log('PASS unit-resource activity total: fresh scoped resources and tariffs even with stale cache, no incomplete amount and no ledger writes');
 
@@ -3127,8 +3377,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const listed=historicalPage.locator('[data-portfolio-progress="'+work+'"]');
    await listed.getByText('Medición pendiente de cargar',{exact:true}).waitFor();
    assert.equal(await listed.locator('progress').count(),0);
+   const listedName=await historicalPage.evaluate(id=>NATIVE_WORKS.find(w=>w.id===id).name,work);
+   await historicalPage.locator('#portfolioQuery').fill(listedName);
+   const retryReadings=historicalPage.getByRole('button',{name:'Reintentar mediciones',exact:true});
+   assert.equal(await retryReadings.count(),1,'A failed measurement can be retried on the current work list');
+   let repeatedPrices=0;
+   const priceEndpoint=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('kind')==='eq.contract';
+   await historicalPage.route(priceEndpoint,route=>{repeatedPrices++;return route.continue()});
    failPortfolio=false;
-   await historicalPage.evaluate(()=>openWorkPortfolio());
+   await retryReadings.click();
+   await retryReadings.waitFor({state:'hidden'});
+   assert.equal(await historicalPage.locator('#portfolioQuery').inputValue(),listedName,'Retry keeps the current search');
+   assert.equal(repeatedPrices,0,'Retrying measurements does not reload prices');
+   await historicalPage.unroute(priceEndpoint);
    await listed.getByText('75 %',{exact:true}).waitFor();
    assert.equal(await listed.locator('progress').getAttribute('value'),'75');
    assert.equal(seenPortfolio.length,2);

@@ -24,6 +24,14 @@ assert.equal(T.plannedActivityCost([linked,linked,secondResource,{...secondResou
 assert.equal(T.plannedActivityCost([linked,{...secondResource,economic_terms:[]}],WA,part),null,'No incomplete total');
 assert.equal(T.plannedActivityCost([{...linked,economic_terms:[{...one,price:0}]}],WA,part),0);
 assert.equal(T.plannedActivityCost([],WA,part),null);
+const soleFixed={...linked,id:'single-contract',planned_quantity:99,economic_terms:[{...one,mode:'fixed',unit:'contrato',price:9000}]};
+assert.equal(T.plannedCost(soleFixed,part),9000,'A contract expressly linked to one activity counts once, not price times quantity');
+assert.equal(T.plannedActivityCost([linked,soleFixed,soleFixed],WA,part),9100.31);
+assert.equal(T.plannedCost(soleFixed,{...part,id:'another'}),null);
+assert.equal(T.plannedCost({...soleFixed,unlinked_at:'2026-11-08T12:00Z'},part),null);
+assert.equal(T.plannedCost({...soleFixed,economic_terms:[...soleFixed.economic_terms,{...soleFixed.economic_terms[0],valid_from:'2026-11-09',price:8000}]},part),null,'No partial quote when the fixed price changes inside the interval');
+assert.equal(T.plannedCost({...soleFixed,economic_terms:[...soleFixed.economic_terms,{...soleFixed.economic_terms[0],valid_from:'2026-11-10',price:8000}]},part),9000);
+assert.equal(T.plannedCost({...soleFixed,economic_terms:[{...soleFixed.economic_terms[0],price:0}]},part),0);
 const fixedAllocation={...one,mode:'fixed',unit:'contrato',price:10000,activity_allocations:[{activity_id:part.id,amount:4000},{activity_id:'other-leaf',amount:6000}]};
 const allocated={id:'fixed-allocation',work_id:WA,economic_terms:[fixedAllocation],planned_quantity:99};
 assert.equal(T.plannedActivityCost([linked,secondResource,allocated,allocated],WA,part),4430.31,'Only the 4,000 € allocation counts once, never price × quantity or the full contract');

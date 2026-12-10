@@ -686,6 +686,14 @@ async function readPortfolioMeasurements(works,cut,owner,guard=()=>true,read=rea
  }
  return measurements;
 }
+function portfolioSearchDate(value){
+ const civil=/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(value);
+ const iso=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
+ if(!civil&&!iso)return null;
+ const year=civil?(civil[3].length===2?'20'+civil[3]:civil[3]):iso[1];
+ const month=(civil?civil[2]:iso[2]).padStart(2,'0'),day=(civil?civil[1]:iso[3]).padStart(2,'0');
+ return year+'-'+month+'-'+day;
+}
 function works(){
  mode='works';selectSection('works');workDetailId=null;$('title').textContent='Panel de Control';
  DATA=nativeBoards(true);
@@ -695,9 +703,9 @@ function works(){
  $('content').innerHTML=`<div class="tc-portfolio"><div class="tc-tool-sticky">${controlPanelTabs(false)}
  ${workArchive||workReview?`<div class="portfolio-heading"><h2>${workArchive?'Obras archivadas anteriormente':'Asignar estado'}</h2><button class="light" onclick="openWorkPortfolio()">Volver a Obras</button></div>`:awaiting.length?`<div class="portfolio-heading"><button class="light" id="workReviewPending" onclick="openWorkStatusReview()">Revisar obras sin estado (${awaiting.length})</button></div>`:''}
  <div class="task-toolbar portfolio-search"><input type="search" id="portfolioQuery" aria-label="Buscar obra" placeholder="Buscar obra, número o fecha"><button class="dark" onclick="openWorkForm()">+ Obra</button></div>
- </div><div id="portfolioRows"></div><small id="priceState" role="status"></small> <button type="button" class="light" id="portfolioPriceRetry" hidden>Reintentar precios</button></div>`;
+ </div><div id="portfolioRows"></div><small id="priceState" role="status"></small> <button type="button" class="light" id="portfolioPriceRetry" hidden>Reintentar precios</button> <button type="button" class="light" id="portfolioMeasureRetry" hidden>Reintentar mediciones</button></div>`;
  const host=$('portfolioRows'),query=$('portfolioQuery'),prices=new Map(),epoch=sessionEpoch,owner=session?.user?.id,
-   priceState=$('priceState'),priceRetry=$('portfolioPriceRetry');
+   priceState=$('priceState'),priceRetry=$('portfolioPriceRetry'),measureRetry=$('portfolioMeasureRetry');
  let priceLoadState=owner&&ws.length?'loading':'idle';
  const cut=planningToday(),reports=new Map();
  const reportWorks=owner&&window.TCEconomy?.lacksActivities?ws.filter(w=>{
@@ -717,20 +725,30 @@ function works(){
  function searchWorks(words){
   workSearchIndex??=ws.map(w=>{
    const d=workDetails(w);
-   return {work:w,entry:tcSearchIndex(w.name,d.location,d.number,d.address,w.start_date,w.end_date,workDateLabel(w.start_date),workDateLabel(w.end_date),workShortDate(w.start_date),workShortDate(w.end_date))};
+   return {work:w,number:tcSearchNormalize(d.number),entry:tcSearchIndex(w.name,d.location,d.number,d.address,w.start_date,w.end_date,workDateLabel(w.start_date),workDateLabel(w.end_date),workShortDate(w.start_date),workShortDate(w.end_date))};
   });
-  return workSearchIndex.filter(row=>tcSearchIndexMatches(row.entry,words)).map(row=>row.work);
+  const dates=[],text=[];
+  for(const token of words){
+   const date=portfolioSearchDate(token);
+   if(date)dates.push({token,date});else text.push(token);
+  }
+  return workSearchIndex.filter(row=>tcSearchIndexMatches(row.entry,text)&&dates.every(({token,date})=>
+   row.work.start_date===date||row.work.end_date===date||row.number===token)).map(row=>row.work);
  }
  query.value=portfolioQuery;
  query.oninput=()=>{if(!live())return;portfolioQuery=query.value;draw()};draw();
  if(reportWorks.length){
-  const showMeasurements=(items,failed=false)=>{
+  let measurementLoading=false;
+  const refreshMeasurements=(state,items)=>{
    if(!live())return;
    pendingReports.clear();
-   for(const w of reportWorks)reports.set(w.id,failed?undefined:items.get(w.id)??null);
+   for(const w of reportWorks){
+    if(state==='loading')pendingReports.add(w.id);
+    reports.set(w.id,state==='ready'?items.get(w.id)??null:undefined);
+   }
    for(const button of host.querySelectorAll('[data-portfolio-progress]')){
     const id=button.dataset.portfolioProgress;if(!reports.has(id))continue;
-    const value=reports.get(id),label=failed?'Medición pendiente de cargar':portfolioProgressLabel(value);
+    const value=reports.get(id),label=state==='loading'?'Cargando medición…':state==='failed'?'Medición pendiente de cargar':portfolioProgressLabel(value);
     button.textContent=label;
     button.setAttribute('aria-label','Control de Avance de '+button.dataset.portfolioName+': '+label);
     if(value!=null){
@@ -738,7 +756,22 @@ function works(){
     }
    }
   };
-  readPortfolioMeasurements(reportWorks,cut,owner,live).then(showMeasurements).catch(()=>showMeasurements(null,true));
+  const loadMeasurements=async()=>{
+   if(!live()||measurementLoading)return;
+   measurementLoading=true;measureRetry.setAttribute('aria-disabled','true');refreshMeasurements('loading');
+   try{
+    const items=await readPortfolioMeasurements(reportWorks,cut,owner,live);
+    if(!live())return;
+    refreshMeasurements('ready',items);
+    if(document.activeElement===measureRetry)query.focus();
+    measureRetry.hidden=true;
+   }catch{
+    if(!live())return;
+    refreshMeasurements('failed');measureRetry.hidden=false;
+   }finally{measurementLoading=false;if(live())measureRetry.removeAttribute('aria-disabled')}
+  };
+  measureRetry.onclick=loadMeasurements;
+  loadMeasurements();
  }
  function updatePriceCells(){
   for(const cell of host.querySelectorAll('[data-price]'))cell.textContent=portfolioPriceLabel(prices,cell.dataset.price,priceLoadState);
@@ -1060,35 +1093,66 @@ function confirmDeleteWork(id){
 }
 
 async function archiveWork(id){const w=NATIVE_WORKS.find(w=>w.id===id);if(!w)return;try{await eliteRequest('/rest/v1/elite_works?id=eq.'+id,{method:'PATCH',body:JSON.stringify({archived_at:w.archived_at?null:new Date().toISOString()})});await load();mode='works';works();statusMessage('Obra '+(w.archived_at?'restaurada':'archivada')+'. Sus tareas se conservan.')}catch(e){statusMessage(e.message,true)}}
-async function setWorkFinalized(id,button,guard){
+const pendingWorkLifecycle=new Map();
+async function setWorkFinalized(id,button,guard=()=>true){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(row=>row.id===id);
- const current=()=>owner&&epoch===sessionEpoch&&owner===session?.user?.id&&session?.access_token&&guard();
+ const sessionLive=()=>owner&&epoch===sessionEpoch&&owner===session?.user?.id&&session?.access_token;
+ const current=()=>sessionLive()&&guard();
  if(!current()||button.disabled||!work?.updated_at||work.user_id!==owner||work.archived_at&&!workFinalized(work))return;
- const reactivating=workFinalized(work);
- if(!confirm((reactivating?'¿Reactivar «':'¿Finalizar «')+work.name+'»? Se conservan sus tareas, partes, planificación y costes.'))return;
- if(!current())return;
- const layout={...(work.workspace_layout||{})},archivedAt=reactivating?null:new Date().toISOString();
- if(reactivating)delete layout.work_completion;
- else layout.work_completion={finalized_at:archivedAt};
- const same=row=>row?.id===id&&row.user_id===owner&&!!row.updated_at&&row.updated_at!==work.updated_at&&
-  (reactivating?row.archived_at===null&&!row.workspace_layout?.work_completion:workFinalized(row)&&Date.parse(row.archived_at)===Date.parse(archivedAt));
+ const key=epoch+':'+owner+':'+id,reactivating=workFinalized(work),previous=pendingWorkLifecycle.get(key);
+ if(previous&&(previous.action!==reactivating||previous.updatedAt!==work.updated_at))pendingWorkLifecycle.delete(key);
+ let intent=pendingWorkLifecycle.get(key);
+ if(!intent){
+  if(!confirm((reactivating?'¿Reactivar «':'¿Finalizar «')+work.name+'»? Se conservan sus tareas, partes, planificación y costes.'))return;
+  if(!current())return;
+  const layout={...(work.workspace_layout||{})},archivedAt=reactivating?null:new Date().toISOString();
+  if(reactivating)delete layout.work_completion;
+  else layout.work_completion={finalized_at:archivedAt};
+  intent={action:reactivating,updatedAt:work.updated_at,archivedAt,layout};
+ }
+ const canonical=value=>JSON.stringify(value,(_,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+ const identified=row=>row?.id===id&&row.user_id===owner&&!!row.updated_at;
+ const same=row=>identified(row)&&row.updated_at!==intent.updatedAt&&canonical(row.workspace_layout||{})===canonical(intent.layout)&&
+  (reactivating?row.archived_at===null&&!row.workspace_layout?.work_completion:workFinalized(row)&&Date.parse(row.archived_at)===Date.parse(intent.archivedAt));
+ const unknown='No se pudo confirmar el cambio. Vuelve a pulsar para comprobarlo.';
+ const conflict='La obra cambió. Actualiza la lista antes de continuar.';
+ const ambiguous=e=>e instanceof TypeError||e?.status===408||e?.status>=500||e?.message==='Respuesta no válida del servidor';
+ const check=async()=>{
+  let rows;
+  try{rows=await readAll('elite_works','id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner));}
+  catch{throw Error(unknown)}
+  if(!current())return null;
+  const row=rows[0];
+  if(rows.length!==1||!identified(row))throw Error(unknown);
+  if(same(row))return row;
+  if(row.updated_at!==intent.updatedAt){pendingWorkLifecycle.delete(key);throw Error(conflict)}
+  return null;
+ };
  button.disabled=true;
  try{
   let saved;
-  try{
-   const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+encodeURIComponent(id)+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{
-    method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived_at:archivedAt,workspace_layout:layout})
-   });
-   if(!Array.isArray(rows)||rows.length!==1||!same(rows[0]))throw Error('La obra cambió. Actualiza la lista antes de continuar.');
-   saved=rows[0];
-  }catch(error){
-   if(!current()||!(error instanceof TypeError))throw error;
-   const rows=await readAll('elite_works','id=eq.'+encodeURIComponent(id));
-   if(rows.length!==1||!same(rows[0]))throw Error('No se pudo confirmar el cambio. Actualiza la lista antes de repetir.');
-   saved=rows[0];
+  if(pendingWorkLifecycle.has(key)){
+   saved=await check();
+   if(!current())return;
   }
-  if(epoch!==sessionEpoch||owner!==session?.user?.id)return;
-  NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===id&&row.updated_at===work.updated_at?saved:row);
+  if(!saved){
+   pendingWorkLifecycle.set(key,intent);
+   try{
+    const rows=await eliteRequest('/rest/v1/elite_works?id=eq.'+encodeURIComponent(id)+'&updated_at=eq.'+encodeURIComponent(intent.updatedAt),{
+     method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived_at:intent.archivedAt,workspace_layout:intent.layout})
+    });
+    if(!Array.isArray(rows)||rows.length!==1||!same(rows[0]))throw Error(conflict);
+    saved=rows[0];
+   }catch(error){
+    if(!ambiguous(error)){pendingWorkLifecycle.delete(key);throw error;}
+    if(!current())return;
+    saved=await check();
+    if(!saved)throw Error(unknown);
+   }
+  }
+  if(!sessionLive())return;
+  pendingWorkLifecycle.delete(key);
+  NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===id&&row.updated_at===intent.updatedAt?saved:row);
   DATA=nativeBoards();
   if(current()){openWorkPortfolio();statusMessage(reactivating?'Obra reactivada.':'Obra finalizada.');}
  }catch(error){if(current())statusMessage(error.message,true);}
@@ -1763,7 +1827,8 @@ const oldUpdateDuration=updateFollowDuration;
 updateFollowDuration=function(kind,i){if(kind!=='labor')return oldUpdateDuration(kind,i);const unit=$('fr-labor-unit-'+i).value,q=$('fr-labor-quantity-'+i),rate=$('fr-labor-rate-'+i);q.parentElement.firstChild.textContent=unit==='day'?'Cantidad de jornales':'Cantidad de horas';rate.parentElement.firstChild.textContent='Precio € / '+(unit==='day'?'jornal':'hora')};
 
 const HOME_GROUPS=[['today','Hoy'],['overdue','Vencidas'],['future','Próximas'],['gantt','Tareas de Gantt'],['undated','Sin fecha']];
-function madridDay(value=new Date()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value))}
+var madridDayFormatter;
+function madridDay(value=new Date()){return (madridDayFormatter??=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'})).format(new Date(value))}
 function homeGroup(c,today=madridDay()){if(c.stage==='Gantt')return 'gantt';const d=validTaskDate(c);if(!d)return 'undated';const day=madridDay(d);return day<today?'overdue':day>today?'future':'today'}
 function homeCards(){const tasks=OWN_TASKS.filter(t=>!NATIVE_WORKS.find(w=>w.id===t.work_id)?.archived_at).map(t=>{const w=NATIVE_WORKS.find(w=>w.id===t.work_id);return {...nativeCard(t),board:w||{id:t.work_id||'own-'+t.category,name:t.work_id?'Obra no disponible':t.category==='personal'?'Personal':'Trabajo sin obra'}}});const dated=CHECKLIST_ITEMS.filter(x=>x.due_date&&!NATIVE_WORKS.find(w=>w.id===x.work_id)?.archived_at).map(x=>{const w=NATIVE_WORKS.find(w=>w.id===x.work_id);return {id:x.id,title:x.title,name:x.title,category:'work',work_id:x.work_id,stage:'Checklist',status:x.completed_at?'done':'pending',completed:!!x.completed_at,completed_at:x.completed_at,deleted_at:null,due_at:x.due_date+'T12:00:00Z',start_at:null,priority:'normal',own:true,checklistItem:true,board:w||{id:x.work_id,name:'Obra'}}});return [...tasks,...dated]}
 function homeRow(c){if(c.ganttReference)return homeGanttReference(c);const d=validTaskDate(c),date=d?d.toLocaleDateString('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',year:'2-digit'}):'—',start=c.start?new Date(c.start):null,urgentToday=!!d&&madridDay(d)===madridDay()&&c.priority==='urgent';return `<div class="home-row ${urgentToday?'urgent-today':''}"><input type="checkbox" aria-label="${esc((taskDone(c)?'Reabrir ':'Completar ')+c.name)}" ${taskDone(c)?'checked':''} ${c.closed?'disabled':''} onchange="toggleTaskComplete('${c.id}',this)"><button class="home-open" data-hold-kind="task" data-hold-id="${c.id}" onclick="void 0" title="${esc(c.name)}"><span class="home-copy"><span class="home-name" data-inline-task="${c.id}" data-inline-field="title">${c.priority==='urgent'?'<span class="home-alert" aria-label="Urgente">!</span>':''}${esc(c.name)}</span><span class="home-work">${esc(c.board.name)}${c.stage==='Gantt'?' · Gantt':''}${c.checklistItem?' · Checklist':''}</span></span><span class="home-date" data-inline-task="${c.id}" data-inline-field="due_at">${c.stage==='Gantt'&&start?`<small>Inicio ${fd(start)}</small><small>Fin ${fd(d)}</small>`:date}</span><span class="home-state" data-inline-task="${c.id}" data-inline-field="status">${esc(STATUS_NAMES[c.status]||c.status||'Pendiente')}</span><span class="home-chevron" aria-hidden="true">›</span></button></div>`}
@@ -2124,5 +2189,5 @@ $('enter').onclick=login;$('logout').onclick=logoutElite;initAccountRecovery();d
 })();
 </script><script src="interaction-refinement.js?v=1973a867a21e"></script><script src="work-dashboard.js?v=f32ae61d295d"></script><script src="gantt-contract-pdf.js"></script><script src="gantt-workbench.js?v=7a16a1b414ca"></script><script src="gantt-calendar.js?v=5797740c0d0d"></script>
 <script src="gantt-dependencies.js?v=20261203b"></script>
-<script src="gantt-print.js?v=39f11e9ec160"></script>
-<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=56834e763066"></script><script src="report-history.js?v=eb633fec7e7e"></script><script src="daily-report.js?v=149d421a8cbd"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=1f3a34f14ded"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=5e843820a750"></script><script src="cost-sheet-ui.js?v=24d3471ac398"></script><script src="economic-margin.js?v=865d97628240"></script><script src="economic-weights.js?v=3366d6c6b294"></script><script src="company-contract-terms.js?v=7c70c152bcd5"></script><script src="economic-v1.js?v=0b29fa00ceff"></script><script src="final-package.js?v=f2ee2a575ae1"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=c2caaa845143"></script><script src="gantt-version-ui.js?v=80378356c8c8"></script></body></html>
+<script src="gantt-print.js?v=33cfd8c74fc0"></script>
+<script src="gantt-overlap-preview.js?v=a2492be888d3"></script><script src="gantt-overlap-save.js?v=b1d244df83e9"></script><script src="work-actions.js?v=56834e763066"></script><script src="report-history.js?v=eb633fec7e7e"></script><script src="daily-report.js?v=149d421a8cbd"></script><script src="task-order.js"></script><script src="task-resolution.js?v=bcd095d8bb73"></script><script src="task-quick-editor.js?v=8f4c009ebd99"></script><script src="economic-import.js?v=0cca4a593527"></script><script src="company-catalog.js?v=99cdcb32e9aa"></script><script src="company-import.js?v=9b191736c48f"></script><script src="execution-costs.js?v=1f3a34f14ded"></script><link rel="stylesheet" href="cost-sheet.css?v=e0ced9ac8c7d"><script src="cost-sheet.js?v=e308686cc39f"></script><script src="cost-sheet-ui.js?v=2bcbe10aead6"></script><script src="economic-margin.js?v=8bd9c0d733de"></script><script src="economic-weights.js?v=84962a12bfcc"></script><script src="company-contract-terms.js?v=c52e1fd268e6"></script><script src="economic-v1.js?v=a01b37cf4c44"></script><script src="final-package.js?v=f2ee2a575ae1"></script><script src="company-contact.js?v=ff49cdd6d136"></script><script src="final-calendars.js?v=c9fafd331a5c"></script><link rel="stylesheet" href="gantt-version-ui.css?v=b72e4712728f"><script src="gantt-version-model.js?v=a7c34890df55"></script><script src="gantt-version-ui.js?v=a982b04bb25a"></script></body></html>

@@ -4,14 +4,17 @@
 const root=typeof window==='undefined'?globalThis:window;
 const DEMO='__prueba__',DAY=86400000,VALID=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
 const day=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString().slice(0,10);
+const civilDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(day(s))&&iso(day(s))===s;
+const validSpan=row=>civilDay(row.start)&&civilDay(row.end)&&row.start<=row.end;
+const validObservation=(o,cut)=>!!o&&o.date<=cut&&civilDay(o.date)&&VALID(o.percent)&&o.percent<=100;
 const leaves=rows=>{const parents=new Set(rows.map(r=>r.parent_id).filter(Boolean));return rows.filter(r=>!r.is_group&&!r.milestone&&!parents.has(r.id))};
-const observed=(row,date)=>(row.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)&&o.percent<=100).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
+const observed=(row,date)=>(row.observations||[]).filter(o=>validObservation(o,date)).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)?.percent??null;
 // A legacy daily report can explicitly record progress for the whole work.
 function reportMeasurements(reports,date){
  const points=new Map(),ambiguous=new Set();
  for(const r of reports){
   const at=r.report_date,raw=r.progress_pct;
-  if(typeof at!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(at)||at>date||!Number.isFinite(day(at))||iso(day(at))!==at)continue;
+  if(!civilDay(at)||at>date)continue;
   const real=typeof raw==='string'&&/^\d{1,3}(?:\.\d{1,2})?$/.test(raw)?Number(raw):raw;
   if(!VALID(real)||real>100||ambiguous.has(at))continue;
   if(points.has(at)&&points.get(at).real!==real){points.delete(at);ambiguous.add(at);continue}
@@ -112,7 +115,7 @@ function plannedSchedule(plan,rows,fraction){
   const weight=row.weight;
   if(!VALID(weight))return ()=>null;
   totalWeight+=weight;
-  if(weight>0)contributing.push({row,weight});
+  if(weight>0){if(!validSpan(row))return ()=>null;contributing.push({row,weight});}
  }
  if(Math.abs(totalWeight-100)>.01)return ()=>null;
  fraction??=scheduleFraction(plan.baseline_calendar??plan.working_calendar,contributing.map(entry=>entry.row));
@@ -125,11 +128,11 @@ function planned(plan,date,fraction,rows=leaves(plan.baseline||[])){
  return plannedSchedule(plan,rows,fraction)(date);
 }
 function curve(plan,asOf){
- const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline];
+ const actual=leaves(plan.phases||[]),baseline=leaves(plan.baseline||[]),rows=[...actual,...baseline].filter(validSpan);
  // Walk each chronological history once, preserving the original order for observations on the same day.
  const measured=new Set(),latest=actual.map(()=>null);
  const histories=actual.map(row=>{
-  const observations=(row.observations||[]).filter(o=>o.date<=asOf&&VALID(o.percent)&&o.percent<=100);
+  const observations=(row.observations||[]).filter(o=>validObservation(o,asOf));
   if(row.weight>0)for(const entry of observations)measured.add(entry.date);
   return {observations:observations.sort((a,b)=>a.date.localeCompare(b.date)),next:0};
  });
@@ -164,6 +167,8 @@ function curve(plan,asOf){
 function progressTrend(samples,asOf,from){
  const empty={trend:[],projection:null},recent=samples.slice(-3),last=recent.at(-1);
  if(recent.length!==3||last.real>=100||!recent.every((p,i)=>!i||p.real>=recent[i-1].real))return empty;
+ // Keep confirmed history, but do not carry an old pace through a newly measured standstill.
+ if(last.real<=recent[1].real)return empty;
  const origin=day(recent[0].date),xs=recent.map(p=>day(p.date)-origin),meanX=xs.reduce((a,b)=>a+b,0)/3,meanY=recent.reduce((n,p)=>n+p.real,0)/3;
  const variance=xs.reduce((n,x)=>n+(x-meanX)**2,0),rate=variance?recent.reduce((n,p,i)=>n+(xs[i]-meanX)*(p.real-meanY),0)/variance:0;
  const start=day(last.date),finish=rate>0?start+Math.ceil((100-last.real)/rate):NaN;
@@ -173,8 +178,9 @@ function progressTrend(samples,asOf,from){
  return {trend,projection:{from:last.date,to:iso(finish)}};
 }
 function reportProgressCurve(measurements,date){
- const estimate=progressTrend(measurements,date,day(measurements[0]?.date));
- const points=estimate.projection?[...measurements,{date:estimate.projection.to,real:null}]:measurements;
+ const confirmed=measurements.filter(p=>p.date<=date);
+ const estimate=progressTrend(confirmed,date,day(confirmed[0]?.date));
+ const points=estimate.projection?[...confirmed,{date:estimate.projection.to,real:null}]:confirmed;
  return {points,...estimate,workMeasurements:true};
 }
 function finance(plan,entries,date){
@@ -590,7 +596,7 @@ function progressCard(data,chart=curve(data.plan,data.date)){
  const actual=historic?data.reportMeasurements.at(-1).real:measurement.value,target=planned(plan,date);
  const partial=!historic&&actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
  const rows=leaves(plan.phases||[]),measured=measurement.count;
- const last=historic?data.reportMeasurements.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>o.date<=date&&VALID(o.percent)).map(o=>o.date)).sort().at(-1);
+ const last=historic?data.reportMeasurements.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>validObservation(o,date)).map(o=>o.date)).sort().at(-1);
  const count=historic?data.reportMeasurements.length:0;
  const coverage=historic?(count+(count===1?' medición de parte':' mediciones de partes')):measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
@@ -649,7 +655,9 @@ function renderSummary(body,data){
  if(worksheetActual!==undefined)applyWorksheetAmounts(f,worksheet.worksheet_meta,worksheetActual);
  const versionRows=root.TCGanttVersions?.refs(data.originalPlan||data.plan)||[];
  const contractReference=root.TCGanttVersions?.latest(root.TCGanttVersions.refs(data.plan).filter(v=>!v.approved_date||v.approved_date<=data.date),'contractual');const inputs={records:data.forecasts,date:data.date,offerCost:f.bac,contract:f.contract,planningVersions:versionRows,...(contractReference&&!contractReference.legacy?{offerEconomicId:contractReference.economic_id||null,offerReferenceLabel:`Contractual V${contractReference.version} · Aprobada`,offerScope:contractReference.scope}:{}),...(Object.hasOwn(data.plan,'reference_economic_id')?{referenceEconomicId:data.plan.reference_economic_id,plannedReferenceLabel:`Planificación V${data.plan.reference_version} · Aprobada`,plannedScope:data.plan.reference_scope}:{})},margin=marginLib.summary(inputs);
- const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline,worksheetActual);
+ // Only an explicitly entered total can replace coverage by actual activity postings.
+ const manualActual=worksheet?.worksheet_meta.input.actual_mode==='manual'?worksheetActual:undefined;
+ const pmi=marginLib.evm(data.plan,data.entries,data.date,margin.baseline,manualActual);
  const scope=marginLib.worksheetComparison(margin.forecast?worksheet:null,versionRows,progressData.plan.reference_scope);
  const scopeInfo=(scope.label?`<p class="ec-source">Previsión guardada con ${escape(scope.label)}${scope.scope?' · '+escape(scope.scope):''}</p>`:'')+
   (scope.note?`<p class="ec-source" data-ec-scope-note>${escape(scope.note)}</p>`:'');
@@ -1006,21 +1014,31 @@ function openWeightsForm(view,plan,entries,forecasts){
  if(!currentLeaves.length){statusMessage('Primero crea las partidas del Gantt.',true);return}
  let weights=base.weights&&base.weights.length===currentLeaves.length?[...base.weights]:[...originalWeights];
  let method=base.source==='manual'?'manual':'cost';
- const costSnapshot=weightLib.derive(current,entries,forecasts,on,false);
+ let costSnapshot=weightLib.derive(current,entries,forecasts,on,false);
+ const economicSources=['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'];
+ if(!economicSources.includes(costSnapshot.source)){
+  const calendar=tcCalendarForWork(view.id);
+  const durationValues=currentLeaves.map(p=>root.TCWorkCalendar.duration(p,calendar));
+  if(durationValues.every(n=>Number.isFinite(n)&&n>=0)&&durationValues.some(n=>n>0)){
+   costSnapshot={source:'duration',weights:weightLib.allocate(durationValues)};
+   if(base.source!=='manual'){weights=[...costSnapshot.weights];method='duration'}
+  }
+ }
+ const automaticAvailable=!!costSnapshot.weights&&[...economicSources,'duration'].includes(costSnapshot.source);
  const formatter=n=>new Intl.NumberFormat('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
- const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td>'+((base.costs||[])[i]===undefined?'—':euro(base.costs[i]))+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Ponderación de '+escape(p.name)+'"></td></tr>').join('');
- const message=base.source==='unavailable'?'Sin ponderación automática':'';
- dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div>'+(message?'<p class="small">'+escape(message)+'</p>':'')+'<div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th>Coste previsto</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Recalcular por costes</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
+ const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Ponderación de '+escape(p.name)+'"></td></tr>').join('');
+ const message=!automaticAvailable?'Sin ponderación automática':'';
+ dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div>'+(message?'<p class="small">'+escape(message)+'</p>':'')+'<div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Volver a automático</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
  const form=$('ecWeightsForm');if(!form)return;const inputs=[...form.querySelectorAll('[data-w-index]')];
  const alive=()=>validView(view)&&$('ecWeightsForm')===form&&planOf(view.id).revision===current.revision;
  const messageEl=$('ecWeightsError');
  const render=()=>{
   inputs.forEach((field,i)=>field.value=formatter(weights[i]).replace(',','.'));
   $('ecWeightsTotal').textContent=formatter(weights.reduce((a,b)=>a+b,0))+' %';
-  $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':'Cálculo automático';
-  const unavailable=weights.some(w=>!Number.isFinite(w)||w<0);
+  $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':method==='duration'?'Duración laboral':'Cálculo por costes';
+  const unavailable=weights.some(w=>!Number.isFinite(w)||w<0||w>100)||weights.reduce((n,w)=>n+Math.round(w*100),0)!==10000||method!=='manual'&&!automaticAvailable;
   $('ecWeightsSave').disabled=unavailable;
-  messageEl.textContent=unavailable?'Las ponderaciones deben estar entre 0 y 100 %.':'';
+  messageEl.textContent=unavailable?'Las ponderaciones deben sumar 100 % y estar entre 0 y 100 %.':'';
  };
  inputs.forEach((field,i)=>field.onchange=()=>{
   if(!alive())return;
@@ -1030,18 +1048,17 @@ function openWeightsForm(view,plan,entries,forecasts){
    weights=weightLib.proportionalAdjust(weights,i,requested);method='manual';render();
   }catch(err){messageEl.textContent=err.message;field.value=formatter(weights[i]).replace(',','.')}
  });
- $('ecWeightsReset').disabled=!['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'].includes(costSnapshot.source);
+ $('ecWeightsReset').disabled=!automaticAvailable;
  $('ecWeightsReset').onclick=()=>{
   if(!alive())return;
-  if(!['approved','budget','forecast','worksheet_forecast','worksheet_planned','worksheet_offer'].includes(costSnapshot.source)||!costSnapshot.weights)return;
-  weights=[...costSnapshot.weights];method='cost';render();
+  if(!automaticAvailable)return;
+  weights=[...costSnapshot.weights];method=costSnapshot.source==='duration'?'duration':'cost';render();
  };
  render();
  form.onsubmit=async e=>{
   e.preventDefault();if(!alive()||view.saving)return;
   let next;
   try{
-   if(weights.some(w=>w<=0))throw Error('No se puede guardar una partida ejecutable con ponderación cero en el Gantt actual.');
    next=weightLib.apply(current,currentLeaves,weights,method);
    next=ElitePlanning.derive(next);ElitePlanning.validate(next);
    if((current.phases||[]).some(p=>!p.task_id&&!p.is_group&&!current.phases.some(c=>c.parent_id===p.id))
@@ -1074,23 +1091,59 @@ function openMarginForm(view,plan,records,forecasts,presetKind=null){
  const info={id:view.id,plan,date:economicCut,finance:finance(plan,records,economicCut),forecasts,financeAt:date=>finance(plan,records,date)};
  dialogForm(presetKind==='k_setting'?marginLib.kFormHTML(forecasts,info.date):marginLib.formHTML({plan,finance:info.finance,records:forecasts,date:info.date}));
  const form=$('ecMarginForm');if(!form)return;if(presetKind)form.querySelector('#ecMarginKind').value=presetKind;if(presetKind!=='k_setting')marginLib.configureForm(form,info);
+ const editingK=presetKind==='k_setting',current=()=>validView(view)&&$('ecMarginForm')===form;
+ const kValue=value=>value==null?null:Number(value);
+ const sameK=(row,pending)=>row?.id===pending.id&&row.user_id===view.owner&&row.work_id===view.id&&row.snapshot_type==='k_setting'&&row.as_of===pending.as_of&&Object.hasOwn(row,'k_indirect_pct')&&kValue(row.k_indirect_pct)===kValue(pending.k_indirect_pct)&&row.total_cost!=null&&Number(row.total_cost)===0;
+ const kUnconfirmed=()=>Error('No se pudo confirmar el factor K. Vuelve a pulsar Guardar para comprobarlo.');
+ async function checkK(pending){
+  let rows;
+  try{rows=await readAll('tc_cost_forecast_snapshots','id=eq.'+encodeURIComponent(pending.id)+'&work_id=eq.'+encodeURIComponent(view.id)+'&user_id=eq.'+encodeURIComponent(view.owner))}
+  catch{throw kUnconfirmed()}
+  if(!Array.isArray(rows))throw kUnconfirmed();
+  if(!rows.length)return null;
+  if(rows.length!==1||!sameK(rows[0],pending))throw Error('El factor K guardado no coincide. Actualiza antes de continuar.');
+  return rows[0];
+ }
  form.onsubmit=async e=>{
-  e.preventDefault();if(!validView(view)||view.saving||$('ecMarginForm')!==form)return;
+  e.preventDefault();if(!current()||view.saving)return;
   let payload;try{payload=marginLib.parseForm(form,info)}catch(err){$('ecMarginError').textContent=err.message;return}
   if(presetKind!=='k_setting'&&!confirm('¿Guardar esta previsión? Se añadirá una versión histórica y no se sobrescribirán los datos anteriores.'))return;
   view.saving=true;$('ecMarginSave').disabled=true;
   try{
-   const created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});
-   if(!validView(view))return;
+   let created;
+   if(editingK){
+    let pending=view.pendingK;
+    if(pending){
+     const row=await checkK(pending);if(!current())return;
+     if(pending.as_of!==payload.as_of||kValue(pending.k_indirect_pct)!==kValue(payload.k_indirect_pct)){
+      throw Error(row?'El factor K anterior sí se guardó. El nuevo valor no se envió.':'Comprueba primero el valor anterior del factor K.');
+     }
+     if(row)created=[row];
+    }else pending=view.pendingK={...payload,id:crypto.randomUUID()};
+    if(!created){
+     try{created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(pending)});}
+     catch(error){
+      if(!current())return;
+      if(error.status>=400&&error.status<500&&error.status!==408&&error.status!==409){view.pendingK=null;throw error;}
+     }
+     if(!current())return;
+     if(created?.length!==1||!sameK(created[0],pending)){
+      const row=await checkK(pending);if(!current())return;
+      if(!row)throw kUnconfirmed();created=[row];
+     }
+    }
+   }else created=await eliteRequest('/rest/v1/tc_cost_forecast_snapshots',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});
+   if(!current())return;
    if(!Array.isArray(created)||created.length!==1||!created[0].id)throw Error('No se confirmó el registro. Actualiza antes de volver a guardar.');
    const verified=await readForecasts(view.id);
-   if(!validView(view))return;
-   if(!verified.some(x=>x.id===created[0].id))throw Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
+   if(!current())return;
+   if(!verified.some(x=>editingK?sameK(x,view.pendingK):x.id===created[0].id))throw editingK?kUnconfirmed():Error('No se verificó la lectura posterior. Actualiza antes de reintentar.');
+   if(editingK)view.pendingK=null;
    view.data.forecasts=verified;
-   const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!validView(view))return;
+   const weighting=await root.tcReweightGantt?.(view.id,verified,view.data.entries);if(!current())return;
    setSummaryPlan(view.data,planOf(view.id));
    closeTaskDialog();showPage(view,view.page);if(weighting?.error)statusMessage('Costes guardados. Ponderación pendiente: '+weighting.error,true);else if(weighting?.manual)statusMessage('Costes guardados. Se mantiene la ponderación manual.');
-  }catch(err){if(validView(view)&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
+  }catch(err){if(current()&&$('ecMarginError')){$('ecMarginError').textContent=err.message.replace('Fija primero la línea base de fechas del Gantt.','Primero guarda la planificación inicial en el Gantt.').replace('La línea base de costes debe cubrir todas las partidas ejecutables.','El coste planificado de referencia debe cubrir todas las partidas ejecutables.').replace('Partida no incluida en el Gantt de esta obra y su línea base.','La partida debe estar en el Gantt de la obra y en su planificación inicial.');$('ecMarginSave').disabled=false}}
   finally{view.saving=false}
  };
 }
