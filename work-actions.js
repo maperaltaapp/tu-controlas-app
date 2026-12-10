@@ -12,6 +12,12 @@ const menuButton=document.createElement('button');menuButton.textContent='Incide
 const beforeShow=show;show=function(...args){beforeShow(...args);actions.hidden=false};const beforeEnd=sessionViewEnded;sessionViewEnded=function(...args){requestGeneration++;incidents=[];incidentWorks.clear();incidentWork='';incidentCompany='';incidentState='all';DAILY_REPORTS=[];followDraft=null;followWork='';actions.hidden=true;beforeEnd(...args)};
 root.tcQuickCreate=async function(kind){if(!session?.access_token||!nativeReady)return;const id=context(),epoch=sessionEpoch,owner=session?.user?.id||null,generation=++requestGeneration,nav=navigationGeneration;const current=()=>!!owner&&owner===session?.user?.id&&!!session?.access_token&&epoch===sessionEpoch&&generation===requestGeneration&&nav===navigationGeneration;try{if(kind==='task')return openTaskForm(null,id);if(kind==='company')return tcCreateCompany(id);if(kind==='incident')return tcEditIncident(null,id,selectedSection==='incidents'?incidentCompany:null,selectedSection==='gantts'?G2.selected:null);if(kind!=='part'||!current())return;if(selectedSection==='followup'&&root.tcNewDailyReport)return await root.tcNewDailyReport();if(id)followWork=id;return await editDailyReport(null,id||'')}catch(e){if(current())statusMessage(e.message,true)}};
 actions.querySelectorAll('button').forEach(b=>b.onclick=()=>tcQuickCreate(b.dataset.create));
+root.tcJournalNav=current=>`<nav class="tc-journal-nav" aria-label="Partes e incidencias"><button type="button" class="${current==='partes'?'dark':'light'}" aria-pressed="${current==='partes'}" onclick="tcSwitchJournal('partes')">Partes</button><button type="button" class="${current==='incidencias'?'dark':'light'}" aria-pressed="${current==='incidencias'}" onclick="tcSwitchJournal('incidencias')">Incidencias</button></nav>`;
+root.tcSwitchJournal=next=>{
+ if(next==='partes'&&selectedSection==='incidents'){followWork=incidentWork;return openFollowup();}
+ if(next==='incidencias'&&selectedSection==='followup')return openIncidents(followWork);
+};
+
 root.openIncidents=async function(workId=null,companyId=null){
  if(!session?.access_token||!session?.user?.id)return;
  const epoch=sessionEpoch,owner=session.user.id,generation=++requestGeneration;
@@ -21,7 +27,7 @@ root.openIncidents=async function(workId=null,companyId=null){
  const nav=navigationGeneration;
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&!!session?.access_token&&generation===requestGeneration&&nav===navigationGeneration&&mode==='incidents';
  $('eliteSection').textContent='Incidencias';$('title').textContent='Incidencias';
- $('content').innerHTML='<section class="panel"><p role="status">Cargando incidencias…</p></section>';
+ $('content').innerHTML=`<section class="panel">${root.tcJournalNav('incidencias')}<p role="status">Cargando incidencias…</p></section>`;
  try{
   const companyFilter=incidentCompany?'contractor_id=eq.'+encodeURIComponent(incidentCompany)+'&':'';
   const scope=incidentWork?'work_id=eq.'+encodeURIComponent(incidentWork)+'&':'';
@@ -41,7 +47,7 @@ root.openIncidents=async function(workId=null,companyId=null){
   incidents=rows;incidentWorks=listed;renderIncidents();
  }catch(error){
   if(!current())return;
-  $('content').innerHTML=`<section class="panel"><p class="err" role="alert">${esc(error.message)}</p><button class="light" id="incRetry">Reintentar</button></section>`;
+  $('content').innerHTML=`<section class="panel">${root.tcJournalNav('incidencias')}<p class="err" role="alert">${esc(error.message)}</p><button class="light" id="incRetry">Reintentar</button></section>`;
   $('incRetry').onclick=()=>openIncidents(incidentWork,incidentCompany);
  }
 };
@@ -58,21 +64,24 @@ function renderIncidents(){
  const renderRow=i=>{
   const linkedCompany=CONTRACTORS.find(c=>c.id===i.contractor_id);
   const workName=works.find(w=>w.id===i.work_id)?.name||(i.work_id?'Obra':'Sin obra');
-  const details=[!company&&linkedCompany?.name,workName,i.activity_name,workDateLabel(i.incident_date)].filter(Boolean).join(' · ');
-  return `<button class="tc-incident-row" data-incident="${i.id}"><b>${esc(i.description)}</b><small>${esc(details)}</small><span>${esc(SEVERITY[i.severity])} · ${esc(STATES[i.status])}</span>${i.followup?`<small>${esc(i.followup)}</small>`:''}</button>`;
+  const details=[!company&&linkedCompany?.name,workName,i.activity_name].filter(Boolean).join(' · ');
+  const date=root.TCReportHistory?.shortDate(i.incident_date)??workDateLabel(i.incident_date);
+  return `<tr data-incident="${esc(i.id)}"><td><time datetime="${esc(i.incident_date)}">${esc(date)}</time></td><td><button class="tc-incident-open" type="button"><b class="tc-incident-preview">${esc(i.description)}</b></button><small>${esc(details)}</small>${i.followup?`<small class="tc-incident-preview">${esc(i.followup)}</small>`:''}</td><td><b>${esc(STATES[i.status])}</b><small>${esc(SEVERITY[i.severity])}</small></td></tr>`;
  };
+ const table=rows=>`<table class="tc-incident-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Descripción</th><th scope="col">Estado</th></tr></thead><tbody>${rows.map(renderRow).join('')}</tbody></table>`;
  const groupHistory=!!company&&incidentState==='all';
  const activeRows=groupHistory?rows.filter(row=>row.status!=='resolved'):rows;
  const resolved=groupHistory?rows.filter(row=>row.status==='resolved'):[];
  $('content').innerHTML=`<section class="panel">
+  ${root.tcJournalNav('incidencias')}
   <div class="tc-incident-toolbar"><h2>${company?esc(company.name):'Incidencias'}</h2><button id="incNew" class="dark">+ Incidencia</button></div>
   ${company?'<button type="button" class="light" id="incCompanies">Volver a Empresas</button>':''}
   <div class="form-pair tc-incident-filters">
    <label>Obra<select id="incWork"><option value="">Todas</option>${works.map(w=>`<option value="${w.id}" ${incidentWork===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
    <label>Estado<select id="incState">${fieldOptions({all:'Todos',...STATES},incidentState)}</select></label>
   </div>
-  <div class="tc-incident-list">${activeRows.map(renderRow).join('')||'<p>'+ (resolved.length?'Sin incidencias pendientes.':'Sin incidencias para estos filtros.')+'</p>'}</div>
-  ${resolved.length?`<details class="tc-incident-history"><summary>Historial resuelto (${resolved.length})</summary><div class="tc-incident-list">${resolved.map(renderRow).join('')}</div></details>`:''}
+  ${activeRows.length?table(activeRows):'<p>'+ (resolved.length?'Sin incidencias pendientes.':'Sin incidencias para estos filtros.')+'</p>'}
+  ${resolved.length?`<details class="tc-incident-history"><summary>Historial resuelto (${resolved.length})</summary>${table(resolved)}</details>`:''}
  </section>`;
  $('incNew').onclick=()=>tcEditIncident(null,incidentWork,incidentCompany);
  if(company)$('incCompanies').onclick=()=>openContractorDirectory();
