@@ -169,15 +169,28 @@ async function showGanttResources(id){
  if(!owner||!session?.access_token||!activity||G2.draft||!view?.startsWith('updated:'))return;
  const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Recursos de ${esc(activity.name)}</h2><button id="closeTask" aria-label="Cerrar" class="light" type="button">✕</button></div><div id="ganttResourceList"><p role="status">Cargando asignaciones…</p></div></div>`);
  const panel=dialog.querySelector('#ganttResourceList');
- const sameView=()=>sessionEpoch===epoch&&session?.user?.id===owner&&!!session?.access_token&&G2.work===work&&mode==='gantts'&&!G2.draft&&planOf(work).revision===plan.revision&&root.tcGanttViewIdentity?.()===view;
- const current=()=>sameView()&&dialog.isConnected&&dialog===$g('taskDialog');
+ const ownsDialog=()=>dialog.isConnected&&dialog===$g('taskDialog');
+ const sameView=()=>sessionEpoch===epoch&&session?.user?.id===owner&&!!session?.access_token&&G2.work===work&&mode==='gantts'&&root.tcGanttViewIdentity?.()===view;
+ const current=()=>ownsDialog()&&sameView()&&!G2.draft&&planOf(work).revision===plan.revision;
+ const ready=()=>{
+  if(current())return true;
+  if(!ownsDialog())return false;
+  if(!sameView()){dialog.remove();return false}
+  if(G2.draft){panel.innerHTML='<p role="status">Guarda o descarta los cambios del Gantt y vuelve a abrir Recursos.</p>';return false}
+  if(!leaves(planOf(work).phases).some(row=>row.id===id)){
+   panel.innerHTML='<p role="status">La actividad ya no está disponible en esta planificación.</p>';return false;
+  }
+  panel.innerHTML='<p role="status">La planificación cambió.</p><button class="light" type="button">Actualizar recursos</button>';
+  panel.querySelector('button').onclick=()=>{if(ownsDialog()&&sameView()&&!G2.draft)void showGanttResources(id);else ready()};
+  return false;
+ };
  let loaded=false;
  const close=()=>{const refresh=loaded&&current();dialog.remove();if(refresh)gRender();};
  dialog.querySelector('#closeTask').onclick=close;
  dialog.addEventListener('cancel',event=>{event.preventDefault();event.stopImmediatePropagation();close()},true);
  try{
   const active=await readActiveAssignments('work_id=eq.'+encodeURIComponent(work)+'&order=created_at.asc,id.asc');
-  if(!current())return;
+  if(!ready())return;
   if(active.some(row=>row.work_id!==work||row.user_id!==owner||row.unlinked_at))throw Error('No se pudieron comprobar las asignaciones.');
   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat(active);
   loaded=true;
@@ -187,12 +200,12 @@ async function showGanttResources(id){
   const forecast=estimate==null?'':`<p class="small" data-gantt-resource-estimate>Coste previsto de los recursos: <strong>${esc(new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(estimate))}</strong></p>`;
   const list=rows=>rows.map(row=>`<button type="button" class="light" data-gantt-resource="${esc(row.id)}">${esc(assignmentDisplayName(row,names))}${row.concept_name?' · '+esc(row.concept_name):''}${row.planned_quantity!=null?' · '+esc(row.planned_quantity)+' '+esc(row.concept_unit):''}</button>`).join('');
   panel.innerHTML=`<div class="tc-catalog-list">${list(linked)||'<p class="small">Sin recursos asignados.</p>'}</div>${forecast}${available.length?`<details><summary>Vincular una asignación de la obra</summary><div class="tc-catalog-list">${list(available)}</div></details>`:''}<button type="button" class="dark" id="ganttNewResource">+ Asignar recurso</button>`;
-  panel.querySelector('#ganttNewResource').onclick=()=>{if(current())editWorkContractor(null,activity.contractor_id,{workId:work,activityId:id})};
-  panel.querySelectorAll('[data-gantt-resource]').forEach(button=>button.onclick=()=>{if(current())editWorkContractor(button.dataset.ganttResource,null,{workId:work,activityId:id})});
+  panel.querySelector('#ganttNewResource').onclick=()=>{if(ready())editWorkContractor(null,activity.contractor_id,{workId:work,activityId:id})};
+  panel.querySelectorAll('[data-gantt-resource]').forEach(button=>button.onclick=()=>{if(ready())editWorkContractor(button.dataset.ganttResource,null,{workId:work,activityId:id})});
  }catch{
-  if(!current())return;
+  if(!ready())return;
   panel.innerHTML='<p class="err" role="alert">No se pudieron cargar las asignaciones.</p><button class="light" type="button">Reintentar</button>';
-  panel.querySelector('button').onclick=()=>{if(current())void showGanttResources(id)};
+  panel.querySelector('button').onclick=()=>{if(ready())void showGanttResources(id)};
  }
 }
 root.tcGanttActivityResources=showGanttResources;

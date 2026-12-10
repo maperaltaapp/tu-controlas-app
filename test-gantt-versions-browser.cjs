@@ -984,6 +984,38 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(activeResourceReads);
   await page.locator('#closeTask').click();
 
+  let enterResourceRevision,releaseResourceRevision,revisionResourceReads=0;
+  const revisionResourceStarted=new Promise(resolve=>{enterResourceRevision=resolve});
+  const revisionResourceGate=new Promise(resolve=>{releaseResourceRevision=resolve});
+  await page.route(activeResourceReads,async route=>{
+   if(++revisionResourceReads===1){enterResourceRevision();await revisionResourceGate}
+   return route.fallback();
+  });
+  const oldResourcePlan=await page.evaluate(async({work,id})=>{
+   const original=structuredClone(planOf(work));
+   window.qaResourceRevision=tcGanttActivityResources(id);
+   return original;
+  },{work:linkedResource.work_id,id:selectedActivity});
+  await revisionResourceStarted;
+  await page.evaluate(({work,id})=>{
+   const original=planOf(work);
+   WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat({...original,revision:original.revision+1,
+    phases:original.phases.map(phase=>phase.id===id?{...phase,name:'Actividad vigente QA'}:phase)});
+  },{work:linkedResource.work_id,id:selectedActivity});
+  releaseResourceRevision();
+  await page.evaluate(()=>window.qaResourceRevision);
+  const recalcResources=page.getByRole('button',{name:'Actualizar recursos',exact:true});
+  await recalcResources.waitFor({timeout:2500});
+  assert.equal(await page.locator('[data-gantt-resource]').count(),0,'No assignment from the old revision can appear');
+  await recalcResources.click();
+  await page.getByRole('heading',{name:'Recursos de Actividad vigente QA',exact:true}).waitFor();
+  await page.locator('[data-gantt-resource="'+reviewed.id+'"]').waitFor();
+  assert.equal(revisionResourceReads,2,'Only the explicit refresh starts another read');
+  await page.locator('#closeTask').click();
+  await page.unroute(activeResourceReads);
+  await page.evaluate(plan=>{WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==plan.work_id).concat(plan);gRender()},oldResourcePlan);
+  console.log('PASS Gantt resources: stale revision never displays old assignments; explicit refresh uses the current activity.');
+
   const activityPlan=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
   await page.setViewportSize({width:390,height:900});
   await page.click('#gvProgressSwitch');
