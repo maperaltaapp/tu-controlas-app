@@ -5,6 +5,67 @@ const root=typeof window==='undefined'?globalThis:window;
 const key=a=>[a.activity_id?'g':'m',a.activity_id||a.activity_name,a.contractor_id?.toLowerCase()||null,a.concept_id?.toLowerCase()||null],same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function latest(rows){const replaced=new Set(rows.filter(r=>r.kind==='accrual').map(r=>r.valuation?.input?.previous_id).filter(Boolean));return rows.filter(r=>r.kind==='accrual'&&!replaced.has(r.id))}
 function active(rows){const covered=new Set(latest(rows).filter(r=>r.valuation?.input?.covered&&!r.valuation?.input?.void).map(r=>r.valuation.input.covered_by));return [...rows.filter(r=>r.kind!=='accrual').map(r=>covered.has(r.id)?{...r,_covered:true}:r),...latest(rows).filter(r=>r.valuation?.input?.covered===false&&r.valuation?.input?.void===false).map(r=>({...r,kind:'actual',_derived:true}))]}
+// The operational ledger still shows the latest revisions. A financial cut
+// needs both the revision chain at that date and the full linked-invoice index.
+function validPostingDay(day){
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+ const utc=new Date(day+'T00:00Z');return Number.isFinite(utc.getTime())&&utc.toISOString().slice(0,10)===day;
+}
+const sameScope=(left,right)=>left.user_id===right.user_id&&left.work_id===right.work_id;
+function scheduledAccruals(rows,cut){
+ const exact=new Map(rows.filter(r=>r.id).map(r=>[r.id,r]));
+ const superseded=new Map();
+ for(const child of rows){
+  if(child.kind!=='accrual'||!validPostingDay(child.entry_date)||child.entry_date>cut)continue;
+  const prior=exact.get(child.valuation?.input?.previous_id);
+  if(!prior||prior.kind!=='accrual'||!sameScope(prior,child))continue;
+  const priorEnd=superseded.get(prior.id);
+  if(!priorEnd||child.entry_date<priorEnd)superseded.set(prior.id,child.entry_date);
+ }
+ const schedule=[];
+ for(const row of rows){
+  if(row.kind!=='accrual'||!validPostingDay(row.entry_date)||row.entry_date>cut)continue;
+  const input=row.valuation?.input;
+  if(input?.void!==false)continue;
+  const replaced=superseded.get(row.id);
+  let stop=replaced??null,invoice=null;
+  if(input.covered===true){
+   const linked=exact.get(input.covered_by);
+   // Match the database guard: a work-level accrual can use an invoice
+   // assigned to an activity, but an activity-specific accrual cannot.
+   if(!linked||linked.kind!=='actual'||linked.valuation||!row.work_id||!row.user_id||!sameScope(row,linked)||
+    (row.activity_id!=null&&linked.activity_id!==row.activity_id)||!validPostingDay(linked.entry_date))continue;
+   invoice=linked;
+   if(!stop||invoice.entry_date<stop)stop=invoice.entry_date;
+  }else if(input.covered!==false)continue;
+  schedule.push({row,stop,replaced,invoice});
+ }
+ return schedule;
+}
+function activeAt(rows,cut){
+ if(!validPostingDay(cut))return [];
+ const schedule=scheduledAccruals(rows,cut),covered=new Set(schedule.filter(({invoice,replaced})=>invoice&&invoice.entry_date<=cut&&(!replaced||replaced>cut)).map(({invoice})=>invoice.id));
+ return [
+  ...rows.filter(r=>r.kind!=='accrual'&&validPostingDay(r.entry_date)&&r.entry_date<=cut).map(r=>covered.has(r.id)?{...r,_covered:true}:r),
+  ...schedule.filter(({stop})=>!stop||stop>cut).map(({row})=>({...row,kind:'actual',_derived:true}))
+ ];
+}
+function actualTimeline(rows,cut){
+ const cents=new Map();
+ if(!validPostingDay(cut))return cents;
+ const add=(date,delta)=>cents.set(date,(cents.get(date)??0)+delta);
+ const amount=row=>row.amount!==null&&row.amount!==undefined&&String(row.amount).trim()!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0?Math.round(Number(row.amount)*100):null;
+ for(const row of rows){
+  if(row.kind!=='actual'||!validPostingDay(row.entry_date)||row.entry_date>cut)continue;
+  const n=amount(row);if(n!==null)add(row.entry_date,n);
+ }
+ for(const {row,stop} of scheduledAccruals(rows,cut)){
+  const n=amount(row);if(n===null||stop&&stop<=row.entry_date)continue;
+  add(row.entry_date,n);
+  if(stop&&stop<=cut)add(stop,-n);
+ }
+ return new Map([...cents].sort(([a],[b])=>a.localeCompare(b)).map(([date,n])=>[date,n/100]));
+}
 function scaled(value,places){const text=String(value);if(!new RegExp('^\\d+(?:\\.\\d{1,'+places+'})?$').test(text))throw Error('Revisa los decimales de cantidad o tarifa.');const [whole,fraction='']=text.split('.');return BigInt(whole)*10n**BigInt(places)+BigInt(fraction.padEnd(places,'0'))}
 function amount(quantity,price){const q=Number(quantity),p=Number(price);if(!Number.isFinite(q)||!Number.isFinite(p)||q<0||p<0||q>1e11||p>1e10)throw Error('Cantidad o tarifa no válida.');const cents=(scaled(q,3)*scaled(p,4)+50000n)/100000n;if(cents>1000000000000n)throw Error('El importe supera el límite permitido.');return Number(cents)/100}
 function fixedAmount(percent,price){const value=Number(percent),cost=Number(price);if(percent===null||percent===undefined||String(percent).trim()===''||!Number.isFinite(value)||value<0||value>100||!Number.isFinite(cost)||cost<0||cost>1e10)throw Error('Indica un porcentaje aprobado entre 0 % y 100 %.');const cents=(scaled(value,3)*scaled(cost,4)+5000000n)/10000000n;return Number(cents)/100}
@@ -126,5 +187,5 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  }
  }catch(e){if(live()){host.textContent='No se pudieron cargar los costes. '+e.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(live())open(workId,{guard,onSaved})};host.append(retry)}}
 }
-return {key,latest,active,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
+return {key,latest,active,activeAt,actualTimeline,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
 });
