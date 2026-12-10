@@ -135,3 +135,23 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.equal(get({entries:[],reports:[]}).pending,1200);
  assert.equal(get({entries:[],reports:[],assignments:[{...assignment,economic_terms:[{...first,price:0}]}]}).pending,0);
 }
+
+/* BETA-F10: reconciliation must not erase the accrued cost in pre-invoice cuts. */
+{
+ const scope={user_id:'owner-a',work_id:'work-a',activity_id:'activity-a'};
+ const accrue=(id,day,amount,extra={})=>({...scope,id,kind:'accrual',entry_date:day,amount,valuation:{input:{covered:true,covered_by:'invoice',void:false,...extra}}});
+ const first=accrue('first','2026-11-10',120.38),second=accrue('second','2026-11-19',49.62);
+ const invoice={...scope,id:'invoice',kind:'actual',entry_date:'2026-11-20',amount:300};
+ const later={...scope,id:'later',kind:'actual',entry_date:'2026-11-21',amount:25};
+ const ledger=[first,second,invoice,later],before=JSON.stringify(ledger);
+ for(const [date,expected] of [['2026-11-09',null],['2026-11-10',120.38],['2026-11-19',170],['2026-11-20',300],['2026-11-21',325]]){
+  assert.equal(sheet.registeredActual(ledger,date),expected,date);
+  assert.equal(sheet.calculation({...input,actual_mode:'records',manual_actual:null},ledger,date).actual_cost,expected,date);
+ }
+ assert.equal(JSON.stringify(ledger),before,'Historical input is not mutated');
+ for(const wrong of [{...invoice,user_id:'owner-b'},{...invoice,work_id:'work-b'},{...invoice,activity_id:'other'},{...invoice,id:'unlinked'}])
+  assert.equal(sheet.registeredActual([first,wrong],'2026-11-19'),null,'No inferred invoice');
+ assert.equal(sheet.registeredActual([first,second],'2026-11-19'),null);
+ assert.equal(sheet.registeredActual([first,invoice,accrue('void','2026-11-10',120.38,{previous_id:'first',void:true})],'2026-11-19'),null);
+}
+console.log('PASS BETA-F10 historical accrual cutoff fixture (worksheet model only)');

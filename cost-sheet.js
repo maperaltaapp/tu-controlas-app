@@ -11,7 +11,18 @@ function sum(values){const amounts=values.map(cents);if(!amounts.length||amounts
 function totals(rows){return Object.fromEntries(columns.map(k=>[k,sum(rows.map(r=>r[k]))]))}
 function registeredActual(entries,date){
  const past=entries.filter(e=>e.entry_date<=date),replaced=new Set(past.filter(e=>e.kind==='accrual').map(e=>e.valuation?.input?.previous_id).filter(Boolean));
- const actual=past.filter(e=>e.kind==='actual'||e.kind==='accrual'&&!replaced.has(e.id)&&e.valuation?.input?.covered===false&&e.valuation?.input?.void===false);
+ const invoices=new Map(entries.filter(e=>e.kind==='actual'&&!e.valuation&&e.id).map(e=>[e.id,e]));
+ const actual=past.filter(e=>{
+  if(e.kind==='actual')return true;
+  if(e.kind!=='accrual'||replaced.has(e.id)||e.valuation?.input?.void!==false)return false;
+  const input=e.valuation.input;
+  if(input.covered===false)return true;
+  if(input.covered!==true||!input.covered_by)return false;
+  const invoice=invoices.get(input.covered_by);
+  // Only an exact, same-scope invoice after the cutoff proves the accrual is not yet replaced.
+  return !!invoice&&!!e.work_id&&!!e.user_id&&invoice.work_id===e.work_id&&invoice.user_id===e.user_id&&
+   (invoice.activity_id??null)===(e.activity_id??null)&&/^\d{4}-\d{2}-\d{2}$/.test(invoice.entry_date)&&invoice.entry_date>date;
+ });
  return actual.length?sum(actual.map(e=>e.amount)):null;
 }
 function sale(entries,date){const rows=entries.filter(e=>e.kind==='contract'&&e.entry_date<=date);return rows.length?sum(rows.map(r=>r.amount)):null}
