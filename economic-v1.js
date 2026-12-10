@@ -509,7 +509,17 @@ function setSummaryPlan(data,original){
  const active=data.demo?original:root.TCGanttVersions?.activePlan(original,data.date)||original;
  data.plan=!data.demo&&root.tcCalendarForWork?{...active,working_calendar:root.tcCalendarForWork(data.work.id)}:active;
 }
-const readEntries=async id=>{const raw=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');const active=root.TCExecutionCosts.active(raw);Object.defineProperty(active,'raw',{value:raw});return active};
+function validLedgerEntry(entry){
+ const value=entry?.amount;
+ return civilDay(entry?.entry_date)&&(typeof value==='number'||typeof value==='string')&&
+  /^\d+(?:\.\d{1,2})?$/.test(String(value))&&Number(value)<=1e10;
+}
+const readEntries=async id=>{
+ const received=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');
+ // Use the same confirmed postings in the chart, sheet and PMI; an absent amount is not zero.
+ const raw=received.filter(validLedgerEntry),active=root.TCExecutionCosts.active(raw);
+ Object.defineProperty(active,'raw',{value:raw});return active;
+};
 const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(id)+'&order=as_of.asc,created_at.asc');
 const metric=(name,value,description)=>'<article class="ec-metric"><span>'+escape(name)+'</span><strong>'+escape(value)+'</strong>'+(description?'<small>'+escape(description)+'</small>':'')+'</article>';
 function inputCell(data,kind,activity,value,name='obra'){

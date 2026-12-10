@@ -3125,6 +3125,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await compareAt(390,'Corte económico: 26/11/2026');
    assert.equal(await metric('Coste · CPI').innerText(),'1,25','Explicit zero costs provide genuine coverage');
    await page.unroute(pmiPostingRoute);
+   await page.route(pmiPostingRoute,async route=>{
+    const response=await route.fetch(),all=await response.json();
+    const [existing]=all.filter(row=>row.kind==='actual'&&Number(row.amount)>0);
+    const entries=all.filter(row=>row.kind!=='actual'||row.activity_id===scopeWork.ids[0]);
+    return route.fulfill({json:entries.concat(
+     {...existing,id:'qa-actual-invalid-date',entry_date:'2026-02-30',amount:9000},
+     {...existing,id:'qa-actual-invalid-blank',activity_id:scopeWork.ids[1],amount:null},
+     {...existing,id:'qa-actual-future',entry_date:'2026-11-27',amount:7000}
+    )});
+   });
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.match(await page.locator('.ec-cost .ec-lead-values div').first().locator('dd').innerText(),/^40\.000\s*€$/u,'Invalid and later postings do not enter the real cost curve');
+   assert.equal(await metric('Coste · CPI').innerText(),'No calculable','A missing amount never provides zero-cost coverage');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67');
+   await page.unroute(pmiPostingRoute);
+   console.log('PASS cost curve and PMI: invalid ledger date, absent amount and posting after cutoff are not counted.');
    scenario='v0missing';
    await page.evaluate(work=>{const [v0,v1]=planOf(work).reference_versions;v0.economic_id=null;v1.approved_date='2026-11-24'},cutoffWork);
    await compareAt(390,'Corte económico: 26/11/2026');
