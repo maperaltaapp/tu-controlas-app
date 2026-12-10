@@ -4023,6 +4023,55 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS report without measurement: nullable progress, unchanged Gantt/tasks after lost response and explicit zero saved only when entered.');
   }finally{await optionalPage.close()}
 
+  // Separate work for concurrent invoices; it cannot influence the existing PMI fixture.
+  const invoicePage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await invoicePage.goto('http://127.0.0.1:'+port);
+   await invoicePage.waitForFunction(()=>window.qaState&&qaState().plans>0&&nativeReady);
+   const invoiceWorkName='Conciliación aislada de facturas QA';
+   await invoicePage.evaluate(()=>openWorkForm());
+   await invoicePage.fill('#workName',invoiceWorkName);
+   await invoicePage.click('#workSave');
+   await invoicePage.waitForFunction(name=>NATIVE_WORKS.some(w=>w.name===name),invoiceWorkName);
+   await invoicePage.locator('#workForm').waitFor({state:'detached'});
+   const work=await invoicePage.evaluate(name=>NATIVE_WORKS.find(w=>w.name===name).id,invoiceWorkName),cut='2026-11-26';
+   await invoicePage.evaluate(id=>openPlanning(id),work);
+   await invoicePage.locator('button[onclick="gNew()"]').first().click();
+   await invoicePage.fill('#gvName','Partida para las facturas QA');
+   await invoicePage.click('#gvNewActivity button.dark');
+   await invoicePage.waitForFunction(id=>planOf(id)?.phases?.some(p=>p.name==='Partida para las facturas QA'),work);
+   const activity=await invoicePage.evaluate(id=>planOf(id).phases.find(p=>p.name==='Partida para las facturas QA').id,work);
+   const record=(date,amount)=>invoicePage.evaluate(({work,activity,date,amount})=>eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:work,activity_id:activity,kind:'actual',entry_date:date,amount,source_name:'Facturas aisladas QA',source_line:date})}),{work,activity,date,amount});
+   const sheets=()=>invoicePage.evaluate(work=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&snapshot_type=eq.worksheet'),work);
+   await record('2026-11-20',40000);
+   await record('2026-12-01',5000);
+   await invoicePage.evaluate(id=>tcOpenEconomy(id,'entry'),work);
+   await invoicePage.click('#ecDirects');
+   await invoicePage.locator('.ec-cost-sheet').waitFor();
+   await invoicePage.fill('[data-sheet-date]',cut);
+   for(const [column,value] of [['offer','90000'],['initial','94000'],['updated','105000']])
+    await invoicePage.fill('[data-sheet-column="'+column+'"]',value);
+   assert.equal(await invoicePage.locator('[data-sheet-actual]').inputValue(),'40000');
+   assert.match(await invoicePage.locator('[data-sheet-remaining]').innerText(),/65.000/);
+   await record('2026-11-22',1250);
+   await invoicePage.click('[data-sheet-save]');
+   await invoicePage.getByText('Se actualizaron los costes registrados. Revisa los importes y vuelve a guardar.',{exact:true}).waitFor({timeout:6000});
+   assert.equal(await invoicePage.locator('[data-sheet-actual]').inputValue(),'41250');
+   assert.match(await invoicePage.locator('[data-sheet-remaining]').innerText(),/63.750/);
+   for(const [column,value] of [['offer','90000'],['initial','94000'],['updated','105000']])
+    assert.equal(await invoicePage.locator('[data-sheet-column="'+column+'"]').inputValue(),value);
+   assert.equal((await sheets()).length,0,'Stale first save cannot commit an unreviewed revision');
+   await invoicePage.click('[data-sheet-save]');
+   await invoicePage.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+   const revisions=await sheets();assert.equal(revisions.length,1);
+   const [saved]=revisions;assert.equal(saved.as_of,cut);
+   assert.equal(saved.worksheet_meta.actual_cost,41250);
+   assert.equal(saved.worksheet_meta.remaining_cost,63750);
+   assert.equal(saved.worksheet_meta.totals.updated,105000);
+   assert.equal(await invoicePage.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).reduce((sum,row)=>sum+Number(row.amount),0),work),46250,'One copy of each invoice; the 5,000 after cutoff are not counted in the worksheet');
+   console.log('PASS cost worksheet refreshes registered expenses after a concurrent invoice without losing the forecast draft or committing early');
+  }finally{await invoicePage.close()}
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});

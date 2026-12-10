@@ -9,7 +9,9 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
  host.innerHTML='<p role="status">Cargando costes…</p>';
  try{
   const before=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
-  const [plans,entries,records,assignments]=await Promise.all([readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(workId)),readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(workId)+'&order=entry_date.asc,id.asc'),readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(workId)+'&order=as_of.asc,created_at.asc'),before&&Object.hasOwn(before,'contracts')?readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(workId)):[]]);
+  const readEntries=()=>readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(workId)+'&order=entry_date.asc,id.asc');
+  const [plans,loadedEntries,records,assignments]=await Promise.all([readAll('elite_work_plans','work_id=eq.'+encodeURIComponent(workId)),readEntries(),readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(workId)+'&order=as_of.asc,created_at.asc'),before&&Object.hasOwn(before,'contracts')?readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(workId)):[]]);
+  let entries=loadedEntries;
   if(!live())return;
   if(plans.length>1||[...plans,...entries,...records,...assignments].some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('No se pudieron verificar los datos de esta obra.');
   const after=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
@@ -29,6 +31,16 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
    const reports=fresh.some(needsReportCheck)?await scoped('elite_daily_reports'):[];if(!live())return null;
    return model.contractBalances({assignments:fresh,entries,rows:state.input.rows,date:asOf,activities:plan.phases,reports});
   };
+  const contextKey=(context,omitEntries=false)=>JSON.stringify(Object.keys(context||{}).sort().filter(key=>!omitEntries||key!=='entries').map(key=>[key,context[key]]));
+  async function refreshEntriesOnly(){
+   const current=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return false;
+   if(!current?.entries||current.entries===state.context?.entries||contextKey(current,true)!==contextKey(state.context,true))return false;
+   const fresh=await readEntries();if(!live())return false;
+   if(!Array.isArray(fresh)||fresh.some(row=>row.user_id!==owner||row.work_id!==workId))throw Error('No se pudieron verificar los costes de esta obra.');
+   const checked=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return false;
+   if(contextKey(checked)!==contextKey(current))return false;
+   entries=fresh;state.context=checked;return true;
+  }
   render();
   function render(){
    if(!live())return;
@@ -106,7 +118,7 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
    function syncActual(){const el=find('[data-sheet-actual]');el.readOnly=state.input.actual_mode==='records';el.value=state.input.actual_mode==='manual'?(state.input.manual_actual??''):''}
    function recalculate(){
     if(!live())return;
-    try{const values=model.calculation(state.input,entries,state.date);for(const k of model.columns)find('[data-sheet-total="'+k+'"]').textContent=euro(values.totals[k]);find('[data-sheet-sale]').textContent=euro(values.sale_total);find('[data-sheet-remaining]').textContent=euro(values.remaining_cost);if(state.input.actual_mode==='records')find('[data-sheet-actual]').value=values.actual_cost??'';find('[data-sheet-status]').textContent=''}catch(e){for(const k of model.columns)find('[data-sheet-total="'+k+'"]').textContent='';find('[data-sheet-remaining]').textContent='';find('[data-sheet-status]').textContent=e.message}
+    try{const values=model.calculation(state.input,entries,state.date);for(const k of model.columns)find('[data-sheet-total="'+k+'"]').textContent=euro(values.totals[k]);find('[data-sheet-sale]').textContent=euro(values.sale_total);find('[data-sheet-remaining]').textContent=euro(values.remaining_cost);if(state.input.actual_mode==='records')find('[data-sheet-actual]').value=values.actual_cost??'';find('[data-sheet-status]').textContent='';return true}catch(e){for(const k of model.columns)find('[data-sheet-total="'+k+'"]').textContent='';find('[data-sheet-remaining]').textContent='';if(state.input.actual_mode==='records'){let actual=null;try{actual=model.registeredActual(entries,state.date)}catch{}find('[data-sheet-actual]').value=actual??'';}find('[data-sheet-status]').textContent=e.message;return false}
    }
    async function save(event){
     event.preventDefault();if(!live()||state.busy)return;
@@ -145,7 +157,12 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
      catch(error){
       if(!live())return;
       if(!(error instanceof TypeError)&&error?.status!==408&&!(error?.status>=500)&&error?.message!=='Respuesta no válida del servidor'){
-       state.pending=null;throw error;
+       state.pending=null;
+       if(intent.input.actual_mode==='records'&&!state.contractCut&&error.message==='Los datos de la obra cambiaron. Vuelve a cargar antes de guardar.'&&await refreshEntriesOnly()){
+        if(live()&&recalculate())find('[data-sheet-status]').textContent='Se actualizaron los costes registrados. Revisa los importes y vuelve a guardar.';
+        return;
+       }
+       throw error;
       }
      }
      if(!live())return;

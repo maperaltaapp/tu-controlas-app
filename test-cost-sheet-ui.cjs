@@ -35,6 +35,21 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  // A late save from the previous account cannot update the new screen.
  await mount();fill();let release;ctx.eliteRequest=async(path,options)=>path.endsWith('/tc_save_cost_sheet')?new Promise(r=>release=()=>original(path,options).then(r)):context;
  const saving=find('form').onsubmit({preventDefault(){}});valid=false;host.innerHTML='<p>Otra cuenta</p>';release();await saving;assert.equal(host.textContent,'Otra cuenta');assert.equal(success,3);valid=true;ctx.eliteRequest=original;
+ // Only a ledger-only change can re-use the open draft. Never adopt a new Gantt revision.
+ await mount();
+ type('[data-sheet-column="offer"]','90000');type('[data-sheet-column="initial"]','94000');type('[data-sheet-column="updated"]','105000');
+ const beforeConflict=calls.length;
+ const copies=[];
+ ctx.eliteRequest=async(path,options)=>{
+  if(path.endsWith('/tc_cost_sheet_context'))return {...context,plan:'changed-plan',entries:'e2'};
+  copies.push(JSON.parse(options.body));
+  throw Object.assign(Error('Los datos de la obra cambiaron. Vuelve a cargar antes de guardar.'),{status:400});
+ };
+ await find('form').onsubmit({preventDefault(){}});
+ assert.match(find('[data-sheet-status]').textContent,/Vuelve a cargar/);
+ assert.equal(find('[data-sheet-column="updated"]').value,'105000');
+ assert.equal(copies.length,1);assert.deepEqual(copies[0].expected_context,context);assert.equal(calls.length,beforeConflict);
+ ctx.eliteRequest=original;
  // Import edits only the draft; empty cells preserve existing values.
  await mount();ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['Partida','Oferta','Plan inicial','Plan actualizado'],['Nueva','90000','94000','99000'],['Total','90000','94000','99000']]}];find('[data-sheet-import]').onclick();const dialog=document.getElementById('taskDialog'),file=dialog.querySelector('[data-sheet-file]');Object.defineProperty(file,'files',{value:[{name:'costes.csv',size:100}]});await file.onchange({target:file});await tick();assert.equal(dialog.querySelector('[data-import-apply]').disabled,false);const callsBefore=calls.length;dialog.querySelector('[data-import-apply]').onclick();assert.equal(calls.length,callsBefore,'Import applies to the draft, never posts ledger rows');assert.equal(host.querySelectorAll('[data-sheet-row]').length,3,'Blank whole-work placeholder removed when importing named custom rows');assert.equal(find('[data-sheet-column="updated"]').value,'99000');assert.equal(document.getElementById('taskDialog'),null);
  await mount();
