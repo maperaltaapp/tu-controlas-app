@@ -2826,6 +2826,52 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#daNote0').inputValue(),'Solo se corrige el miércoles');
   await page.locator('#closeTask').click();
   console.log('PASS four nonconsecutive report days: occupied day excluded, Sunday included, separate resources, targeted edit and history');
+  await page.evaluate(()=>openWorkForm());
+  await page.fill('#workName','Parte con historial lento QA');
+  await page.click('#workSave');
+  await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(()=>NATIVE_WORKS.some(row=>row.name==='Parte con historial lento QA'));
+  const slowWork=await page.evaluate(()=>NATIVE_WORKS.find(row=>row.name==='Parte con historial lento QA').id);
+  const slowDate='2026-10-26',nextDate='2026-10-27';
+  const slowReports=()=>page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),slowWork);
+  await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:slowWork,day:slowDate});
+  await page.click('#dailyManual');
+  await page.fill('#daName0','Trabajo anterior no reutilizado');
+  await page.fill('#daNote0','La jornada anterior no cambia');
+  await page.click('#dailySave');
+  await page.locator('#dailyForm').waitFor({state:'detached'});
+  const [slowPrior]=await slowReports();
+  const slowRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')
+   &&url.searchParams.get('work_id')==='eq.'+slowWork
+   &&url.searchParams.get('report_date')==='lt.'+nextDate;
+  let releaseSlow,slowReadStarted=false,handledSlow;
+  const holdSlow=new Promise(resolve=>{releaseSlow=resolve});
+  await page.route(slowRoute,route=>{slowReadStarted=true;handledSlow=holdSlow.then(()=>route.continue());return handledSlow});
+  try{
+   await page.evaluate(({work,day})=>{void editDailyReport(null,work,day)},{work:slowWork,day:nextDate});
+   await page.getByText('No se pudo consultar el parte anterior.',{exact:true}).waitFor({timeout:5500});
+   assert(slowReadStarted,'The previous-report lookup did start');
+   assert.equal(await page.locator('#dailyCopyLast').count(),0,'Do not offer to copy a report that was not loaded');
+   await page.click('#dailyManual');
+   await page.fill('#daName0','Trabajo nuevo sin copiar');
+   await page.fill('#daNote0','La respuesta tardía no sustituye esta nota');
+   const slowResponse=page.waitForResponse(res=>slowRoute(new URL(res.url())));
+   releaseSlow();
+   assert((await slowResponse).ok());
+   assert.equal(await page.locator('#daName0').inputValue(),'Trabajo nuevo sin copiar');
+   assert.equal(await page.locator('#daNote0').inputValue(),'La respuesta tardía no sustituye esta nota');
+   await page.click('#dailySave');
+   await page.locator('#dailyForm').waitFor({state:'detached'});
+  }finally{releaseSlow();await handledSlow;await page.unroute(slowRoute)}
+  const [unchangedPrior,newSlow]=await slowReports();
+  assert.deepEqual(unchangedPrior,slowPrior,'The history is unchanged');
+  assert.equal(newSlow.report_date,nextDate);
+  assert.equal(newSlow.activities.length,1);
+  assert.equal(newSlow.activities[0].activity_name,'Trabajo nuevo sin copiar');
+  assert.equal(newSlow.activities[0].progress_pct,null);
+  assert.equal((await slowReports()).length,2,'Exactly one new report is saved');
+  console.log('PASS optional slow prior report: bounded wait, manual save, no copied measurement and history unchanged');
+
 
   // Keep the original account-wide assignment and frozen expense when planning starts later.
   await page.evaluate(id=>openChecklist('providers',id),fourDayWork);

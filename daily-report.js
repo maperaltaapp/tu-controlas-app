@@ -70,12 +70,16 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
   const prior=async()=>{
    if(saved||!target)return {rows:[],unavailable:false};
    // Only the most recent reusable prior report is relevant to the editor.
+   let timeout;
    try{
-    const rows=await eliteRequest('/rest/v1/'+reportsTable+'?select=id,work_id,user_id,report_date,format_version,activities&'+byWork(target)+
-     '&report_date=lt.'+encodeURIComponent(day)+'&format_version=eq.2&activities=neq.'+encodeURIComponent('[]')+'&'+baseOrder+'&limit=1');
-    if(!Array.isArray(rows))throw Error('Respuesta inesperada');
+    const rows=await Promise.race([
+     eliteRequest('/rest/v1/'+reportsTable+'?select=id,work_id,user_id,report_date,format_version,activities&'+byWork(target)+
+      '&report_date=lt.'+encodeURIComponent(day)+'&format_version=eq.2&activities=neq.'+encodeURIComponent('[]')+'&'+baseOrder+'&limit=1'),
+     new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),2500)})
+    ]);
+    if(!Array.isArray(rows)||rows.some(row=>row.user_id!==owner||row.work_id!==target))throw Error('Respuesta inesperada');
     return {rows,unavailable:false};
-   }catch{return {rows:[],unavailable:true};}
+   }catch{return {rows:[],unavailable:true};}finally{clearTimeout(timeout);}
   };
   const bookings=async()=>{
    if(saved||!target||typeof readActiveAssignments!=='function')return undefined;
