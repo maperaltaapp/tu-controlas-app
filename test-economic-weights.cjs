@@ -61,3 +61,19 @@ const durationSaved=W.apply(plan,W.leaves(plan.phases),[0,40,60],'duration');
 assert.deepEqual(W.leaves(durationSaved).map(p=>p.weight),[0,40,60]);
 assert(W.leaves(durationSaved).every(p=>p.weight_source==='duration'&&p.weight_reference===null));
 assert.deepEqual(W.leaves(plan.phases).map(p=>p.weight),[20,30,50]);
+
+/* Missing values must not silently become confirmed zero in automatic weights. */
+for(const missing of [null,undefined,'','   ',false]){
+ const badBaseline={...approved[0],activity_costs:[{activity_id:'a',amount:missing},{activity_id:'b',amount:36000},{activity_id:'c',amount:24000}]};
+ assert.equal(W.derive(plan,budget,[badBaseline],'2026-11-26').source,'unavailable');
+ const badBudget=budget.map(e=>e.activity_id==='a'?{...e,amount:missing}:e);
+ assert.equal(W.derive(plan,badBudget,[],'2026-11-26').source,'unavailable');
+ const badForecast={snapshot_type:'forecast',as_of:'2026-11-25',total_cost:60000,activity_costs:badBaseline.activity_costs};
+ assert.equal(W.derive(plan,budget,[approved[0],badForecast],'2026-11-26').source,'approved');
+}
+const zeroBudget=budget.map(e=>e.activity_id==='a'?{...e,amount:0}:e);
+assert.deepEqual(W.derive(plan,zeroBudget,[],'2026-11-26').weights,[0,37.5,62.5]);
+assert.deepEqual(W.proportionalAdjust([15,10,50,25],2,40),[18,12,40,30]);
+assert.deepEqual(W.proportionalAdjust([100,0,0],0,50),[50,25,25]);
+assert.deepEqual(W.derive({...plan,phases:moved},zeroBudget,[],'2026-11-26').weights,[40,35,25]);
+console.log('PASS: confirmed zero vs missing costs, proportional redistribution and saved manual override');
