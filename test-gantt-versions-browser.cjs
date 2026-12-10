@@ -2860,6 +2860,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
      activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
     return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),exact(0,95000),...(scenario==='bridge'?[exact(1,113000)]:[])]});
    }
+   if(scenario==='historic-k'){
+    const estimate=(id,date)=>({id,snapshot_type:'forecast',as_of:date,created_at:date+'T12:00Z',cost_includes_indirect:false,forecast_revenue:120000,total_cost:100000,actual_cost:35000,remaining_cost:65000});
+    const setting=(id,date,created_at,k_indirect_pct)=>({id,snapshot_type:'k_setting',as_of:date,created_at,k_indirect_pct});
+    return route.fulfill({json:[estimate('historic-k-first','2026-11-15'),estimate('historic-k-second','2026-11-18'),
+     setting('historic-k-five','2026-11-10','2026-11-10T12:00Z',5),setting('historic-k-zero','2026-11-16','2026-11-17T12:00Z',0),
+     setting('historic-k-backdated','2026-11-16','2026-11-22T12:00Z',20)]});
+   }
    if(scenario==='offer-revision'){
     const offer=(id,as_of,total_cost,forecast_revenue)=>({id,snapshot_type:'offer',as_of,total_cost,forecast_revenue,cost_includes_indirect:false});
     return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),offer('offer-scope-0','2026-11-02',85000,100000),
@@ -2886,6 +2893,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Closing comparison fits at '+width);
   };
   try{
+
+   scenario='historic-k';
+   await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+   await page.locator('#ecForecast>summary').click();
+   await page.locator('#ecForecast').getByText(/Indirectos añadidos · K 20 %/).waitFor();
+   await page.locator('#ecHistory>summary').click();
+   const historicFirst=page.locator('#ecHistory .ec-forecast-revision').filter({hasText:'15/11/2026'}),historicSecond=page.locator('#ecHistory .ec-forecast-revision').filter({hasText:'18/11/2026'});
+   await historicFirst.locator('summary').click();await historicSecond.locator('summary').click();
+   assert.match(await historicFirst.innerText(),/Indirectos añadidos · K 5 %/);
+   assert.match(await historicFirst.innerText(),/105\.000,00/);
+   assert.match(await historicSecond.innerText(),/Indirectos añadidos · K 0 %/);
+   assert.doesNotMatch(await page.locator('#ecHistory .ec-forecast-revision').first().innerText(),/K 20 %/);
+   assert.equal(await page.locator('#ecHistory svg circle').count(),2);
+   console.log('PASS historical K: history uses K 5 and K 0 from their own registrations; a later backdated K 20 affects only the current summary.');
+   scenario='same';
    for(const width of [320,390,1366])await compareAt(width,/\+15\.000,00.*frente al plan inicial/);
    scenario='basis';
    await compareAt(390,'Indirectos no comparables entre el plan inicial y el actualizado.');

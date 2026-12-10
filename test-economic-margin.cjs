@@ -94,6 +94,41 @@ assert.equal((history.match(/class="ec-forecast-revision"/g)||[]).length,2);
 assert(history.indexOf('Previsión · 26/11/2026')<history.indexOf('Previsión · 20/11/2026'));
 assert.doesNotMatch(history,/Futuro/);
 console.log('PASS: dated saved forecast breakdown, 40k + 65k = 105k, separate K, missing/zero, immutable revisions and escaped notes.');
+{
+ const cutoff='2026-11-25';
+ const factor=(as_of,created_at,k_indirect_pct)=>({snapshot_type:'k_setting',as_of,created_at,k_indirect_pct});
+ const estimate=(as_of,created_at,extra={})=>({...forecast,as_of,created_at,total_cost:100000,forecast_revenue:120000,actual_cost:35000,remaining_cost:65000,...extra});
+ const first=estimate('2026-11-15','2026-11-15T12:00Z');
+ const zero=estimate('2026-11-18','2026-11-18T12:00Z');
+ const removed=estimate('2026-11-20','2026-11-20T12:00Z');
+ const newer=estimate('2026-11-24','2026-11-24T12:00Z');
+ const includes=estimate('2026-11-23','2026-11-23T12:00Z',{cost_includes_indirect:true});
+ const legacy=estimate('2026-11-17',null);
+ const rows=[
+  first,zero,removed,newer,includes,legacy,
+  factor('2026-11-10','2026-11-10T12:00Z',5),
+  factor('2026-11-16','2026-11-17T12:00Z',0),
+  factor('2026-11-19','2026-11-19T13:00Z',null),
+  factor('2026-11-19','2026-11-22T13:00Z',20),
+  factor('2026-11-26','2026-11-14T12:00Z',25),
+  factor('2026-11-18',undefined,30)
+ ];
+ const raw=JSON.stringify(rows),current=M.summary({records:rows,date:cutoff}),output=M.marginHistory(rows,cutoff,current);
+ const revision=label=>output.split('<summary>Previsión · '+label+'</summary>')[1]?.split('</details>')[0]||'';
+ assert.equal(current.kPercent,20);assert.equal(current.finalCost,120000);
+ assert.match(revision('15/11/2026'),/K 5 %/);assert.match(revision('15/11/2026'),/105\.000,00/);
+ assert.match(revision('18/11/2026'),/K 0 %/);assert.doesNotMatch(revision('18/11/2026'),/K 30 %/);
+ assert.match(revision('20/11/2026'),/Sin K histórico verificable/);
+ assert.match(revision('17/11/2026'),/Sin K histórico verificable/);
+ assert.match(revision('24/11/2026'),/K 20 %/);
+ assert.match(revision('23/11/2026'),/ya incluyen indirectos/);assert.doesNotMatch(revision('23/11/2026'),/Indirectos añadidos · K/);
+ const plot=output.match(/<svg[\s\S]*?<\/svg>/)?.[0];
+ const expected=M.chart(rows,null,cutoff,row=>new Map([[first,5],[zero,0],[newer,20],[includes,20]]).get(row)??null).match(/<svg[\s\S]*?<\/svg>/)?.[0];
+ assert.equal(plot,expected,'Historical plot and details use the same factor chronology');
+ assert.equal(JSON.stringify(rows),raw);
+ console.log('PASS: forecast history uses the factor effective and recorded by each entry, excludes later/backdated settings, and preserves zero, removal, missing metadata and included overhead.');
+}
+
 
 const versions=[
  {id:'p0',kind:'planned',version:0,status:'approved',scope:'Inicial',approved_date:'2026-11-01'},

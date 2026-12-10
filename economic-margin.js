@@ -271,10 +271,32 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  const cpi=valid(ev)&&positive(ac)?ev/ac:null,spi=valid(ev)&&positive(pv)?ev/pv:null;
  return {bac,pv,ev,ac,cpi,spi,eacTrend:positive(cpi)?bac/cpi:null,validBaseline:true};
 }
+function recordedTime(value){
+ if(typeof value!=='string'||!Number.isFinite(pmiDay(value.slice(0,10)))||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))return NaN;
+ return Date.parse(value);
+}
+function historicKResolver(records){
+ const settings=(records||[]).filter(row=>row.snapshot_type==='k_setting').map(row=>({
+  day:pmiDay(row.as_of),time:recordedTime(row.created_at),amount:explicitAmount(row.k_indirect_pct)
+ })).filter(row=>Number.isFinite(row.day)&&Number.isFinite(row.time)).sort((a,b)=>b.day-a.day||b.time-a.time);
+ return record=>{
+  const cut=pmiDay(record?.as_of),time=recordedTime(record?.created_at);
+  if(!Number.isFinite(cut)||!Number.isFinite(time))return null;
+  let found=null;
+  for(const setting of settings){
+   // A backdated setting was not available if it was recorded after the forecast.
+   if(setting.day>cut||setting.time>=time)continue;
+   if(!found){found=setting;continue;}
+   if(setting.day!==found.day||setting.time!==found.time)break;
+   if(setting.amount!==found.amount)return null;
+  }
+  return validK(found?.amount)?found.amount:null;
+ };
+}
 function chart(records,offerMargin,date,k){
  const rows=(records||[]).filter(x=>(x.snapshot_type==='forecast'||x.snapshot_type==='pm_initial')&&day(x.as_of)<=day(date))
   .sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
- const obs=rows.map(r=>({date:r.as_of,margin:calcMargin(r,k)})).filter(x=>x.margin!==null);
+ const obs=rows.map(r=>({date:r.as_of,margin:calcMargin(r,typeof k==='function'?k(r):k)})).filter(x=>x.margin!==null);
  if(!obs.length)return '<p class="ec-margin-empty">Sin previsiones registradas. Registra el coste planificado inicial para comenzar el historial.</p>';
  const all=obs.map(x=>x.margin).concat(Number.isFinite(offerMargin)?[offerMargin]:[]),lo=Math.min(0,...all)-4,hi=Math.max(0,...all)+4,span=Math.max(1,hi-lo);
  const xpos=i=>50+(Math.max(1,obs.length)-1?i/Math.max(1,obs.length-1)*590:295);
@@ -375,7 +397,7 @@ function forecastBreakdown(record,k=null){
  const final=total===null?null:effectiveCost(total,k,isIncluded(record));
  return {actual,remaining,total,consistent,final,indirect:final!==null&&total!==null?Math.round((final-total)*100)/100:null};
 }
-function forecastDetail(record,k=null,currentContract=undefined){
+function forecastDetail(record,k=null,currentContract=undefined,historical=false){
  if(!record)return '<p class="ec-source">Sin previsión actualizada guardada. Registra el coste acumulado y el trabajo pendiente desde Costes directos.</p>';
  const b=forecastBreakdown(record,k),dateLabel=new Intl.DateTimeFormat('es-ES',{timeZone:'UTC'}).format(new Date(record.as_of+'T12:00Z'));
  const exactMoney=value=>Number.isFinite(value)?new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(value):'Sin datos';
@@ -391,7 +413,7 @@ function forecastDetail(record,k=null,currentContract=undefined){
  <dl class="ec-amounts">${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${exactMoney(value)}</dd></div>`).join('')}</dl>
  ${Array.isArray(record.activity_costs)&&record.activity_costs.length?`<div class="ec-table-scroll"><table class="ec-forecast-table"><caption>Previsión por actividad · Importes registrados</caption><thead><tr><th>Actividad</th><th>Acumulado</th><th>Pendiente</th><th>Previsto</th></tr></thead><tbody>${record.activity_costs.map(line=>`<tr><th scope="row">${esc(line.name||line.activity_id||'Sin asignar a actividad')}</th><td>${exactMoney(line.actual_cost)}</td><td>${exactMoney(line.remaining_cost)}</td><td>${exactMoney(line.amount)}</td></tr>`).join('')}</tbody></table></div>`:''}
  <p class="ec-source">${b.consistent?'Acumulado + pendiente = previsión registrada.':'Desglose incompleto o distinto del total registrado. Revisa esta previsión antes de usarla.'}</p>
- <p class="ec-source">${isIncluded(record)?'Los importes registrados ya incluyen indirectos.':validK(k)?'K vigente al corte, aplicado una sola vez sobre el total registrado.':'Sin factor K. No se han añadido costes indirectos.'} El pendiente es una estimación; no se suma al coste real ni modifica la planificación inicial.</p>
+ <p class="ec-source">${isIncluded(record)?'Los importes registrados ya incluyen indirectos.':validK(k)?(historical?'K vigente al registrar esta previsión.':'K vigente al corte, aplicado una sola vez sobre el total registrado.'):(historical?'Sin K histórico verificable.':'Sin factor K. No se han añadido costes indirectos.')} El pendiente es una estimación; no se suma al coste real ni modifica la planificación inicial.</p>
  ${record.source_note?`<p class="ec-source ec-forecast-note">Justificación: ${esc(record.source_note)}</p>`:''}</div>`;
 }
 function marginHistory(records,date,s){
@@ -403,10 +425,11 @@ function marginHistory(records,date,s){
   ['Coste pendiente estimado',breakdown.remaining],
   ['Indirectos previstos por K',s.hasK?s.indirectCharge:null]
  ];
- return chart(records,s.offerMargin,date,s.kPercent)+
+ const atRegistration=historicKResolver(records);
+ return chart(records,calcMargin(s.offer,atRegistration(s.offer)),date,atRegistration)+
   '<dl class="ec-amounts">'+values.map(([label,v])=>'<div><dt>'+label+'</dt><dd>'+money(v)+'</dd></div>').join('')+'</dl>'+
-  (s.hasK?'<p class="ec-source">El histórico compara las previsiones con el K vigente al corte. Los importes registrados conservan su valor original.</p>':'')+
-  (records||[]).filter(r=>r.snapshot_type==='forecast'&&day(r.as_of)<=day(date)).slice().sort((a,b)=>b.as_of.localeCompare(a.as_of)||String(b.created_at||'').localeCompare(String(a.created_at||''))).map(r=>`<details class="ec-forecast-revision"><summary>Previsión · ${esc(r.as_of.slice(8)+'/'+r.as_of.slice(5,7)+'/'+r.as_of.slice(0,4))}</summary>${forecastDetail(r,s.kPercent)}</details>`).join('');
+  '<p class="ec-source">El histórico usa el K vigente al registrar cada previsión.</p>'+
+  (records||[]).filter(r=>r.snapshot_type==='forecast'&&day(r.as_of)<=day(date)).slice().sort((a,b)=>b.as_of.localeCompare(a.as_of)||String(b.created_at||'').localeCompare(String(a.created_at||''))).map(r=>`<details class="ec-forecast-revision"><summary>Previsión · ${esc(r.as_of.slice(8)+'/'+r.as_of.slice(5,7)+'/'+r.as_of.slice(0,4))}</summary>${forecastDetail(r,atRegistration(r),undefined,true)}</details>`).join('');
 }
 function formHTML({plan,finance,records,date}){
  const s=summary({records,date,offerCost:finance.bac,contract:finance.contract});
