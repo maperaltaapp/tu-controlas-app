@@ -2463,7 +2463,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    let includeZeros=false;
    await page.route(pmiPostingRoute,async route=>{
     const response=await route.fetch();const all=await response.json();
-    return route.fulfill({json:all.filter(row=>row.kind!=='actual'||row.amount!==0||includeZeros)});
+    assert(all.some(row=>row.kind==='actual'&&Number(row.amount)===0),'Fixture must include known zero entries');
+    return route.fulfill({json:all.filter(row=>row.kind!=='actual'||includeZeros||row.activity_id===scopeWork.ids[0])});
    });
    await compareAt(390,'Corte económico: 26/11/2026');
    assert.equal(await metric('Coste · CPI').innerText(),'No calculable','A worksheet from records does not turn partial incurred costs into complete CPI');
