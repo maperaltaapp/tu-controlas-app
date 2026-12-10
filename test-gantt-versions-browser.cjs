@@ -4035,7 +4035,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await invoicePage.waitForFunction(name=>NATIVE_WORKS.some(w=>w.name===name),invoiceWorkName);
    await invoicePage.locator('#workForm').waitFor({state:'detached'});
    const work=await invoicePage.evaluate(name=>NATIVE_WORKS.find(w=>w.name===name).id,invoiceWorkName),cut='2026-11-26';
-   const record=(date,amount)=>invoicePage.evaluate(({work,date,amount})=>eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:work,kind:'actual',entry_date:date,amount,source_name:'Facturas aisladas QA',source_line:date})}),{work,date,amount});
+   await invoicePage.evaluate(id=>openPlanning(id),work);
+   await invoicePage.locator('button[onclick="gNew()"]').first().click();
+   await invoicePage.fill('#gvName','Partida para las facturas QA');
+   await invoicePage.click('#gvNewActivity button.dark');
+   await invoicePage.waitForFunction(id=>planOf(id)?.phases?.some(p=>p.name==='Partida para las facturas QA'),work);
+   const activity=await invoicePage.evaluate(id=>planOf(id).phases.find(p=>p.name==='Partida para las facturas QA').id,work);
+   const record=(date,amount)=>invoicePage.evaluate(({work,activity,date,amount})=>eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:work,activity_id:activity,kind:'actual',entry_date:date,amount,source_name:'Facturas aisladas QA',source_line:date})}),{work,activity,date,amount});
    const sheets=()=>invoicePage.evaluate(work=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&snapshot_type=eq.worksheet'),work);
    await record('2026-11-20',40000);
    await record('2026-12-01',5000);
