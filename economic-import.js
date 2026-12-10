@@ -20,6 +20,12 @@ function number(value){
  return roundAmount(Number(s));
 }
 const key=s=>clean(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-ES').replace(/[^a-z0-9]+/g,' ').trim();
+// A prefix is not proof: «Suma de horas de grúa» can be a real task.
+function summaryRow(label){
+ const name=key(label);
+ if(/^(total|total general|total presupuesto|total del presupuesto|subtotal|iva(?: [0-9]{1,2})?|base imponible|suma|suma total)$/.test(name))return 'summary';
+ return /^(total|subtotal|iva|base imponible|suma)( |$)/.test(name)?'review':null;
+}
 function csvDelimiter(text){
  const delimiters=[';',',','\t'],records=[];
  const cap=Math.min(text.length,16000);
@@ -215,7 +221,7 @@ function pdfColumnTable(pages){
    edges=header.slice(1).map((cell,i)=>(header[i].x+header[i].end+cell.x+cell.end)/4);
   }
   for(const row of page.slice(headerIndex+1)){
-   if(/^(total|subtotal|iva|base imponible|suma)( |$)/.test(key(row[0].str)))continue;
+   if(summaryRow(row[0].str)==='summary')continue;
    if(row.length===1){
     if(/^(pagina|page) [0-9]+( (de|of) [0-9]+)?$/.test(key(row[0].str)))continue;
     if(number(row[0].str)!==null||/\d+[,.]\d{1,2}(?:\s*(?:€|EUR))?\s*$/i.test(row[0].str))throw invalid();
@@ -279,5 +285,5 @@ async function readTables(file,consent=false){
  }
  throw Error('Formatos admitidos: XLSX, CSV y PDF con texto.');
 }
-return {number,key,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,pdfColumnTable,read,readTables};
+return {number,key,summaryRow,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,pdfColumnTable,read,readTables};
 });

@@ -2286,6 +2286,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(()=>delete window.qaMappedCost);
   await page.evaluate(()=>{
    const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   const rows=[{id:'custom:grua',activity_id:null,name:'Suma de horas de grúa',offer:80,initial:100,updated:110}];
+   TCCostSheetUI.importDialog({...seed,rows},{live:()=>true,allowNew:true,apply:result=>{window.qaSummaryCost=result;}});
+  });
+  const summaryCsv='Partida;Plan inicial\nSuma de horas de grúa;250\nSubtotal cimentación;950\nTotal general;950\nIVA 21%;199,50\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'resumen-costes-qa.csv',mimeType:'text/csv',buffer:Buffer.from(summaryCsv)});
+  await page.locator('[data-import-target="1"]').waitFor({timeout:5000});
+  assert.equal(await page.locator('[data-import-target]').count(),2,'Recognized totals are excluded; named activities stay visible');
+  assert.equal(await page.locator('[data-import-target="0"]').inputValue(),'custom:grua','Exact activity match is safe even if it starts with Suma');
+  assert.equal(await page.locator('[data-import-target="1"]').inputValue(),'');
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Unknown subtotal cannot disappear or become a new line automatically');
+  await page.selectOption('[data-import-target="1"]','__skip__');
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaSummaryCost.rows.map(({name,offer,initial,updated})=>[name,offer,initial,updated])),[['Suma de horas de grúa',80,250,110]]);
+  await page.evaluate(()=>delete window.qaSummaryCost);
+
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
    TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaHeaderCost=result;}});
   });
   const shiftedHeaders='Partida;Plan inicial;Plan actualizado;Oferta\nConcepto;Coste planificado actualizado;Coste planificado;Oferta\nExcavación;140;100;90\n';

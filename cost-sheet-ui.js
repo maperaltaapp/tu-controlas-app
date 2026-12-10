@@ -266,13 +266,14 @@ function importDialog(input,{live,allowNew,apply}){
     if(assigned.some(k=>String(row[mapping[k]]??'').trim()!==''))unnamed.push(i+1);
     continue;
    }
-   if(/^(total|subtotal|iva|base imponible|suma)( |$)/.test(library.key(name)))continue;
+   const summary=library.summaryRow(name);
+   if(summary==='summary')continue;
    const values=Object.fromEntries(model.columns.map(k=>[k,mapping[k]<0?null:library.number(row[mapping[k]])]));
    if(assigned.some(k=>String(row[mapping[k]]??'').trim()&&values[k]===null)){invalid++;continue}
    if(assigned.every(k=>values[k]===null))continue;
    const key=library.key(name);
    sourceNames.set(key,(sourceNames.get(key)||0)+1);
-   candidates.push({name,key,values,target:''});
+   candidates.push({name,key,values,review:summary==='review',target:''});
   }
   if(unnamed.length){
    status.textContent='Hay importes sin partida en '+(unnamed.length===1?'la fila ':'las filas ')+unnamed.slice(0,8).join(', ')+(unnamed.length>8?' y '+(unnamed.length-8)+' más':'')+'. Completa los nombres en el archivo antes de aplicar.';
@@ -282,17 +283,19 @@ function importDialog(input,{live,allowNew,apply}){
   if(!candidates.length||candidates.length>200){status.textContent='Se necesitan entre una y 200 partidas interpretables.';return}
   for(const row of candidates){
    // A repeated name does not authorize creating a second accounting line.
-   row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&sourceNames.get(row.key)===1?'__new__':'';
+   row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&!row.review&&sourceNames.get(row.key)===1?'__new__':'';
   }
   const optionsForRows=input.rows.map((row,index)=>({id:row.id,label:row.name+(names.get(library.key(row.name))===null?' · fila '+(index+1):'')}));
-  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;checkTargets()});checkTargets();
  }
  function result(){
   const draft=JSON.parse(JSON.stringify(input)),used=new Set();
+  if(candidates.every(c=>c.target==='__skip__'))throw Error('Conserva al menos una partida para aplicar.');
   draft.rows=draft.rows.filter(row=>!(row.id==='custom:whole-work'&&row.name==='Obra completa'&&model.columns.every(k=>row[k]===null)&&!candidates.some(c=>c.target===row.id)));
   for(const candidate of candidates){
-   if(!candidate.target)throw Error('Asigna todas las partidas antes de aplicar.');
+   if(!candidate.target)throw Error('Asigna las partidas u omite las filas que sean resúmenes.');
+   if(candidate.target==='__skip__'&&candidate.review)continue;
    let target=draft.rows.find(row=>row.id===candidate.target);
    if(candidate.target==='__new__'&&allowNew){target={id:'custom:'+crypto.randomUUID(),activity_id:null,name:candidate.name,offer:null,initial:null,updated:null};draft.rows.push(target)}
    if(!target)throw Error('Partida no disponible.');
@@ -300,7 +303,7 @@ function importDialog(input,{live,allowNew,apply}){
   }
   if(draft.rows.length>200)throw Error('La planilla supera las 200 partidas.');return model.validate(draft);
  }
- function checkTargets(){try{result();status.textContent='Vista previa: '+candidates.length+' partidas. Los espacios vacíos conservan el valor de la planilla.';button.disabled=false}catch(e){status.textContent=e.message;button.disabled=true}}
+ function checkTargets(){try{result();status.textContent='Vista previa: '+candidates.filter(c=>c.target!=='__skip__').length+' partidas. Los espacios vacíos conservan el valor de la planilla.';button.disabled=false}catch(e){status.textContent=e.message;button.disabled=true}}
  button.onclick=()=>{if(!active()||button.disabled)return;try{const draft=result();apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
 }
 root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog};
