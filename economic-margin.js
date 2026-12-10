@@ -156,7 +156,13 @@ function calcMargin(r,k){if(!r)return null;return margin(Number(r.forecast_reven
 // a later edit to the current sale, even if it is backdated to the same cut.
 function worksheetSale(worksheet,versions,contract){
  const meta=worksheet.worksheet_meta,ref=meta.planning,id=ref?.reference_id;
- if(typeof id!=='string'||!id.trim())return {amount:valid(contract)?contract:null,basis:null};
+ if(typeof id!=='string'||!id.trim()){
+  // A worksheet can be committed without a Gantt: its captured selling price
+  // is still authoritative. Only old payloads without the field use the legacy fallback.
+  return Object.hasOwn(meta,'sale_total')
+   ?{amount:explicitAmount(meta.sale_total),basis:'saved'}
+   :{amount:valid(contract)?contract:null,basis:null};
+ }
  const saved=versions.find(v=>v.id===id&&v.kind==='planned'&&v.status==='approved'&&!v.legacy&&
   v.version===ref.reference_version&&String(v.scope??'').trim()===String(ref.reference_scope??'').trim()&&
   Number.isFinite(day(v.approved_date))&&day(v.approved_date)<=day(worksheet.as_of));

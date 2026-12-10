@@ -2251,6 +2251,38 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#ecEntryToggle').click();
   assert.match(await page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong').innerText(),/52\.500/);
   console.log('PASS direct contract sale retry: exact ledger readback after two interruptions, one write, confirmed value kept.');
+  const historicSaleFixture=await page.evaluate(work=>({day:planningToday(),owner:session.user.id,noGantt:TCGantt.leaves(planOf(work)?.phases||[]).length===0}),manualWork);
+  assert(historicSaleFixture.noGantt);
+  const oldSaleRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+  let capturedSale=50000;
+  await page.route(oldSaleRoute,route=>route.fulfill({json:[
+   {id:'historic-sale-no-plan',user_id:historicSaleFixture.owner,work_id:manualWork,snapshot_type:'worksheet',as_of:historicSaleFixture.day,created_at:historicSaleFixture.day+'T10:00Z',
+    worksheet_meta:{sale_total:capturedSale,planning:null,totals:{offer:41000,initial:42000,updated:45000},actual_cost:30000,remaining_cost:15000,input:{rows:[{id:'custom:obra-qa',activity_id:null,name:'Obra completa QA',offer:41000,initial:42000,updated:45000}],actual_mode:'manual',manual_actual:30000,includes_indirect:{offer:true,initial:true,updated:true}}}},
+   {id:'historic-sale-k-setting',user_id:historicSaleFixture.owner,work_id:manualWork,snapshot_type:'k_setting',as_of:historicSaleFixture.day,created_at:historicSaleFixture.day+'T11:00Z',k_indirect_pct:10}
+  ]}));
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  const oldSaleMargin=page.locator('.compare-bars').first().locator('b').last();
+  await oldSaleMargin.waitFor();
+  assert.equal((await oldSaleMargin.innerText()).replace(/\s/g,''),'10%','A price edit at the same cut does not rewrite the recorded closing margin');
+  assert.match(await page.locator('.compare-bars').nth(1).locator('b').last().innerText(),/45\.000/,'Already included indirects never acquire a second K');
+  assert.match(await page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong').innerText(),/52\.500/);
+  await page.locator('#ecForecast>summary').click();
+  assert.match(await page.getByText('Venta registrada con la previsión',{exact:true}).locator('..').innerText(),/50\.000,00/);
+  assert.match(await page.locator('#ecForecast').innerText(),/ya incluyen indirectos/);
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();
+  await page.locator('.ec-sheet-history>summary').click();await page.locator('[data-sheet-history-id="historic-sale-no-plan"]>summary').click();
+  const savedWorksheetPrice=page.locator('[data-sheet-history-sale]');
+  await savedWorksheetPrice.waitFor();
+  assert.match(await savedWorksheetPrice.innerText(),/50\.000/);
+  assert.match(await page.locator('[data-sheet-sale]').innerText(),/52\.500/,'The editable worksheet retains the current rather than historical sale');
+  capturedSale=null;
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);await oldSaleMargin.waitFor();
+  assert.equal(await oldSaleMargin.innerText(),'—');
+  assert.match(await page.locator('.compare-bars').nth(1).locator('b').last().innerText(),/45\.000/);
+  await page.unroute(oldSaleRoute);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  console.log('PASS planless forecast: same-cut sale edit leaves stored sale and margin intact, includes indirects once, exposes the history price, and never invents a margin for a missing saved sale.');
+
   const beforeLifecycle=await page.evaluate(async id=>{
    const work=(await readAll('elite_works','id=eq.'+id))[0];
    return {work,ledger:await readAll('elite_work_economic_entries','work_id=eq.'+id)};
