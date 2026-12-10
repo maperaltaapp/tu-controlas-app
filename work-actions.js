@@ -535,12 +535,12 @@ root.tcNewAssignmentSaver=function({current,read,write,previous=null,onConfirmed
  };
 };
 root.tcAssignmentIncidentList=assignmentIncidentList;
-root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null}={}){
+root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null,panelParent=null}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
  panel.hidden=true;
  panel.setAttribute('aria-live','polite');
- select.closest('label').after(panel);
+ if(panelParent)panelParent.prepend(panel);else select.closest('label').after(panel);
  const owner=session?.user?.id,epoch=sessionEpoch;
  let generation=0,displayed=null;
  const live=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&sessionEpoch===epoch&&select.isConnected;
