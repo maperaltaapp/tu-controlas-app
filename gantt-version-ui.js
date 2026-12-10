@@ -359,9 +359,9 @@ function progressCompanies(row,assignments){
 function progressAlive(s,epoch,work){return state===s&&sessionEpoch===epoch&&G2.work===work&&mode==='gantts'&&s.progressMode&&isUpdated();}
 function progressAssignmentIndex(records,work){
  const result=new Map();
- for(const row of records)if(row.work_id===work&&row.activity_id&&!row.unlinked_at){
-  if(!result.has(row.activity_id))result.set(row.activity_id,[]);
-  result.get(row.activity_id).push(row);
+ for(const record of records)if(record.work_id===work&&record.activity_id&&!record.unlinked_at){
+  if(!result.has(record.activity_id))result.set(record.activity_id,[]);
+  result.get(record.activity_id).push(record);
  }
  return result;
 }
