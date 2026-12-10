@@ -215,8 +215,21 @@ function pdfColumnTable(pages){
  };
  const nameColumn=c=>/^(partida|descripcion|actividad|concepto)( |$)/.test(key(c.str));
  const costColumn=c=>/^(oferta|contractual|plan inicial|planificacion inicial|coste planificado|planificado|plan actualizado|actualizado|prevision|previsto actualizado)( |$)/.test(key(c.str));
- let headings=null,edges=[],nameIndex=-1;
- const result=[];
+ let headings=null,labels=[],nameIndex=-1;
+ const records=[];
+ const place=(cell,edges)=>{
+  const center=(cell.x+cell.end)/2,slot=edges.filter(edge=>center>=edge).length;
+  return cell.x<(edges[slot-1]??-Infinity)-3||cell.end>(edges[slot]??Infinity)+3?-1:slot;
+ };
+ const assign=(row,edges)=>{
+  const values=Array(headings.length).fill(''),slots=Array(headings.length).fill(null);
+  for(const cell of row){
+   const slot=place(cell,edges);
+   if(slot<0||slots[slot])return null;
+   values[slot]=cell.str;slots[slot]=cell;
+  }
+  return !values[nameIndex]||number(values[nameIndex])!==null?null:{values,slots};
+ };
  for(const rawPage of pages){
   const page=rawPage.map(cells).filter(row=>row.length);
   const headerIndex=page.findIndex(row=>row.length>=2&&row.some(nameColumn)&&row.some(costColumn));
@@ -224,12 +237,11 @@ function pdfColumnTable(pages){
    if(headings&&page.length)throw invalid();
    continue; // Cover pages before the first cost table.
   }
-  if(headerIndex>=0){
-   const header=page[headerIndex],keys=header.map(c=>key(c.str));
-   if(headings&&keys.join('|')!==headings.join('|'))throw invalid();
-   if(!headings){headings=keys;nameIndex=header.findIndex(nameColumn);result.push(header.map(c=>c.str))}
-   edges=header.slice(1).map((cell,i)=>(header[i].x+header[i].end+cell.x+cell.end)/4);
-  }
+  const header=page[headerIndex],keys=header.map(c=>key(c.str));
+  if(headings&&keys.join('|')!==headings.join('|'))throw invalid();
+  if(!headings){headings=keys;labels=header.map(c=>c.str);nameIndex=header.findIndex(nameColumn);}
+  const centered=header.slice(1).map((cell,i)=>(header[i].x+header[i].end+cell.x+cell.end)/4);
+  const leftAligned=header.slice(1).map(cell=>cell.x-3);
   for(const row of page.slice(headerIndex+1)){
    if(summaryRow(row[0].str)==='summary')continue;
    if(row.length===1){
@@ -237,19 +249,31 @@ function pdfColumnTable(pages){
     if(number(row[0].str)!==null||/\d+[,.]\d{1,2}(?:\s*(?:€|EUR))?\s*$/i.test(row[0].str))throw invalid();
     continue;
    }
-   const values=Array(headings.length).fill('');
-   for(const cell of row){
-    const center=(cell.x+cell.end)/2;
-    const slot=edges.filter(edge=>center>=edge).length;
-    if(values[slot]||cell.x<(edges[slot-1]??-Infinity)-3||cell.end>(edges[slot]??Infinity)+3)throw invalid();
-    values[slot]=cell.str;
-   }
-   if(!values[nameIndex]||number(values[nameIndex])!==null)throw invalid();
-   result.push(values);
+   records.push({header,centered,center:assign(row,centered),left:assign(row,leftAligned)});
+   if(records.length>MAX_ROWS+25)throw Error('El PDF contiene más de '+(MAX_ROWS+25)+' filas. Divídelo antes de importar.');
   }
  }
- if(!headings||result.length<2)throw invalid();
- return result;
+ if(!headings||!records.length)throw invalid();
+ if(records.every(r=>r.center)&&records.every(r=>!r.left||r.left.values.every((value,i)=>value===r.center.values[i])))return [labels,...records.map(r=>r.center.values)];
+ if(records.some(r=>!r.left))throw invalid();
+ // Some tables left-align the heading but right-align the amounts. Moving a
+ // value is safe only with repeated alignment evidence (not a single token in
+ // the gap). At least one number in that column must cross the centered edge.
+ const alignments=headings.map((_,slot)=>records.flatMap(r=>{
+  const c=r.left.slots[slot];
+  if(!c||!costColumn(r.header[slot])||number(c.str)===null)return [];
+  const crosses=r.centered.some(x=>c.x<x-3&&c.end>x+3);
+  return [{c,right:c.end-r.header[slot].x,crosses}];
+ }));
+ for(const r of records){
+  for(const [slot,cell] of r.left.slots.entries()){
+   if(!cell||place(cell,r.centered)===slot)continue;
+   const right=cell.end-r.header[slot].x;
+   const matches=alignments[slot].filter(anchor=>Math.abs(anchor.right-right)<=2.5);
+   if(number(cell.str)===null||matches.length<2||!matches.some(anchor=>anchor.crosses))throw invalid();
+  }
+ }
+ return [labels,...records.map(r=>r.left.values)];
 }
 async function pdfRows(file,columns=false){
  const url='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
