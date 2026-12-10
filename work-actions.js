@@ -539,15 +539,62 @@ function assignmentIncidentList(rows){
   ${pending.length>3?`<details><summary>Ver las ${pending.length-3} incidencias pendientes restantes</summary><ul>${list(pending.slice(3))}</ul></details>`:''}
   ${resolved.length?`<details><summary>Historial resuelto (${resolved.length})</summary><ul>${list(resolved)}</ul></details>`:''}`;
 }
+function assignmentScheduleKey(row){
+ return JSON.stringify([row?.contractor_id||null,row?.start||null,row?.end||null]);
+}
+function assignmentScheduleChanged(before,after){
+ const company=after?.contractor_id||null;
+ return company?(assignmentScheduleKey(before)!==assignmentScheduleKey(after)):!!before?.contractor_id;
+}
+root.tcAssignmentScheduleChanged=assignmentScheduleChanged;
+root.tcAssignmentScheduleTarget=(work,row)=>JSON.stringify([work,row.id,row.start||null,row.end||null]);
+function changedPlanAssignments(payload,previous){
+ const original=new Map(previous.map(row=>[row.id,row]));
+ return payload.new_phases.filter(row=>assignmentScheduleChanged(original.get(row.id),row));
+}
 root.tcPlanAssignmentReview=async function(payload,previous){
- const original=new Map(previous.map(row=>[row.id,row.contractor_id]));
- const changed=payload.new_phases.filter(row=>(original.get(row.id)||null)!==(row.contractor_id||null));
+ const changed=changedPlanAssignments(payload,previous);
  const companyIds=[...new Set(changed.map(row=>row.contractor_id).filter(Boolean))];
  const rows=await loadCompanyIncidents(companyIds);
  const incidentGroups=companyIds.map(company=>({company,name:CONTRACTORS.find(c=>c.id===company)?.name||'Empresa',rows:rows.filter(row=>row.contractor_id===company)})).filter(group=>group.rows.length);
  const incidentsByCompany=new Map(incidentGroups.map(group=>[group.company,group.rows]));
- const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,payload.target_work+':'+row.id,incidentsByCompany.get(row.contractor_id)||[])})));
+ const changes=await Promise.all(changed.map(async row=>({id:row.id,review:await assignmentReview(row.contractor_id,root.tcAssignmentScheduleTarget(payload.target_work,row),incidentsByCompany.get(row.contractor_id)||[])})));
  return {incidentGroups,changes,signature:JSON.stringify(changes.map(({id,review})=>[id,review?.fingerprint||null]))};
+};
+root.tcPrepareGanttIncidentContext=async function(payload,previous,current){
+ const changes=changedPlanAssignments(payload,previous);
+ const ids=[...new Set(changes.map(row=>row.contractor_id).filter(Boolean))].sort();
+ if(!ids.length)return null;
+ const name='tc_gantt_incident_review_context';
+ const read=async()=>{
+  try{
+   const v=await eliteRequest('/rest/v1/rpc/'+name,{method:'POST',
+    body:JSON.stringify({target_work:payload.target_work,target_companies:ids})});
+   if(typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v))throw Error('No se pudo comprobar la revisión de la planificación.');
+   return v;
+  }catch(error){
+   if(error?.status===404&&error.code==='PGRST202'&&error.message.includes('public.'+name))return null;
+   throw error;
+  }
+ };
+ const context=await read();
+ if(!current())return false;
+ if(context===null)return null;
+ const review=await root.tcPlanAssignmentReview(payload,previous);
+ if(!current())return false;
+ const byId=new Map(changes.map(row=>[row.id,row]));
+ const needsReview=review.changes.some(change=>change.review&&byId.get(change.id)?.company_incident_review?.fingerprint!==change.review.fingerprint);
+ if(needsReview){
+  if(!await root.TCGanttOverlapSave.ask([],payload,'gantt',review.incidentGroups)||!current())return false;
+ }
+ if(await read()!==context)throw Error('Las incidencias de la planificación cambiaron. Revisa antes de guardar.');
+ if(!current())return false;
+ for(const {id,review:confirmed} of review.changes){
+  const row=byId.get(id);
+  if(confirmed)row.company_incident_review=confirmed;
+  else delete row.company_incident_review;
+ }
+ return context;
 };
 // Confirm the exact original write after a response is lost. No second write
 // is sent unless the stable ID has been checked and is absent or at its original revision.
@@ -599,6 +646,40 @@ root.tcNewAssignmentSaver=function({current,read,write,previous=null,onConfirmed
  };
 };
 root.tcAssignmentIncidentList=assignmentIncidentList;
+async function assignmentReviewContext(data){
+ const name='tc_assignment_review_context',fields={
+  target_work:data.work_id,target_company:data.contractor_id,target_assignment:data.id,
+  target_activity:data.activity_id??null,target_concept:data.concept_id??null,
+  target_start:data.entry_date??null,target_end:data.planned_end??null
+ };
+ try{
+  const result=await eliteRequest('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(fields)});
+  if(typeof result!=='string'||!/^[a-f0-9]{64}$/.test(result))throw Error('No se pudo comprobar la revisión de la asignación.');
+  return result;
+ }catch(error){
+  if(error?.status===404&&error.code==='PGRST202'&&error.message.includes('public.'+name))return null;
+  throw error;
+ }
+}
+root.tcReviewedAssignment=async function(data,review,current){
+ if(!current())return {ok:false};
+ const starting=await assignmentReviewContext(data);
+ if(!current())return {ok:false};
+ const shown=await review();
+ if(!shown?.ok||!current())return {ok:false};
+ if(starting===null)return shown;
+ const latest=await assignmentReviewContext(data);
+ if(!current())return {ok:false};
+ if(latest!==starting)throw Error('La disponibilidad o las incidencias cambiaron. Revisa antes de guardar.');
+ return {ok:true,review:{...(shown.review??{}),context_v1:latest}};
+};
+root.tcWriteReviewedAssignment=function(data,review,legacy,expectedUpdatedAt=null){
+ if(!review?.context_v1)return legacy();
+ // Never fall back after reading a supported server context. This includes a rollback
+ // between the final check and the write from an older tab.
+ return eliteRequest('/rest/v1/rpc/tc_save_assignment_reviewed',{method:'POST',
+  body:JSON.stringify({record_input:{...data,incident_review:review},expected_updated_at:expectedUpdatedAt})});
+};
 root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',related=[],changed=()=>false,resource=()=>null,panelParent=null}={}){
  const panel=document.createElement('section');
  panel.className='tc-assignment-incidents';
@@ -681,9 +762,9 @@ root.tcConfirmGeneralCompanyLink=function(workId,companyId,{guard=()=>true,onRet
    return rows;
   },
   write:async data=>{
-   const checked=await review();
+   const checked=await root.tcReviewedAssignment(data,review,live);
    if(!checked.ok||!live())return false;
-   const rows=await eliteRequest('/rest/v1/elite_work_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...data,incident_review:checked.review})});
+   const rows=await root.tcWriteReviewedAssignment(data,checked.review,()=>eliteRequest('/rest/v1/elite_work_contractors',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...data,incident_review:checked.review})}));
    if(!Array.isArray(rows)||rows.length!==1||!scopeRow(rows[0])||rows[0].unlinked_at)throw Error('No se pudo confirmar la empresa vinculada.');
    return rows;
   }

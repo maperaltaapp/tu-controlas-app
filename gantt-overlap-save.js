@@ -16,18 +16,20 @@ function details(error){
   date.test(item.from)&&date.test(item.to)&&Array.isArray(item.activities)&&item.activities.length===2&&
   item.activities.every(a=>a&&typeof a.work_id==='string'&&typeof a.id==='string'&&date.test(a.start)&&date.test(a.end)))?issues:null;
 }
-async function send(payload,{request=eliteRequest,review=ask,current=()=>true,entry='gantt',initialReview=null}={}){
- const [next,legacy]=endpoints[entry];
+async function send(payload,{request=eliteRequest,review=ask,current=()=>true,entry='gantt',initialReview=null,incidentContext=null}={}){
+ const [reviewed,legacy]=endpoints[entry];
+ const guarded=entry==='gantt'&&incidentContext!==null;
+ const next=guarded?'tc_save_gantt_assignments_reviewed':reviewed;
  let accepted=initialReview;
  while(current()){
   try{
-   await request(rpc+next,json({...payload,accepted_overlaps:accepted}));
+   await request(rpc+next,json({...payload,accepted_overlaps:accepted,...(guarded?{incident_context:incidentContext}:{})}));
    return current();
   }catch(error){
    if(!current())return false;
    // Compatibility only for a definitively missing endpoint, never a network
    // error, denied call, review challenge or ambiguous response after writing.
-   if(accepted===initialReview&&error.code==='PGRST202'&&error.status===404&&error.message.includes('public.'+next)){
+   if(!guarded&&accepted===initialReview&&error.code==='PGRST202'&&error.status===404&&error.message.includes('public.'+next)){
     await request(rpc+legacy,json(entry==='commonCalendar'?{...payload,simulate:false}:payload));
     return current();
    }
@@ -41,7 +43,7 @@ async function send(payload,{request=eliteRequest,review=ask,current=()=>true,en
  }
  return false;
 }
-function ask(issues,payload,entry){
+function ask(issues,payload,entry,incidentGroups=[]){
  const work=id=>NATIVE_WORKS.find(w=>w.id===id)?.name||'Obra';
  const company=id=>CONTRACTORS.find(c=>c.id===id)?.name||'Empresa';
  const phase=(a)=>((a.work_id===payload.target_work&&payload.new_phases?payload.new_phases:planOf(a.work_id).phases)||[]).find(p=>p.id===a.id)?.name||'Actividad';
@@ -50,10 +52,15 @@ function ask(issues,payload,entry){
   dialog.className='task-dialog';
   dialog.id='tcGanttOverlapReview';
   dialog.setAttribute('aria-labelledby','tcGanttOverlapTitle');
-  dialog.innerHTML='<h2 id="tcGanttOverlapTitle">Conflicto de disponibilidad</h2><p>Estas actividades coinciden. La empresa puede contar con equipos distintos.</p>'+
+  const history=incidentGroups.length&&incidentGroups.every(g=>g.rows.every(row=>row.status==='resolved'));
+  const incidents=incidentGroups.length?'<section class="tc-assignment-incidents"><h3>'+
+   (history?'Antecedentes resueltos':'Incidencias detectadas')+'</h3>'+
+   incidentGroups.map(g=>'<strong>'+esc(g.name)+' ('+g.rows.length+')</strong>'+root.tcAssignmentIncidentList(g.rows)).join('')+'</section>':'';
+  const availability=issues.length?'<p>Estas actividades coinciden. La empresa puede contar con equipos distintos.</p>'+
    '<ul>'+issues.map(i=>'<li><b>'+esc(company(i.contractor_id))+'</b>: '+esc(workDateLabel(i.from))+
     (i.from===i.to?'':' a '+esc(workDateLabel(i.to)))+'<br>'+
-    i.activities.map(a=>esc(work(a.work_id)+' · '+phase(a))).join(' / ')+'</li>').join('')+'</ul>'+
+    i.activities.map(a=>esc(work(a.work_id)+' · '+phase(a))).join(' / ')+'</li>').join('')+'</ul>':'';
+  dialog.innerHTML='<h2 id="tcGanttOverlapTitle">'+(issues.length?'Conflicto de disponibilidad':'Revisar asignaciones')+'</h2>'+incidents+availability+
    '<div class="top"><button type="button" class="light" data-overlap-edit autofocus>Modificar</button>'+
    '<button type="button" class="dark" data-overlap-accept>'+(entry==='gantt'?'Asignar igualmente':'Aplicar igualmente')+'</button></div>';
   const finish=value=>{dialog.remove();resolve(value);};
@@ -65,7 +72,7 @@ function ask(issues,payload,entry){
   dialog.showModal();
  });
 }
-root.TCGanttOverlapSave={send};
+root.TCGanttOverlapSave={send,ask};
 if(typeof sessionViewEnded==='function'){
  const previous=sessionViewEnded;
  sessionViewEnded=function(...args){

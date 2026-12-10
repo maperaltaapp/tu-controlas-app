@@ -27,6 +27,12 @@ const challenge=value=>Object.assign(Error('GANTT_AVAILABILITY_REVIEW'),{details
   if(states.length===2)throw challenge(newer);
  },review:async issues=>{seen.push(issues);return true}}),true);
  assert.deepEqual(seen,[first,newer]);assert.deepEqual(states,[null,first,newer]);
+ const guarded='/rest/v1/rpc/tc_save_gantt_assignments_reviewed',guardedCalls=[];
+ const unavailable=Object.assign(Error('Missing public.tc_save_gantt_assignments_reviewed'),{status:404,code:'PGRST202'});
+ await assert.rejects(send(payload,{incidentContext:'a'.repeat(64),request:async(path,o)=>{
+  guardedCalls.push(path);assert.equal(JSON.parse(o.body).incident_context,'a'.repeat(64));throw unavailable;
+ }}),e=>e===unavailable);
+ assert.deepEqual(guardedCalls,[guarded],'A missing guarded RPC cannot fall back after the user reviewed incidents');
  let current=true,total=0;
  assert.equal(await send(payload,{request:async()=>{total++;throw challenge(first)},review:async()=>{current=false;return true},current:()=>current}),false);
  assert.equal(total,1);

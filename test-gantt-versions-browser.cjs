@@ -1383,13 +1383,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.match(proposal.message,/Conflicto de disponibilidad/,JSON.stringify(proposal));
   assert.equal(proposal.button,true,JSON.stringify(proposal));
   const proposedDate=proposal.date;
+  await page.evaluate(async ({contractor})=>{
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:contractor,incident_date:planningToday(),description:'Nueva incidencia al reprogramar la misma empresa'})});
+  },bulk);
   await page.getByRole('button',{name:'Revisar disponibilidad'}).click();
-  await page.locator('#gaAvailability').getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  const movedReview=page.getByRole('group',{name:'Avisos para esta asignación'});
+  await movedReview.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  await movedReview.getByText('Nueva incidencia al reprogramar la misma empresa',{exact:true}).waitFor();
   assert.equal(await page.locator('#gaStart').inputValue(),proposedDate);
+  assert.notEqual(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
   await page.fill('#gaReason','QA: aceptar la nueva fecha propuesta');
   await page.locator('#gActivityForm button.dark').click();
   await page.locator('#gActivityForm').waitFor({state:'detached'});
-  assert.equal(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
+  const rescheduledAssignment=await page.evaluate(async ({work,activity})=>{
+   const [saved]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return saved.phases.find(row=>row.id===activity);
+  },bulk);
+  assert.equal(rescheduledAssignment.start,proposedDate);
+  assert.equal(rescheduledAssignment.company_incident_review.count,2);
+  assert.notEqual(rescheduledAssignment.company_incident_review.fingerprint,savedAssignment.fingerprint);
+  console.log('PASS assignment reschedule: same provider, updated incidents and new dates confirmed together.');
   assert.equal(await page.locator('#gReviewAvailability').count(),0);
   const incidentFixture=await page.evaluate(company=>{
    const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
@@ -1939,11 +1952,49 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return {before,after};
   },linkedResource.id);
   assert.notEqual(otherBooking.after.updated_at,otherBooking.before.updated_at);
+  const assignmentWriteURL=url=>/\/(elite_work_contractors|rpc\/tc_save_assignment_reviewed)$/.test(url.pathname);
+  const assignmentInput=request=>{const sent=request.postDataJSON();return sent?.record_input??sent;};
+  if(process.env.TC_QA_RESERVATION_REVIEW==='1'){
+   const createScope=assignmentWriteURL;
+   let unseenFallback=0;
+   await page.route(createScope,async route=>{
+    const incoming=route.request(),pathname=new URL(incoming.url()).pathname;
+    if(incoming.method()!=='POST')return route.continue();
+    if(pathname.endsWith('/rpc/tc_save_assignment_reviewed'))return route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find function public.tc_save_assignment_reviewed in schema cache'}});
+    unseenFallback++;return route.continue();
+   });
+   await page.locator('#controlSave').click();
+   await page.locator('#controlFormError').getByText(/Could not find function/).waitFor();
+   assert.equal(unseenFallback,0,'If rollback removes the write RPC, do not send a legacy write');
+   await page.unroute(createScope);
+   let draftRequest,changed=false;
+   await page.route(createScope,async route=>{
+    const incoming=route.request();
+    if(incoming.method()!=='POST'||changed)return route.continue();
+    draftRequest=assignmentInput(incoming);changed=true;
+    assert.match(draftRequest.incident_review.context_v1,/^[a-f0-9]{64}$/);
+    await page.evaluate(async ({company})=>{
+     await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({contractor_id:company,
+      incident_date:planningToday(),description:'Incidencia después de revisar la reserva QA'})});
+    },{company:companyId});
+    return route.continue();
+   });
+   await page.locator('#controlSave').click();
+   await page.locator('#controlFormError').getByText(/disponibilidad o las incidencias cambiaron/).waitFor();
+   assert(changed);assert.equal(await page.locator('#controlQuantity').inputValue(),'2.5');
+   assert.deepEqual(await page.evaluate(async id=>readAll('elite_work_contractors','id=eq.'+id),draftRequest.id),[]);
+   await page.unroute(createScope);
+   await page.locator('#controlSave').click();
+   await sameNotice.getByText('Incidencia después de revisar la reserva QA',{exact:true}).waitFor();
+   assert.equal(await page.locator('#controlRowForm').count(),1);
+   console.log('PASS assignment review: late incident stops the write on the server and retains the exact draft.');
+  }
   await page.locator('#controlSave').click();
   await page.locator('#controlRowForm').waitFor({state:'detached',timeout:4500});
   console.log('PASS assignment availability: a note-only edit on the other booking does not ask for a second confirmation.');
   const acceptedOverlap=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work)?.incident_review,{company:companyId,work:noGanttWork});
   assert.equal(acceptedOverlap.availability_count,1);
+  assert.equal(acceptedOverlap.context_v1,undefined,'The transport token is never part of stored history');
   // A resource's inline Checklist date must not bypass the shared availability review.
   const assignmentBeforeDate=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work),{company:companyId,work:noGanttWork});
   await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
@@ -3552,10 +3603,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const valuesBeforeLink=await batchDraftValues();
   assert.equal(await batchLink(companyId).count(),1,'One optional link even when two days use the same company');
   assert.equal(await batchLink(anotherCompany.id).count(),1);
-  const batchLinkRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+  const batchLinkRoute=assignmentWriteURL;
   let linkWrites=0,linkPayload;
   await page.route(batchLinkRoute,async route=>{
-   if(route.request().method()==='POST'){linkWrites++;linkPayload=route.request().postDataJSON()}
+   if(route.request().method()==='POST'){linkWrites++;linkPayload=assignmentInput(route.request())}
    await route.continue();
   });
   try{
@@ -4341,11 +4392,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await contextualPage.selectOption('#daCompany0',item.company);
    const open=()=>contextualPage.locator('#dailyForm [data-link-company]').click();
    const form=contextualPage.locator('#tcGeneralCompanyLink');
-   const linkRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors');
+   const linkRoute=assignmentWriteURL;
    let writes=0,proposed;
    await contextualPage.route(linkRoute,async route=>{
     if(route.request().method()!=='POST')return route.continue();
-    writes++;proposed=route.request().postDataJSON();
+    writes++;proposed=assignmentInput(route.request());
     const response=await route.fetch();assert(response.ok(),await response.text());await route.abort('failed');
    });
    await open();await form.waitFor();
@@ -4369,6 +4420,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     return {links,reports:reports.filter(r=>r.report_date===item.day),ledger:ledger.filter(r=>r.entry_date===item.day)};
    },item);
    assert.deepEqual(saved.links.map(r=>r.id),[proposed.id]);
+   if(process.env.TC_QA_RESERVATION_REVIEW==='1')assert.match(proposed.incident_review.context_v1,/^[a-f0-9]{64}$/);
+   assert.equal(saved.links[0].incident_review.context_v1,undefined);
    assert.deepEqual(saved.reports,[]);assert.deepEqual(saved.ledger,[]);
    console.log('PASS optional company link from a report: shared incident review, cancel, one confirmed link after lost response and untouched report draft.');
    // The existing Registro form can be opened from the selector without saving this report.
@@ -4478,7 +4531,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(draft.incActivity,fixture.activity);
    const mutations=[];
    await incidentPage.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
-    if(route.request().method()!=='GET')mutations.push({url:new URL(route.request().url()).pathname,body:route.request().postDataJSON()});
+    const pathname=new URL(route.request().url()).pathname;
+    if(route.request().method()!=='GET'&&!pathname.endsWith('/rpc/tc_assignment_review_context'))mutations.push({url:pathname,body:assignmentWriteURL(new URL(route.request().url()))?assignmentInput(route.request()):route.request().postDataJSON()});
     await route.continue();
    });
    await link.click();
@@ -4498,7 +4552,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.deepEqual(await snapshot(),draft,'Draft keeps date, status, severity, report, Gantt activity and text');
    assert(await link.isHidden(),'An already linked company cannot be linked again');
    assert.equal(mutations.length,1);
-   assert.equal(mutations[0].url,'/rest/v1/elite_work_contractors');
+   assert.equal(mutations[0].url,process.env.TC_QA_RESERVATION_REVIEW==='1'?'/rest/v1/rpc/tc_save_assignment_reviewed':'/rest/v1/elite_work_contractors');
    assert.equal(mutations[0].body.activity_id,null);
    assert.equal(mutations[0].body.entry_date,null);
    assert(mutations[0].body.incident_review?.fingerprint);
@@ -4508,6 +4562,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }),fixture);
    assert.deepEqual(saved.incident,original,'Linking must not save or resolve the incident');
    assert.deepEqual(saved.links.map(row=>row.id),[mutations[0].body.id]);
+   if(process.env.TC_QA_RESERVATION_REVIEW==='1')assert.match(mutations[0].body.incident_review.context_v1,/^[a-f0-9]{64}$/);
+   assert.equal(saved.links[0].incident_review.context_v1,undefined);
    console.log('PASS optional company link from Incidencias: no Gantt required, no write on cancel, drafts preserve report/activity and no implicit incident change.');
 
    const extra=await incidentPage.evaluate(async ({company,withoutPlan,date})=>{
