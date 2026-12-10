@@ -3,16 +3,62 @@
 const TYPES={machine:'Máquina',service:'Servicio',supply:'Suministro',labor:'Cuadrilla'};
 const UNITS=['h','día','servicio','ud','m³','kg','m²','ml','t','jornal'];
 const sameCatalog=(expected,actual)=>Array.isArray(actual)&&actual.length===expected.length&&expected.every((item,i)=>Object.keys(item).every(key=>item[key]===actual[i]?.[key]));
+function catalogOriginPlan(catalog,concept,{mode='unit'}={}){
+ // Fixed-price contracts without an explicit resource are history only.
+ if(!concept&&mode==='fixed')return {state:'reference-only'};
+ const name=typeof concept?.name==='string'?concept.name.trim().replace(/\s+/g,' '):'';
+ const kind=concept?.kind,unit=concept?.unit;
+ if(!name||name.length>120||!Object.hasOwn(TYPES,kind)||!UNITS.includes(unit))return {state:'needs-confirmed-resource'};
+ const key=s=>String(s??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').toLocaleLowerCase('es-ES');
+ const same=catalog.filter(item=>item.kind===kind&&key(item.name)===key(name));
+ if(same.length>1)return {state:'conflict'};
+ const match=same[0];
+ if(match?.unit!==undefined&&match.unit!==unit)return {state:'conflict'};
+ if(match)return {state:match.active?'reuse':'inactive',id:match.id};
+ return {state:'new',resource:{name,kind,unit,active:true}};
+}
+function companyConditionHistory(rows,works,company,owner){
+ const expected=new Map(works.filter(w=>w.user_id===owner).map(w=>[w.id,w.name]));
+ const seen=new Set(),out=[];
+ for(const row of rows){
+  if(row.user_id!==owner||row.contractor_id!==company||!row.id)continue;
+  for(const term of Array.isArray(row.economic_terms)?row.economic_terms:[]){
+   if(!term?.id||!Number.isFinite(term.price)||term.price<0||!/^\d{4}-\d{2}-\d{2}$/.test(term.valid_from||'')||
+    !['fixed','unit'].includes(term.mode)||term.mode==='unit'&&!UNITS.includes(term.unit))continue;
+   const key=row.id+':'+term.id;if(seen.has(key))continue;seen.add(key);
+   out.push({work:expected.get(row.work_id)||'Obra no disponible',resource:row.concept_name||(term.mode==='fixed'?'Contrato':'Tarifa'),
+    mode:term.mode,unit:term.unit,price:term.price,date:term.valid_from,reference:term.reference||''});
+  }
+ }
+ return out.sort((a,b)=>b.date.localeCompare(a.date)||a.work.localeCompare(b.work,'es'));
+}
 root.tcOpenCompanyCatalog=function(id){
  const company=CONTRACTORS.find(row=>row.id===id);
- if(!company||!session?.access_token||!session?.user?.id)return;
+ const owner=session?.user?.id,epoch=sessionEpoch;
+ if(!company||company.user_id!==owner||!session?.access_token||!owner)return;
  const list=company.catalog||[];
  const entries=rows=>rows.map(item=>`<button class="tc-catalog-row light" type="button" data-catalog-item="${esc(item.id)}"><b>${esc(item.name)}</b><span>${esc(TYPES[item.kind])} · ${esc(item.unit)}</span></button>`).join('');
  const inactive=list.filter(item=>!item.active);
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Catálogo de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div class="tc-catalog-list">${entries(list.filter(item=>item.active))||'<p class="small">Sin conceptos activos.</p>'}</div>${inactive.length?`<details><summary>Conceptos inactivos (${inactive.length})</summary><div class="tc-catalog-list">${entries(inactive)}</div></details>`:''}<button id="catalogNew" class="dark" type="button">+ Concepto</button></div>`);
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Catálogo de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div class="tc-catalog-list">${entries(list.filter(item=>item.active))||'<p class="small">Sin conceptos activos.</p>'}</div>${inactive.length?`<details><summary>Conceptos inactivos (${inactive.length})</summary><div class="tc-catalog-list">${entries(inactive)}</div></details>`:''}<button id="catalogNew" class="dark" type="button">+ Concepto</button><details id="catalogConditions"><summary>Contratos y tarifas por obra</summary><div id="catalogConditionRows" role="status"></div></details></div>`);
  dialog.querySelector('#closeTask').onclick=()=>editContractor(id);
  dialog.querySelector('#catalogNew').onclick=()=>editCatalogItem(company);
  dialog.querySelectorAll('[data-catalog-item]').forEach(button=>button.onclick=()=>editCatalogItem(company,list.find(item=>item.id===button.dataset.catalogItem)));
+ const history=dialog.querySelector('#catalogConditions'),rows=dialog.querySelector('#catalogConditionRows');
+ let request=0;
+ history.ontoggle=async()=>{
+  const ticket=++request;if(!history.open)return;
+  const live=()=>dialog.isConnected&&ticket===request&&history.open&&session?.user?.id===owner&&sessionEpoch===epoch&&session?.access_token;
+  if(!live())return;
+  rows.textContent='Cargando…';
+  try{
+   const data=await readAll('elite_work_contractors','contractor_id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+
+    encodeURIComponent(owner)+'&order=id.asc','id,user_id,work_id,contractor_id,concept_name,economic_terms');
+   if(!live())return;
+   const entries=companyConditionHistory(data,NATIVE_WORKS,company.id,owner);
+   const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
+   rows.innerHTML=entries.length?'<ul>'+entries.map(item=>`<li><strong>${esc(item.resource)}</strong> · ${esc(money.format(item.price)+(item.mode==='unit'?'/'+item.unit:''))}<br>${esc(item.work)} · Vigente desde ${esc(workDateLabel(item.date))}${item.reference?' · '+esc(item.reference):''}</li>`).join('')+'</ul>':'Sin tarifas o contratos registrados.';
+  }catch{if(live())rows.textContent='No se pudieron consultar. Cerrá y volvé a abrir el historial.';}
+ };
 };
 function editCatalogItem(company,currentItem){
  const owner=session?.user?.id,epoch=sessionEpoch;
@@ -44,4 +90,5 @@ function editCatalogItem(company,currentItem){
  form.onsubmit=event=>{event.preventDefault();void save({...item,name:field('catalogName').value.trim(),kind:field('catalogKind').value,unit:field('catalogUnit').value})};
  if(currentItem)field('catalogActive').onclick=()=>save({...item,active:!item.active});
 }
-})(window);
+if(typeof module!=='undefined')module.exports={companyConditionHistory,catalogOriginPlan};
+})(typeof window==='undefined'?globalThis:window);

@@ -188,6 +188,7 @@ function resourceOptions(row,date=draft.report_date){
  }
  return options.sort((a,b)=>(preferred.get(b.id)||0)-(preferred.get(a.id)||0)||a.name.localeCompare(b.name,'es'));
 }
+const usesCompanyResources=(row,date)=>!!row.concept_id||resourceOptions(row,date).length>0;
 function resourceField(row,index,locked){
  const options=resourceOptions(row),selected=options.find(item=>item.id===row.concept_id);
  if(locked)return selected?`<p class="small">${esc(selected.name)}${row.actual_quantity!=null?' · '+esc(row.actual_quantity)+' '+esc(selected.unit):''}</p>`:'';
@@ -211,13 +212,17 @@ function collect(){
     a.actual_quantity=quantity.value===''?null:Number(quantity.value);
    }
   }
-  return {...a,progress_pct:$('daPercent'+i).value===''?null:Number($('daPercent'+i).value),observations:$('daNote'+i).value,workers:Number($('daWorkers'+i).value),machines:Number($('daMachines'+i).value)};
+  const stored=recovered(a),worker=$('daWorkers'+i);
+  const workers=usesCompanyResources(a)?stored?.workers??0:worker?Number(worker.value):a.workers??0;
+  // Keep old stored figures for existing records, without collecting a new
+  // generic machine count or a second set of labour quantities.
+  return {...a,progress_pct:$('daPercent'+i).value===''?null:Number($('daPercent'+i).value),observations:$('daNote'+i).value,workers,machines:stored?.machines??0};
  });followDraft=draft;
 }
 const sameActivity=(a,b)=>a.activity_id===b.activity_id&&a.activity_name===b.activity_name;
 function recovered(activity){return original?.activities?.find(row=>sameActivity(row,activity))}
 const validProgress=value=>value===null||Number.isFinite(value)&&value>=0&&value<=100;
-function entryEditor(a,i){const stored=recovered(a),archived=stored&&a.activity_id&&!leaves(plan).some(p=>p.id===a.activity_id);return `<section class="tc-daily-activity"><h3>${esc(a.activity_name||'Trabajo sin Gantt')}</h3>${!a.activity_id?`<label>Actividad<input id="daName${i}" required maxlength="160" value="${esc(a.activity_name)}" ${stored?'readonly':''}></label>`:''}${archived?'<p class="small">Actividad histórica: se conserva sin modificar.</p>':''}<fieldset ${archived?'disabled':''}><label>Avance acumulado · %<input id="daPercent${i}" ${Number.isFinite(stored?.progress_pct)?'required':''} type="number" min="0" max="100" step="0.01" value="${a.progress_pct??''}"></label><label>Observaciones<textarea id="daNote${i}" maxlength="10000">${esc(a.observations)}</textarea></label><div class="form-pair"><label>Operarios<input id="daWorkers${i}" required type="number" min="0" max="500" step="1" value="${a.workers}"></label><label>Máquinas<input id="daMachines${i}" required type="number" min="0" max="500" step="1" value="${a.machines}"></label></div>${companyField(a,i,archived)}${resourceField(a,i,archived)}</fieldset>${!stored?`<button type="button" class="light" data-remove-activity="${i}">Quitar actividad</button>`:''}</section>`;}
+function entryEditor(a,i){const stored=recovered(a),archived=stored&&a.activity_id&&!leaves(plan).some(p=>p.id===a.activity_id);return `<section class="tc-daily-activity"><h3>${esc(a.activity_name||'Trabajo sin Gantt')}</h3>${!a.activity_id?`<label>Actividad<input id="daName${i}" required maxlength="160" value="${esc(a.activity_name)}" ${stored?'readonly':''}></label>`:''}${archived?'<p class="small">Actividad histórica: se conserva sin modificar.</p>':''}<fieldset ${archived?'disabled':''}><label>Avance acumulado · %<input id="daPercent${i}" ${Number.isFinite(stored?.progress_pct)?'required':''} type="number" min="0" max="100" step="0.01" value="${a.progress_pct??''}"></label><label>Observaciones<textarea id="daNote${i}" maxlength="10000">${esc(a.observations)}</textarea></label>${!usesCompanyResources(a)?`<label>Operarios<input id="daWorkers${i}" required type="number" min="0" max="500" step="1" value="${a.workers}"></label>`:''}${companyField(a,i,archived)}${resourceField(a,i,archived)}</fieldset>${!stored?`<button type="button" class="light" data-remove-activity="${i}">Quitar actividad</button>`:''}</section>`;}
 const dateMs=date=>Date.parse(date+'T00:00:00Z');
 function weekDates(from,to){
  const start=dateMs(from),end=dateMs(to),length=(end-start)/86400000+1;
@@ -284,6 +289,15 @@ function openDailyBatch(){
     row.concept_id=null;
    }
    delete row.concept_name;delete row.concept_unit;row.actual_quantity=null;
+  }
+  for(const date of selected){
+   const entry=entries.get(date);
+   if(!entry)continue;
+   for(const row of entry.activities){
+    const stored=previousReports.get(entry.id)?.activities?.find(old=>sameActivity(old,row));
+    if(usesCompanyResources(row,date))row.workers=stored?.workers??0;
+    row.machines=stored?.machines??0;
+   }
   }
  }
  function linkCandidates(){
@@ -357,7 +371,7 @@ function openDailyBatch(){
     const resourceField=!locked&&resources.length?`<label>Recurso utilizado<select ${field('concept_id')}><option value="">Sin recurso indicado</option>${resources.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>`:'';
 
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
-    return `<fieldset ${locked?'disabled':''}><legend>${esc(name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend>${description}<div class="form-pair"><label>Avance acumulado (%)<input type="number" ${Number.isFinite(previousReports.get(entries.get(date).id)?.activities?.find(old=>sameActivity(old,row))?.progress_pct)?'required':''} min="0" max="100" step="0.01" value="${row.progress_pct??''}" ${field('progress_pct')}></label><label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label><label>Máquinas<input type="number" required min="0" max="500" step="1" value="${row.machines}" ${field('machines')}></label></div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label>${toggle}</fieldset>`;
+    return `<fieldset ${locked?'disabled':''}><legend>${esc(name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend>${description}<div class="form-pair"><label>Avance acumulado (%)<input type="number" ${Number.isFinite(previousReports.get(entries.get(date).id)?.activities?.find(old=>sameActivity(old,row))?.progress_pct)?'required':''} min="0" max="100" step="0.01" value="${row.progress_pct??''}" ${field('progress_pct')}></label>${!usesCompanyResources(row,date)?`<label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label>`:''}</div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label>${toggle}</fieldset>`;
    }).join('');
    return `<details class="tc-daily-batch-day" data-batch-editor-date="${date}" open><summary>${esc(label(date))}</summary>${fields}${editing?'':`<button type="button" class="light" data-batch-add-manual="${date}" ${rows.length>=100?'disabled':''}>Añadir trabajo puntual</button>`}</details>`;
   }).join('');
@@ -656,7 +670,7 @@ saveDailyReport=async function(event){
    if(!leaves(plan).some(p=>p.id===activity.activity_id)&&!original?.activities?.some(p=>p.activity_id===activity.activity_id))
     throw Error('La actividad ya no existe en este Gantt. Actualiza antes de guardar.');
   }
-  for(const a of draft.activities){if(!a.activity_name.trim()||!validProgress(a.progress_pct)||![a.workers,a.machines].every(n=>Number.isInteger(n)&&n>=0&&n<=500))throw Error('Revisa avance, operarios y máquinas.');}
+  for(const a of draft.activities){if(!a.activity_name.trim()||!validProgress(a.progress_pct)||![a.workers,a.machines].every(n=>Number.isInteger(n)&&n>=0&&n<=500))throw Error('Revisa el avance y el número de operarios.');}
   if(!active())return;
   const expected=structuredClone(draft),originalStamp=original?.updated_at??null;
   busy=followBusy=true;form.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);

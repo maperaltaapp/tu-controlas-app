@@ -116,7 +116,10 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const planned=!work.archived_at?plannedCost(assignment,phases.find(p=>p.id===assignment.activity_id)):null;
  const plannedSummary=planned===null?'':`<div class="tc-terms-rate" data-terms-planned><dt>Coste previsto del recurso</dt><dd><strong>${esc(money(planned))}</strong></dd></div>`;
  const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p>${item.activity_allocations?.length?`<details><summary>Reparto</summary><ul>${item.activity_allocations.map(r=>`<li>${esc(partNames.get(r.activity_id)||'Partida retirada')} · ${esc(money(r.amount))}</li>`).join('')}</ul></details>`:''}</li>`).reverse().join('');
- const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}${plannedSummary}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm"><label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
+ const canAddResource=!!(assignment.contractor_id&&!assignment.concept_id&&!assignment.activity_id);
+ const resourcePanel=canAddResource?`<fieldset id="tcTermsResource"><legend>Recurso de la empresa</legend><label>Nombre del recurso<input id="tcTermsResourceName" maxlength="120"></label><label>Tipo<select id="tcTermsResourceKind"><option value="">Selecciona el tipo</option><option value="labor">Cuadrilla</option><option value="service">Servicio</option><option value="supply">Suministro</option><option value="machine">Equipo</option></select></label><label id="tcTermsResourceUnitLabel">Unidad del recurso<select id="tcTermsResourceUnit"><option value="">Selecciona la unidad</option>${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></fieldset>`:'';
+ const importPanel=editable&&root.TCCompanyContractImport?`<details class="tc-terms-import"><summary>Importar contrato</summary><label>Archivo de contrato<input id="tcTermsImportFile" type="file" accept=".pdf,.xlsx,.csv,.tsv"></label><p class="small" role="status" id="tcTermsImportStatus"></p><button class="light" type="button" id="tcTermsImportApply" hidden>Aplicar a la revisión</button></details>`:'';
+ const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}${plannedSummary}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm">${importPanel}<label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${resourcePanel}${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
  const field=id=>dialog.querySelector('#'+id);let saving=false,pending=null;
  const current=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&session?.user?.id===owner&&sessionEpoch===epoch&&!!session?.access_token&&guard();
  const back=()=>{if(current()){if(!saving){if(onBack)onBack();else dialog.remove()}}else dialog.remove()};
@@ -137,21 +140,85 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
   const fixed=field('tcTermsMode').value==='fixed',panel=field('tcAllocationPanel');
   field('tcTermsUnitLabel').hidden=fixed;field('tcTermsPrice').step=fixed?'0.01':'0.0001';
   if(panel)panel.hidden=!fixed;
+  if(canAddResource)field('tcTermsResourceUnitLabel').hidden=!fixed;
   inputs.forEach(input=>input.disabled=!fixed);summary();
  };
  field('tcTermsPrice').oninput=summary;inputs.forEach(input=>input.oninput=summary);
  if(splitReady&&savedAllocations.length&&last?.mode==='fixed'){field('tcTermsMode').value='fixed';field('tcTermsPrice').value=String(last.price);field('tcTermsReference').value=last.reference;}
  field('tcTermsMode').onchange();
+ const importFile=field('tcTermsImportFile');
+ if(importFile){
+  const importStatus=field('tcTermsImportStatus'),apply=field('tcTermsImportApply');
+  let attempt=0,proposed=null;
+  importFile.onchange=async()=>{
+   const ticket=++attempt,file=importFile.files?.[0];proposed=null;apply.hidden=true;importStatus.textContent='';
+   if(!file||!current()||saving)return;
+   const pdf=/\.pdf$/i.test(file.name);
+   if(pdf&&!root.confirm('¿Cargar el lector PDF para revisar el archivo en este navegador? El contrato no se sube.')){importFile.value='';return;}
+   importStatus.textContent='Comprobando archivo…';
+   try{
+    const item=await root.TCCompanyContractImport.inspect(file,{...assignment,accept_resource:canAddResource},validate,pdf);
+    if(!current()||ticket!==attempt||saving)return;
+    proposed=item;apply.hidden=false;
+    importStatus.textContent=description(item)+(item.resource?' · '+item.resource.name:'')+' · '+workDateLabel(item.valid_from)+(item.reference?' · '+item.reference:'')+'. Sin guardar.';
+   }catch(error){if(current()&&ticket===attempt&&!saving)importStatus.textContent=error.message;}
+   finally{if(current()&&ticket===attempt)importFile.value='';}
+  };
+  apply.onclick=()=>{
+   if(!current()||saving||!proposed)return;
+   if(inputs.some(input=>input.value.trim()&&Number(input.value)!==0)){
+    importStatus.textContent='Revisa el reparto ingresado antes de aplicar el contrato.';return;
+   }
+   field('tcTermsMode').value=proposed.mode;field('tcTermsPrice').value=String(proposed.price);
+   if(proposed.mode==='unit')field('tcTermsUnit').value=proposed.unit;
+   field('tcTermsDate').value=proposed.valid_from;field('tcTermsReference').value=proposed.reference;
+   field('tcTermsNote').value=proposed.note;
+   if(canAddResource){
+    field('tcTermsResourceName').value=proposed.resource?.name||'';
+    field('tcTermsResourceKind').value=proposed.resource?.kind||'';
+    field('tcTermsResourceUnit').value=proposed.resource?.unit||'';
+   }
+   field('tcTermsMode').onchange();
+   proposed=null;apply.hidden=true;importStatus.textContent='Revisión preparada. Todavía no se guardó.';
+  };
+ }
  field('tcTermsForm').onsubmit=async e=>{
   e.preventDefault();if(!current()||saving)return;
-  let item;
+  let item,resource=null;
   try{const raw=field('tcTermsPrice').value.trim();if(!raw)throw Error('Indica el importe.');const fixed=field('tcTermsMode').value==='fixed',rows=fixed?allocations():[];
    if(fixed&&savedAllocations.length&&!rows.length)throw Error('Conserva al menos una partida en el reparto.');
    if(rows.some(r=>!parts.some(p=>p.id===r.activity_id)))throw Error('Quita las partidas retiradas del nuevo reparto.');
+   if(canAddResource){
+    const name=field('tcTermsResourceName').value.trim().replace(/\s+/g,' '),kind=field('tcTermsResourceKind').value,unit=fixed?field('tcTermsResourceUnit').value:field('tcTermsUnit').value;
+    if(name||kind||fixed&&unit){
+     if(!name||!kind||!UNITS.includes(unit))throw Error('Indica el nombre, tipo y unidad del recurso.');
+     if(fixed&&savedAllocations.length)throw Error('Conserva este contrato con su reparto y registra el otro recurso por separado.');
+     resource={name,kind,unit};
+    }else if(!fixed&&!terms.some(row=>row.mode==='unit'))throw Error('Indica qué recurso tiene esta tarifa.');
+   }
    item=validate({id:crypto.randomUUID(),mode:fixed?'fixed':'unit',unit:fixed?'contrato':field('tcTermsUnit').value,price:Number(raw),valid_from:field('tcTermsDate').value,reference:field('tcTermsReference').value.trim(),note:field('tcTermsNote').value.trim(),...(rows.length?{activity_allocations:rows}:{})});if(terms.length>=50)throw Error('La asignación admite hasta 50 revisiones.');}catch(error){field('tcTermsError').textContent=error.message;return}
   saving=true;const controls=[...field('tcTermsForm').querySelectorAll('input,select,textarea,button')];controls.forEach(c=>c.disabled=true);
   try{
    const changed='La asignación cambió. Vuelve a abrirla antes de guardar.';
+   if(pending?.resource&&!resource)throw Error('Mantén el recurso de la revisión sin confirmar antes de volver a guardar.');
+   if(resource){
+    if(pending){
+     if(!pending.resource||!sameTerm(pending.item,item,true)||JSON.stringify(pending.resource)!==JSON.stringify(resource))throw Error('Mantén la misma revisión para comprobar el guardado anterior.');
+     item=pending.item;
+    }
+    pending={item,resource};
+    let saved;
+    try{saved=await eliteRequest('/rest/v1/rpc/tc_save_contract_resource',{method:'POST',body:JSON.stringify({p_work:assignment.work_id,p_assignment:assignment.id,p_expected:assignment.updated_at,p_resource:resource,p_term:item})});}
+    catch(error){if(!(error instanceof TypeError))pending=null;throw error;}
+    if(!current())return;
+    const updated=saved?.assignment,company=saved?.company;
+    if(!updated?.id||updated.user_id!==owner||updated.work_id!==assignment.work_id||updated.contractor_id!==assignment.contractor_id
+      ||!company?.id||company.id!==updated.contractor_id||company.user_id!==owner||!updated.concept_id||updated.concept_unit!==resource.unit
+      ||!company.catalog?.some(entry=>entry.active&&entry.id===updated.concept_id)||!sameTerms([item],updated.economic_terms||[]))throw Error('No se pudo confirmar la revisión. Vuelve a guardar para comprobarla.');
+    CONTRACTORS=CONTRACTORS.map(row=>row.id===company.id?company:row);
+    WORK_CONTRACTORS=[...WORK_CONTRACTORS.filter(row=>row.id!==updated.id),updated];
+    open(updated,{guard,onBack,splitReady});return;
+   }
    const selected=rows=>Array.isArray(rows)&&rows.length===1&&rows[0].id===assignment.id&&rows[0].user_id===owner&&rows[0].work_id===assignment.work_id&&!rows[0].unlinked_at?rows[0]:null;
    const confirmed=(row,expected)=>row?.updated_at&&row.updated_at!==assignment.updated_at&&Array.isArray(row.economic_terms)&&sameTerms(expected,row.economic_terms);
    let saved=null;

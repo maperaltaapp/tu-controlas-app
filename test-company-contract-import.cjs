@@ -1,0 +1,37 @@
+'use strict';
+const assert=require('node:assert/strict');
+const api=require('./company-contract-import.js'),{validate}=require('./company-contract-terms.js');
+const {companyConditionHistory,catalogOriginPlan}=require('./company-catalog.js');
+const assignment={name:'Áridos del Norte',concept_name:'Bomba'};
+const head=['Empresa','Recurso','Modalidad','Unidad','Importe (€)','Vigente desde','Referencia','Alcance'];
+const row=['Aridos del Norte','Bomba','Tarifa por unidad','h','73,1255 €','11/12/2026','QA-2','Bombeo'];
+const fixture=(...rows)=>[{label:'Contrato',rows:[head,...rows]}];
+assert.deepEqual(api.selectOne(fixture(row),assignment,validate),{mode:'unit',unit:'h',price:73.1255,valid_from:'2026-12-11',reference:'QA-2',note:'Bombeo'});
+const fixed=['Aridos del Norte','','Precio cerrado','contrato','1.200,50','2026-12-12','','Alcance'];
+assert.deepEqual(api.selectOne(fixture(fixed),assignment,validate),{mode:'fixed',unit:'contrato',price:1200.5,valid_from:'2026-12-12',reference:'',note:'Alcance'});
+assert.throws(()=>api.selectOne(fixture(row,row),assignment,validate),/varias condiciones/);
+assert.throws(()=>api.selectOne(fixture(['Otra empresa',...row.slice(1)]),assignment,validate),/No encontré/);
+assert.throws(()=>api.selectOne(fixture(row.map((v,i)=>i===4?'1.234':v)),assignment,validate),/no es inequívoca/);
+assert.throws(()=>api.selectOne(fixture(row.map((v,i)=>i===5?'31/02/2026':v)),assignment,validate),/no es inequívoca/);
+assert.throws(()=>api.selectOne([{...fixture(row)[0],formulaRows:[1]}],assignment,validate),/fórmulas/);
+assert.throws(()=>api.selectOne(fixture(fixed.map((v,i)=>i===3?'h':v)),assignment,validate),/no es inequívoca/);
+const terms={id:'tarifa-1',price:73.1255,valid_from:'2026-12-11',mode:'unit',unit:'h',reference:'QA-2'};
+const first={id:'a',user_id:'martin',work_id:'obra1',contractor_id:'empresa',concept_name:'Bomba',economic_terms:[terms]};
+const second={id:'b',user_id:'martin',work_id:'obra2',contractor_id:'empresa',economic_terms:[{id:'contrato-2',price:1400,valid_from:'2026-12-12',mode:'fixed',unit:'contrato'}]};
+const nested=companyConditionHistory([first,first,second,{...first,id:'c',user_id:'ajeno'}, {...first,id:'d',contractor_id:'otra'}],
+ [{id:'obra1',name:'Obra uno',user_id:'martin'},{id:'obra2',name:'Obra dos',user_id:'martin'}],'empresa','martin');
+assert.deepEqual(nested.map(i=>[i.work,i.resource,i.date]),[['Obra dos','Contrato','2026-12-12'],['Obra uno','Bomba','2026-12-11']]);
+assert.deepEqual(first.economic_terms,[terms],'Reading history does not rewrite any terms');
+const concept={name:'Camión bomba',kind:'machine',unit:'h'},actual={...concept,id:'cat-1',active:true};
+assert.deepEqual(catalogOriginPlan([actual],{...concept,name:'Camion  bomba'}),{state:'reuse',id:'cat-1'});
+assert.deepEqual(catalogOriginPlan([{...actual,active:false}],concept),{state:'inactive',id:'cat-1'});
+assert.deepEqual(catalogOriginPlan([actual],{...concept,unit:'día'}),{state:'conflict'});
+assert.deepEqual(catalogOriginPlan([],{name:concept.name,unit:'h'}),{state:'needs-confirmed-resource'});
+assert.deepEqual(catalogOriginPlan([],null,{mode:'fixed'}),{state:'reference-only'});
+assert.deepEqual(catalogOriginPlan([],concept),{state:'new',resource:{...concept,active:true}});
+(async()=>{
+ const csv=[head,row].map(r=>r.join(';')).join('\n');
+ const preview=await api.inspect({name:'contrato.csv',size:Buffer.byteLength(csv),text:async()=>csv},assignment,validate);
+ assert.equal(preview.price,73.1255);
+ console.log('PASS contract preview: exact company/resource, four decimals, separate fixed/unit modes, no ambiguous import or write.');
+})().catch(err=>{console.error(err);process.exitCode=1;});
