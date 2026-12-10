@@ -4,7 +4,7 @@
 const $=id=>document.getElementById(id),clone=x=>structuredClone(x),E=s=>esc(s),work=()=>NATIVE_WORKS.find(w=>w.id===checkWorkId);
 let query='',busy=false,loadSequence=0,navSequence=0,sheetObserver=null,checklistSnapshot=null;
 const baseSelect=selectSection;selectSection=function(...args){sheetObserver?.disconnect();sheetObserver=null;navSequence++;if(!['checklist','suppliers'].includes(args[0]))checklistSnapshot=null;return baseSelect(...args)};
-const pendingChecklistRows=new Map();
+const pendingChecklistRows=new Map(),pendingChecklistEdits=new Map();
 const checklistRowKey=c=>JSON.stringify([c.owner,c.epoch,c.work,c.section]);
 const ctx=()=>({owner:session?.user?.id,epoch:sessionEpoch,work:checkWorkId,section:checkSection,nav:navSequence});
 const live=c=>c.owner&&c.owner===session?.user?.id&&c.epoch===sessionEpoch&&c.work===checkWorkId&&c.section===checkSection&&c.nav===navSequence;
@@ -240,11 +240,15 @@ function cells(row,col,providers,stages){
  const id=row.id,key=col.id;
  if(providers&&key.startsWith('stage_')){const step=key.slice(6);return controlCell(row,step,stages?.get(id)?.get(step)??null)}
  if(providers&&key==='name')return `<button class="control-name" onclick="editWorkContractor('${id}')">${E(row.name)}${row.concept_name||row.scope||row.activity_name?`<small class="control-activity">${E(row.concept_name||row.scope||'')}${row.planned_quantity!=null?` · ${E(row.planned_quantity)} ${E(row.concept_unit)}`:''}${row.activity_name?' · '+E(row.activity_name):''}</small>`:''}</button>`;
- const custom=key.startsWith('col_'),value=custom?row.cell_values?.[key]:row[key];
+ const custom=key.startsWith('col_'),attempt=!providers&&pendingChecklistEdits.get(checklistRowKey(ctx()));
+ const pending=attempt?.id===id&&attempt.key===key;
+ const value=pending?attempt.value:custom?row.cell_values?.[key]:row[key];
+ const state=pending?' aria-invalid="true"':'';
+
  if(key==='completed_at'){
-  return `<label class="control-cell tc-completion control-${value?'done':'pending'}"><input type="checkbox" aria-label="Completar ${E(row.title)}" ${value?'checked':''} onchange="tcSheetCell('${id}','${key}',this.checked)"><span>${value?'Completado':'Pendiente'}</span></label>`;
+  return `<label class="control-cell tc-completion control-${value?'done':'pending'}"><input type="checkbox" data-sheet-field="${key}"${state} aria-label="Completar ${E(row.title)}" ${value?'checked':''} onchange="tcSheetCell('${id}','${key}',this.checked,this)"><span>${pending?'Sin confirmar':value?'Completado':'Pendiente'}</span></label>`;
  }
- return `<input class="tc-sheet-field" aria-label="${E(col.label)} · ${E(row.title||row.name)}" type="${['due_date','entry_date'].includes(key)?'date':'text'}" value="${E(value||'')}" placeholder="—" maxlength="${key==='notes'?5000:custom?2000:240}" onchange="tcSheetCell('${id}','${key}',this.value,this)">`;
+ return `<input class="tc-sheet-field" data-sheet-field="${key}"${state} aria-label="${E(col.label)} · ${E(row.title||row.name)}" type="${['due_date','entry_date'].includes(key)?'date':'text'}" value="${E(value||'')}" placeholder="—" maxlength="${key==='notes'?5000:custom?2000:240}" onchange="tcSheetCell('${id}','${key}',this.value,this)">`;
 }
 function sheetMatrix(rows,cfg,providers){
  const cols=cfg.columns,widths=cols.map(c=>columnWidth(c.id,cfg));
@@ -275,9 +279,73 @@ renderChecklist=function(){
  $('sheetWork').onchange=e=>{query='';openChecklist(null,e.target.value,supplier)};
  $('sheetSearch').oninput=e=>{const pos=e.target.selectionStart;query=e.target.value;renderChecklist();$('sheetSearch').focus();$('sheetSearch').setSelectionRange(pos,pos)};
  document.querySelectorAll('[data-found-work]').forEach(b=>b.onclick=()=>{query='';openChecklist(null,b.dataset.foundWork,supplier)});document.querySelectorAll('[data-column-menu]').forEach(b=>b.onclick=()=>tcSheetColumn(b.dataset.columnMenu));document.querySelectorAll('[data-sheet-delete]').forEach(b=>b.onclick=()=>removeRow(b.dataset.sheetDelete));$('sheetAddRow').onclick=()=>providers?editWorkContractor():addRow();bindTable(cfg,left,top);
+ const pending=!providers&&pendingChecklistEdits.get(checklistRowKey(ctx()));if(pending)showPendingChecklistEdit(ctx(),pending);
 };
 function sheetRevisionConflict(){const error=Error('La fila cambió en otro dispositivo. Actualiza antes de guardar.');error.code='TC_CHECKLIST_REVISION';return error}
 async function writeRow(row,payload,providers,c){const table=providers?'elite_work_contractors':'elite_work_checklist_items',rows=await eliteRequest('/rest/v1/'+table+'?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});if(!live(c))return;if(rows?.length!==1)throw sheetRevisionConflict();if(providers)WORK_CONTRACTORS=WORK_CONTRACTORS.map(x=>x.id===row.id?rows[0]:x);else CHECKLIST_ITEMS=CHECKLIST_ITEMS.map(x=>x.id===row.id?rows[0]:x);renderChecklist()}
+function sameChecklistValue(key,left,right){
+ if(key==='completed_at')return left==null||right==null?left==null&&right==null:Date.parse(left)===Date.parse(right);
+ return (left??null)===(right??null);
+}
+function showPendingChecklistEdit(c,attempt,field=null){
+ const input=field||document.querySelector('[data-checklist-row="'+attempt.id+'"] [data-sheet-field="'+attempt.key+'"]');
+ if(input?.isConnected){
+  if(attempt.key==='completed_at'){input.checked=attempt.value;const label=input.nextElementSibling;if(label)label.textContent='Sin confirmar';}
+  else input.value=attempt.value;
+  input.setAttribute('aria-invalid','true');
+ }
+ sheetError('Guardado sin confirmar. Reintenta para comprobar el cambio.');
+ const status=$('sheetSaveStatus'),retry=document.createElement('button');
+ retry.id='sheetRetryCell';retry.type='button';retry.className='light';retry.textContent='Comprobar cambio';
+ retry.onclick=()=>live(c)?root.tcSheetCell(attempt.id,attempt.key,attempt.value,input,attempt.version):undefined;
+ status?.append(' ',retry);
+}
+async function saveChecklistEdit(row,key,value,c,field){
+ const slot=checklistRowKey(c),waiting=pendingChecklistEdits.get(slot);
+ if(waiting&&(waiting.id!==row.id||waiting.key!==key||waiting.value!==value)){
+  renderChecklist();return;
+ }
+ const custom=key.startsWith('col_'),requested=key==='completed_at'?(value?new Date().toISOString():null):custom?String(value):key==='due_date'?value||null:value||'';
+ const attempt=waiting||{id:row.id,key,value,version:row.updated_at,requested,payload:custom?{cell_values:{...row.cell_values,[key]:requested}}:{[key]:requested}};
+ const query='id=eq.'+encodeURIComponent(attempt.id)+'&work_id=eq.'+encodeURIComponent(c.work)+'&section=eq.'+encodeURIComponent(c.section)+'&user_id=eq.'+encodeURIComponent(c.owner);
+ const table='elite_work_checklist_items';
+ const exact=rows=>{
+  if(!Array.isArray(rows)||rows.length>1||rows.some(item=>item.id!==attempt.id||item.work_id!==c.work||item.section!==c.section||item.user_id!==c.owner||!item.updated_at))throw Error('No se pudo identificar la edición.');
+  return rows[0]??null;
+ };
+ const matches=item=>item&&item.updated_at!==attempt.version&&sameChecklistValue(key,custom?item.cell_values?.[key]:item[key],attempt.requested);
+ const confirmed=item=>{
+  pendingChecklistEdits.delete(slot);
+  CHECKLIST_ITEMS=CHECKLIST_ITEMS.map(x=>x.id===item.id?item:x);
+  renderChecklist();
+ };
+ const verify=async()=>{
+  const actual=exact(await readAll(table,query));
+  if(!live(c))return false;
+  if(matches(actual)){confirmed(actual);return false;}
+  if(!actual||actual.updated_at!==attempt.version){pendingChecklistEdits.delete(slot);throw sheetRevisionConflict();}
+  return true;
+ };
+ if(waiting){
+  let unchanged=false;try{unchanged=await verify()}catch(error){if(error.code==='TC_CHECKLIST_REVISION')throw error;if(live(c))showPendingChecklistEdit(c,attempt,field);return;}
+  if(!unchanged)return;
+ }
+ if(!live(c))return;
+ pendingChecklistEdits.set(slot,attempt);
+ try{
+  const result=await eliteRequest('/rest/v1/'+table+'?'+query+'&updated_at=eq.'+encodeURIComponent(attempt.version),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(attempt.payload)});
+  if(!live(c))return;
+  const actual=exact(result);
+  if(!actual){pendingChecklistEdits.delete(slot);throw sheetRevisionConflict();}
+  if(!matches(actual))throw Error('Respuesta de guardado incompleta.');
+  confirmed(actual);return;
+ }catch(error){
+  if(!live(c))return;
+  if(error.code==='TC_CHECKLIST_REVISION'||error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){pendingChecklistEdits.delete(slot);throw error;}
+  try{if(!await verify())return;}catch(failure){if(failure.code==='TC_CHECKLIST_REVISION')throw failure;}
+  if(live(c))showPendingChecklistEdit(c,attempt,field);
+ }
+}
 root.tcSheetCell=async(id,key,value,field=null,revision=undefined)=>{if(busy)return;const providers=checkSection==='providers',row=(providers?WORK_CONTRACTORS:CHECKLIST_ITEMS).find(r=>r.id===id&&r.work_id===checkWorkId);if(!row)return;const c=ctx();
  // A date on a resource assignment changes its reservation. Keep the inline
  // proposal, but confirm it through the same review as Control de Avance.
@@ -287,7 +355,7 @@ root.tcSheetCell=async(id,key,value,field=null,revision=undefined)=>{if(busy)ret
   editWorkContractor(row.id,null,{entryProposal:{value,original:String(row.entry_date||'').slice(0,10)}});
   return;
  }
- busy=true;lockSheet(true);try{if(revision!==undefined&&revision!==row.updated_at)throw sheetRevisionConflict();if(key==='title'&&!value.trim())throw Error('El elemento necesita nombre.');if(key==='completed_at')await writeRow(row,{completed_at:value?new Date().toISOString():null},false,c);else if(key.startsWith('col_'))await writeRow(row,{cell_values:{...row.cell_values,[key]:String(value)}},providers,c);else if(['title','notes','due_date','entry_date'].includes(key))await writeRow(row,{[key]:value||(['due_date','entry_date'].includes(key)?null:'')},providers,c)}catch(e){
+ busy=true;lockSheet(true);try{if(revision!==undefined&&revision!==row.updated_at&&!pendingChecklistEdits.has(checklistRowKey(c)))throw sheetRevisionConflict();if(key==='title'&&!value.trim())throw Error('El elemento necesita nombre.');if(!providers&&(['title','notes','due_date','completed_at'].includes(key)||key.startsWith('col_'))){await saveChecklistEdit(row,key,value,c,field);return;}if(key.startsWith('col_'))await writeRow(row,{cell_values:{...row.cell_values,[key]:String(value)}},providers,c);else if(['title','notes','due_date','entry_date'].includes(key))await writeRow(row,{[key]:value||(['due_date','entry_date'].includes(key)?null:'')},providers,c)}catch(e){
   if(live(c)){
    if(field?.isConnected&&field.type==='text'&&(['title','notes'].includes(key)||key.startsWith('col_'))){
     // Leave the typed value in its cell. A manual retry uses the same guarded save.
@@ -460,5 +528,5 @@ function bindTable(cfg,left,top){
  });
 }
 const oldControls=renderControlTable;renderControlTable=function(){if(['checklist','supplierChecklist'].includes(mode)&&checkSection==='providers'){checkWorkId=planningWork||checkWorkId;return renderChecklist()}return oldControls()};
-const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){sheetObserver?.disconnect();sheetObserver=null;query='';registryQuery='';registryKind='';registryArchived=false;loadSequence++;checklistSnapshot=null;pendingChecklistRows.clear();busy=false;return oldEnd(...args)};
+const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){sheetObserver?.disconnect();sheetObserver=null;query='';registryQuery='';registryKind='';registryArchived=false;loadSequence++;checklistSnapshot=null;pendingChecklistRows.clear();pendingChecklistEdits.clear();busy=false;return oldEnd(...args)};
 })(window);

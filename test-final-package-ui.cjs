@@ -246,7 +246,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  run("sessionEpoch++;session={access_token:'fixture',user:{id:'A'}}");run("selectSection('works')");
  ctx.readAll=async(table)=>table==='elite_work_checklist_items'?original:[];
  await run("openChecklist('prep')");assert.equal(run('CHECKLIST_ITEMS.length'),1);
- const writes=[];ctx.capture=async(path,opts)=>{const payload=JSON.parse(opts.body);writes.push({path,payload});if(path.includes('elite_works'))return [{...run('NATIVE_WORKS[0]'),...payload,updated_at:'v'+writes.length}];return [{...run('CHECKLIST_ITEMS[0]'),...payload,updated_at:'r'+writes.length}]};run('eliteRequest=capture');
+ const writes=[];ctx.capture=async(path,opts)=>{const payload=JSON.parse(opts.body);writes.push({path,payload});if(path.includes('elite_works'))return [{...run('NATIVE_WORKS[0]'),...payload,updated_at:'v'+writes.length}];return [{...run('CHECKLIST_ITEMS[0]'),...payload,updated_at:'confirmed-r'+writes.length}]};run('eliteRequest=capture');
  await run(`tcSheetCell('${item}','title','Ensayo corregido')`);assert.equal(run('CHECKLIST_ITEMS[0].title'),'Ensayo corregido');assert(writes[0].path.includes('updated_at=eq.r1'));
  prompts.push('Resistencia');run('tcSheetAddColumn()');await new Promise(r=>setTimeout(r,0));assert(document.querySelector('[data-column-menu^="col_"]'));assert(run('NATIVE_WORKS[0].workspace_layout.sheets.prep.columns.length')===5);
  const col=run('NATIVE_WORKS[0].workspace_layout.sheets.prep.columns.at(-1).id');await ctx.tcSheetCell(item,col,'40 MPa');assert.equal(run('CHECKLIST_ITEMS[0].cell_values')[col],'40 MPa');
@@ -296,7 +296,7 @@ run(`session={access_token:'fixture',user:{id:'A'}};nativeReady=true;NATIVE_WORK
  await ctx.tcSheetCell(item,'notes',inputAfterRefresh.value,inputAfterRefresh);
  assert.equal(document.querySelector('input[aria-label="Notas · Ensayo corregido"]').value,'Conservar mientras no hay conexión');
  assert.equal(run('CHECKLIST_ITEMS[0].notes'),'Dato de otro dispositivo','Do not present the draft as confirmed');
- assert.match(document.getElementById('sheetSaveStatus').textContent,/Sin conexión/);
+ assert.match(document.getElementById('sheetSaveStatus').textContent,/Guardado sin confirmar/);
  await document.getElementById('sheetRetryCell').onclick();
  assert.equal(editCalls,2);
  assert.equal(run('CHECKLIST_ITEMS[0].notes'),'Conservar mientras no hay conexión');
