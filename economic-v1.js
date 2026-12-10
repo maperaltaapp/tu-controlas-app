@@ -522,15 +522,17 @@ function costCard(data,margin,pmi,progressData,scope,selected){
  const costs=selected?.costs??new Map();
  const hasPlan=!!initial;
  // Initial costs follow the saved V0 calendar; projections use the live calendar.
- const actual=new Map();
- for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
+ const raw=Array.isArray(data.ledger)?data.ledger:null;
+ const actual=raw?root.TCExecutionCosts.actualTimeline(raw,date):new Map();
+ if(!raw)for(const e of entries)if(e.kind==='actual'&&e.entry_date<=date)actual.set(e.entry_date,(actual.get(e.entry_date)||0)+Number(e.amount));
  if(data.worksheet?.worksheet_meta.input.actual_mode==='manual'){
   actual.clear();
   const checkpoints=new Map();
   for(const snapshot of [...root.TCCostSheet.history(forecasts,date)].reverse())if(snapshot.worksheet_meta.input.actual_mode==='manual'&&snapshot.worksheet_meta.actual_cost!==null)checkpoints.set(snapshot.as_of,snapshot.worksheet_meta.actual_cost);
   let previous=0;for(const [cut,value] of [...checkpoints].sort((a,b)=>a[0].localeCompare(b[0]))){actual.set(cut,value-previous);previous=value}
  }
- const realAtCut=actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
+ const manual=data.worksheet?.worksheet_meta.input.actual_mode==='manual';
+ const realAtCut=raw&&!manual?root.TCCostSheet.registeredActual(raw,date):actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
  const projection=scope.allowSchedule?costProjection({plan,date,actual:realAtCut,forecast:margin.forecast,worksheet:data.worksheet,entries}):null;
  const end=projection?.end;
  const final=VALID(margin.forecast?.total_cost)?margin.forecast.total_cost:null;
@@ -552,7 +554,7 @@ function costCard(data,margin,pmi,progressData,scope,selected){
  const orderedDates=[...dates].sort();
  const initialPoints=hasPlan?initialCostSeries(rows,costs,selected?.calendar??plan.working_calendar,orderedDates,date):[];
  const points=orderedDates.map((d,i)=>{
-  sum+=actual.get(d)||0;
+  sum=Math.round((sum+(actual.get(d)||0))*100)/100;
   return {date:d,planned:hasPlan?initialPoints[i]:null,
    real:actual.has(d)||d===date&&actual.size?sum:null,forecast:d===end?final:null};
  });
@@ -634,11 +636,12 @@ function indicators(f,margin,pmi){
    metric('Importe contratado',euro(f.contract))+metric('Certificado acumulado',euro(f.certified))+'</div>';
 }
 function renderSummary(body,data){
- const progressData=data,worksheet=root.TCCostSheet.history(data.forecasts,data.date)[0];
+ const progressData=data,worksheet=root.TCCostSheet.history(data.forecasts,data.date)[0],ledger=data.entries.raw;
+ if(ledger)data={...data,entries:root.TCExecutionCosts.activeAt(ledger,data.date),ledger};
  let worksheetActual=undefined;
  if(worksheet){
-  const cut=worksheet.as_of,raw=data.entries.raw||data.entries;
-  const entries=root.TCExecutionCosts.active(raw.filter(e=>e.entry_date<=cut));
+  const cut=worksheet.as_of,raw=ledger||data.entries;
+  const entries=root.TCExecutionCosts.activeAt(raw,cut);
   worksheetActual=worksheet.worksheet_meta.input.actual_mode==='manual'?worksheet.worksheet_meta.actual_cost:root.TCCostSheet.registeredActual(raw,cut);
   const total=worksheet.worksheet_meta.totals.updated;
   const meta={...worksheet.worksheet_meta,actual_cost:worksheetActual,remaining_cost:worksheetActual===null||total===null||total<worksheetActual?null:Math.round((total-worksheetActual)*100)/100,
@@ -649,7 +652,7 @@ function renderSummary(body,data){
   const plan={...atCut,working_calendar:data.plan.working_calendar};
   const baselineDay=referenceDay(plan.baseline_at);
   if(plan.baseline_at&&(!baselineDay||baselineDay>cut)){plan.baseline=[];plan.baseline_at=null;}
-  data={...data,plan,date:cut,entries,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
+  data={...data,plan,date:cut,entries,ledger:raw,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
  }
  const f=finance(data.plan,data.entries,data.date);
  if(worksheetActual!==undefined)applyWorksheetAmounts(f,worksheet.worksheet_meta,worksheetActual);

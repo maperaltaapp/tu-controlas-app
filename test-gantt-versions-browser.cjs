@@ -2282,6 +2282,48 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(oldSaleRoute);
   await page.evaluate(id=>tcOpenEconomy(id),manualWork);
   console.log('PASS planless forecast: same-cut sale edit leaves stored sale and margin intact, includes indirects once, exposes the history price, and never invents a margin for a missing saved sale.');
+  if(process.env.TC_ACCRUAL_CUTOFF_DRAFT==='1'){
+   const cutoffOwner=await page.evaluate(()=>session.user.id);
+   const scoped={work_id:manualWork,user_id:cutoffOwner,activity_id:null};
+   const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra}}});
+   const ledger=[
+    accrual('prior-cutoff-qa','2026-11-10',120.38,{covered:false,covered_by:null}),
+    accrual('first-cutoff-qa','2026-11-10',120.38,{previous_id:'prior-cutoff-qa'}),
+    accrual('second-cutoff-qa','2026-11-12',49.62,{}),
+    {...scoped,id:'invoice-cutoff-qa',kind:'actual',entry_date:'2026-11-20',amount:300},
+    {...scoped,id:'ongoing-cutoff-qa',kind:'actual',entry_date:'2026-11-21',amount:25}
+   ];
+   const ledgerRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+   const sheetRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+   let cut='2026-11-19';
+   await page.route(ledgerRoute,route=>route.fulfill({json:ledger}));
+   await page.route(sheetRoute,route=>route.fulfill({json:[{...scoped,id:'sheet-cutoff-qa',snapshot_type:'worksheet',as_of:cut,created_at:'2026-11-30T12:00Z',worksheet_meta:{
+    sale_total:2000,planning:null,totals:{offer:600,initial:800,updated:1000},actual_cost:null,remaining_cost:null,input:{rows:[{id:'custom:cutoff-qa',activity_id:null,name:'Prueba de cierre',offer:600,initial:800,updated:1000}],actual_mode:'records',manual_actual:null,includes_indirect:{offer:false,initial:false,updated:false}}
+   }}]}));
+   await page.evaluate(()=>{
+    const original=TCExecutionCosts.actualTimeline;
+    window.tcRestoreAccrualTimeline=()=>{TCExecutionCosts.actualTimeline=original;delete window.tcRestoreAccrualTimeline;};
+    TCExecutionCosts.actualTimeline=(rows,cut)=>{const actual=original(rows,cut);window.tcCapturedAccrualTimeline=[...actual];return actual;};
+   });
+   for(const [date,value,events] of [
+    ['2026-11-09','Sin datos',[]],
+    ['2026-11-10','120,38',[['2026-11-10',120.38]]],
+    ['2026-11-19','170,00',[['2026-11-10',120.38],['2026-11-12',49.62]]],
+    ['2026-11-20','300,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130]]],
+    ['2026-11-21','325,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130],['2026-11-21',25]]]
+   ]){
+    cut=date;await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+    await page.locator('#ecForecast>summary').click();
+    const actual=page.locator('#ecForecast dt').filter({hasText:'Coste real acumulado'}).locator('..').locator('dd');
+    await actual.filter({hasText:value}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.tcCapturedAccrualTimeline),events);
+    assert.equal(await page.locator('.ec-cost path[data-series="recorded"]').count()>0,events.length>0);
+   }
+   await page.evaluate(()=>{window.tcRestoreAccrualTimeline();delete window.tcCapturedAccrualTimeline;});
+   await page.unroute(ledgerRoute);await page.unroute(sheetRoute);await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+   console.log('PASS BETA-F10 cut in browser: no false zero, 120.38, 170, 300, 325 and exact +130 at invoice date.');
+  }
+
 
   const beforeLifecycle=await page.evaluate(async id=>{
    const work=(await readAll('elite_works','id=eq.'+id))[0];
