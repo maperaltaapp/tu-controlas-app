@@ -2491,7 +2491,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.unroute(oldSaleRoute);
   await page.evaluate(id=>tcOpenEconomy(id),manualWork);
   console.log('PASS planless forecast: same-cut sale edit leaves stored sale and margin intact, includes indirects once, exposes the history price, and never invents a margin for a missing saved sale.');
-  if(process.env.TC_ACCRUAL_CUTOFF_DRAFT==='1'){
+  if(fs.existsSync(path.join(__dirname,'proposals/beta-f10-corte-factura/candidate.sql'))){
    const cutoffOwner=await page.evaluate(()=>session.user.id);
    const scoped={work_id:manualWork,user_id:cutoffOwner,activity_id:null};
    const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra}}});
