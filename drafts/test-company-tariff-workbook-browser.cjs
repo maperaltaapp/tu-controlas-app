@@ -35,6 +35,12 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   await page.locator('#tariffWorkbookFile').setInputFiles({name:'Contrato QA de maquinaria.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(fs.readFileSync(path.join(__dirname,'company-tariff-workbook-fixture.b64'),'utf8'),'base64')});
   const preview=page.locator('#tariffWorkbookPreview');
   await preview.getByText('Empresa distinta.').waitFor();
+  assert(await page.locator('#tariffWorkbookSheetLabel').isHidden(),'Single-sheet workbook needs no sheet selector');
+  assert(await preview.locator('label.inline').first().evaluate(el=>{
+   const box=el.querySelector('input').getBoundingClientRect(),name=el.querySelector('strong').getBoundingClientRect();
+   return box.width<=20&&box.right<name.left&&Math.abs(box.top-name.top)<9;
+  }),'Checkbox and label fit on one row');
+
   await preview.getByText(/90,00.*Nueva revisión/).waitFor();
   await preview.getByText(/120,00.*Nuevo precio/).waitFor();
   await preview.getByLabel(/No importar/).uncheck();assert.equal(calls.length,0);
