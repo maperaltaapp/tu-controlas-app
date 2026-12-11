@@ -146,7 +146,7 @@ function reportTable(rows,works,workId,company){
 root.TCReportHistory={bounds,historyScope,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
 const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';historyPage=0;pageKey='';reportedWorks.clear();companyLabel='';loadedScope='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
-openFollowup=async function({focusWork=false,keepFilters=false,focusDate=''}={}){
+openFollowup=async function({focusWork=false,keepFilters=false,focusDate='',refreshControls=false}={}){
  if(!session?.access_token||!nativeReady)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,request=++generation;
  mode='followup';workDetailId=null;selectSection('followup');
@@ -166,7 +166,12 @@ openFollowup=async function({focusWork=false,keepFilters=false,focusDate=''}={})
   if(cursor)control?.setSelectionRange(...cursor);
  };
  if(scope.error){DAILY_REPORTS=[];loadedScope=scope.key;liveRender();return}
+ loadedScope=''; // A different request cannot reuse the last loaded data.
  if(existing){
+  if(refreshControls){
+   renderFollowup({pending:true});
+   $(focusDate)?.focus();
+  }
   $('reportResults').innerHTML='';$('reportExportCsv').hidden=true;$('reportPages').hidden=true;
   const stat=$('followError');stat.className='status';stat.textContent='Cargando partes…';
  }else $('content').innerHTML=`<section class="panel">${root.tcJournalNav?.('partes')??''}<p role="status">Cargando partes…</p></section>`;
@@ -199,7 +204,7 @@ root.tcNewDailyReport=function(){
  const work=NATIVE_WORKS.some(row=>row.id===followWork&&!row.archived_at)?followWork:'';
  return editDailyReport(null,work,day);
 };
-renderFollowup=function(){
+renderFollowup=function({pending=false}={}){
  // Repainting results in the same section must not invalidate an open editor.
  if(selectedSection!=='followup')selectSection('followup');
  const companies=companiesInReports(DAILY_REPORTS);
@@ -215,10 +220,10 @@ renderFollowup=function(){
  const current=()=>alive()&&renderedGeneration===generation;
  const reselect=(field,refreshControls=false)=>{
   if(historyScope(followWork,filters).key===loadedScope&&current()){renderFollowup();$(field)?.focus();return;}
-  return openFollowup({keepFilters:!refreshControls,focusDate:field});
+  return openFollowup({keepFilters:true,focusDate:field,refreshControls});
  };
  function draw(){
-  if(!current())return;
+  if(pending||!current())return;
   const words=tcSearchWords(query);
   if(words.length){
    // Normalize each row only once for this work/company/date selection.
@@ -246,10 +251,10 @@ renderFollowup=function(){
  next.onclick=()=>move(1);
  draw();
  $('reportWork').value=followWork;
- $('reportWork').onchange=e=>{const workId=e.target.value;if(workId===followWork)return;followWork=workId;return openFollowup({focusWork:true})};
+ $('reportWork').onchange=e=>{const workId=e.target.value;if(workId===followWork)return;followWork=workId;return openFollowup({focusWork:true,keepFilters:true})};
  $('reportDateKind').value=filters.kind;
  exportButton.onclick=()=>{
-  if(!owner||!current()||!session?.access_token||exportButton.hidden)return;
+  if(!owner||pending||!current()||!session?.access_token||exportButton.hidden)return;
   const url=URL.createObjectURL(new Blob([reportsCsv(shown,works,company)],{type:'text/csv;charset=utf-8'}));
   const link=document.createElement('a');
   link.href=url;link.download='TU-CONTROLAS-partes-'+planningToday()+'.csv';
@@ -259,13 +264,13 @@ renderFollowup=function(){
 
  if($('reportCompany')){
   $('reportCompany').value=filters.company;
-  $('reportCompany').onchange=e=>{if(!alive())return;filters.company=e.target.value;companyLabel=companies.find(([id])=>id===filters.company)?.[1]||'';if(current()){renderFollowup();$('reportCompany')?.focus()}};
+  $('reportCompany').onchange=e=>{if(!alive())return;filters.company=e.target.value;companyLabel=companies.find(([id])=>id===filters.company)?.[1]||'';if(!pending&&current()){renderFollowup();$('reportCompany')?.focus()}};
  }
  search.oninput=e=>{if(alive()){query=e.target.value;draw()}};
  $('reportDateKind').onchange=e=>{if(!alive())return;filters.kind=e.target.value;return reselect('reportDateKind',true)};
  for(const [id,key]of [['reportDay','day'],['reportFrom','from'],['reportTo','to']])if($(id))$(id).onchange=e=>{if(!alive())return;filters[key]=e.target.value;return reselect(id)};
 
- const openRow=event=>{const row=event.target.closest('[data-report-id]');if(!row||!current())return;event.preventDefault();editDailyReport(row.dataset.reportId)};
+ const openRow=event=>{const row=event.target.closest('[data-report-id]');if(!row||pending||!current())return;event.preventDefault();editDailyReport(row.dataset.reportId)};
  results.onclick=openRow;
  results.onkeydown=event=>{if(event.key==='Enter'||event.key===' ')openRow(event)};
 };
