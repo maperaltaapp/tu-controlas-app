@@ -20,6 +20,23 @@ function calculation(input,entries,date){
  if(actual!==null&&amounts.updated!==null&&amounts.updated<actual)throw Error('El plan actualizado no puede ser menor que el coste real acumulado.');
  return {totals:amounts,actual_cost:actual,remaining_cost:actual===null||amounts.updated===null?null:(cents(amounts.updated)-cents(actual))/100,sale_total:sale(entries,date)};
 }
+// This is a variance signal, not a required accounting balance. Use only
+// explicitly priced leaves whose scheduled end falls on or before the cut.
+function cutoffVariance(rows,phases,date,actual){
+ const civil=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+ if(!civil(date))return null;
+ const actualCents=cents(actual);if(actualCents===null)return null;
+ const due=leaves(phases).filter(row=>civil(row.end)&&row.end<=date);
+ const byActivity=new Map();for(const row of rows){if(!row.activity_id)continue;if(byActivity.has(row.activity_id)){byActivity.set(row.activity_id,null);continue;}byActivity.set(row.activity_id,row);}
+ let known=0,priced=0;const accounted=new Set();
+ for(const activity of due){
+  if(accounted.has(activity.id))continue;accounted.add(activity.id);
+  const amount=cents(byActivity.get(activity.id)?.updated);
+  if(amount!==null){known+=amount;priced++;}
+ }
+ if(!priced||known<=actualCents||known>1e12)return null;
+ return {actual:actualCents/100,planned:known/100,shortfall:(known-actualCents)/100,partial:priced<accounted.size};
+}
 // A unit allowance is not consumed by physical progress or by an unvalued report.
 function unitRemaining(a,activity,date,reportGroups,active,execution,terms,past,covered){
  const plan=terms.unitPlan(a,activity);
@@ -210,5 +227,5 @@ function validate(input){
  number(input.manual_actual);for(const k of columns)if(input.includes_indirect?.[k]!==null&&typeof input.includes_indirect?.[k]!=='boolean')throw Error('Revisa el origen de los indirectos.');
  totals(input.rows);return input;
 }
-return {columns,leaves,cents,number,sum,totals,registeredActual,sale,calculation,contractBalances,withContractBalances,history,seed,validate};
+return {columns,leaves,cents,number,sum,totals,registeredActual,sale,calculation,cutoffVariance,contractBalances,withContractBalances,history,seed,validate};
 });
