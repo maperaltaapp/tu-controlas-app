@@ -136,6 +136,17 @@ typeSearch('manguera');assert(node('reportResults').innerHTML.includes('data-rep
 node('reportCompany').onchange({target:{value:''}});
 typeSearch('bomba movil');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
 typeSearch('');assert(node('reportResults').innerHTML.includes('Intermedia'));
+// A failed scope change keeps the filters usable and cannot expose the previous results.
+pending=node('reportWork').onchange({target:{value:'b'}});
+assert.equal(node('reportResults').innerHTML,'');assert.equal(node('reportExportCsv').hidden,true);
+assert.match(node('followError').textContent,/Cargando/);
+rejectRead(Error('Sin red'));await pending;
+assert.match(node('followError').innerHTML,/Sin red/);
+typeSearch('archivada');
+pending=node('reportRetry').onclick();resolveRead(records);await pending;
+assert.equal(node('reportWork').value,'b');assert(node('reportResults').innerHTML.includes('Archivada'));
+assert(!node('reportResults').innerHTML.includes('Intermedia'));
+typeSearch('');
 context.followWork='work-no-longer-available';
 pending=context.openFollowup();resolveRead(records);await pending;assert.equal(node('reportWork').value,'');
 context.followWork='b';pending=context.openFollowup();rejectRead(Error('Sin red'));await pending;

@@ -1304,6 +1304,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   }
   await search.fill('');
   await page.selectOption('#reportWork',daily.work);
+  await page.locator('[data-report-id]').waitFor();
   assert.equal(await page.locator('.tc-report-work').count(),0);
   assert.match(await page.locator('[data-report-id] time').innerText(),/^\d{2}\/\d{2}\/\d{2}$/);
   await page.locator('[data-report-id]').click();
@@ -1311,7 +1312,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
   await page.locator('#closeTask').click();
   await page.selectOption('#reportWork','');
-
+  await page.locator('.tc-report-work').first().waitFor();
 
   await page.selectOption('#reportCompany','');
   await page.setViewportSize({width:1366,height:900});
@@ -4355,9 +4356,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.deepEqual(reportRequests.at(-1),['eq.'+scopedHistory.archive,'*']);
    assert(await workChoice.evaluate(el=>document.activeElement===el),'Control regains focus once results load');
    await workChoice.selectOption('');
-   await workChoice.waitFor();
+   await rows.filter({hasText:'Parte histórico archivado QA'}).waitFor();
+   await historicalPage.waitForFunction(()=>document.querySelectorAll('[data-report-id]').length>3);
    assert.deepEqual(reportRequests.at(-1),[null,'*']);
-   assert(await rows.count()>3);
    console.log('PASS history requests selected work only, preserves archive choices, then clears scope on all works.');
 
    let releaseDate;
@@ -4380,6 +4381,45 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await historicalPage.locator('#reportExportCsv').isVisible());
    await historicalPage.unroute(slowDate);
    console.log('PASS scoped date history hides stale results and keeps the filters and search cursor alive during the request.');
+   // Fail an actual work change, keep filtering, then retry the exact selected scope.
+   const failedWork=url=>reportHistoryRoute(url)&&url.searchParams.get('work_id')==='eq.'+scopedHistory.archive;
+   await historicalPage.route(failedWork,route=>route.fulfill({status:503,json:{message:'Interrupción QA'}}));
+   try{
+    await workChoice.selectOption(scopedHistory.archive);
+    await info.getByRole('button',{name:'Reintentar'}).waitFor();
+    assert.equal(await workChoice.inputValue(),scopedHistory.archive);
+    assert.equal(await reportDay.inputValue(),'2021-06-11');
+    assert.equal(await search.inputValue(),'histórico archivado');
+    assert.equal(await rows.count(),0);
+    assert(await historicalPage.locator('#reportExportCsv').isHidden());
+    await search.fill('sin coincidencia');
+   }finally{await historicalPage.unroute(failedWork)}
+   await info.getByRole('button',{name:'Reintentar'}).click();
+   await info.filter({hasText:'0 partes'}).waitFor();
+   assert.equal(await search.inputValue(),'sin coincidencia');
+   await search.fill('histórico archivado');
+   await rows.filter({hasText:'Parte histórico archivado QA'}).waitFor();
+   assert.equal(await rows.count(),1);
+   assert.equal(await workChoice.inputValue(),scopedHistory.archive);
+
+   // On a failed date-mode change, the new mode still shows its own date controls.
+   const failedRange=url=>reportHistoryRoute(url)&&!url.searchParams.has('report_date')&&url.searchParams.get('work_id')==='eq.'+scopedHistory.archive;
+   await historicalPage.route(failedRange,route=>route.fulfill({status:503,json:{message:'Interrupción intervalo QA'}}));
+   const dateKind=historicalPage.locator('#reportDateKind');
+   try{
+    await dateKind.selectOption('range');
+    await info.getByRole('button',{name:'Reintentar'}).waitFor();
+    assert.equal(await dateKind.inputValue(),'range');
+    assert(await historicalPage.locator('#reportFrom').isVisible());
+    assert(await historicalPage.locator('#reportTo').isVisible());
+    assert.equal(await rows.count(),0);
+    assert(await historicalPage.locator('#reportExportCsv').isHidden());
+    await dateKind.selectOption('day');
+    await rows.filter({hasText:'Parte histórico archivado QA'}).waitFor();
+    assert.equal(await reportDay.inputValue(),'2021-06-11');
+   }finally{await historicalPage.unroute(failedRange)}
+   console.log('PASS history recovers from work and date-mode errors without losing filters or exporting stale rows.');
+
 
 
 
