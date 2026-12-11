@@ -569,7 +569,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   console.log('PASS directory search 852 fictitious companies: '+JSON.stringify({before:directoryQA.baseline,after:directoryQA.measured}));
   await company.click();
   await page.getByRole('button',{name:'Tarifario',exact:true}).click();
-  await page.locator('#catalogNew').click();
+  await page.locator('#catalogConcept').click();
   await page.fill('#catalogName','Bomba estacionaria QA');
   await page.selectOption('#catalogKind','machine');
   await page.selectOption('#catalogUnit','h');
