@@ -690,6 +690,24 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
  let generation=0,displayed=null;
  const live=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&sessionEpoch===epoch&&select.isConnected;
  const isNew=()=>!!select.value&&(select.value!==originalCompany||changed());
+ // Rates are displayed for reference, never entered in the assignment.
+ const form=select.closest('form'),quantity=form?.querySelector('#controlQuantity');
+ if(quantity&&typeof root.tcCompanyRateAt==='function'){
+  const output=document.createElement('p');output.className='small';output.dataset.assignmentTariff='';output.hidden=true;
+  quantity.closest('label').after(output);
+  const fmt=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
+  const refreshRate=()=>{
+   if(!live())return;
+   const source=resource(),company=CONTRACTORS.find(c=>c.id===select.value&&c.user_id===owner&&!c.archived_at);
+   const item=company?.catalog?.find(i=>i.id===source?.concept&&i.active),rate=item&&root.tcCompanyRateAt(item,source?.from||planningToday());
+   output.hidden=!rate;
+   if(!rate){output.textContent='';return;}
+   const sum=quantity.valueAsNumber*rate.price;
+   output.textContent=fmt.format(rate.price)+' / '+item.unit+(Number.isFinite(sum)&&sum>=0&&sum<=1e10?' · Estimado: '+fmt.format(Math.round((sum+Number.EPSILON)*100)/100):'');
+  };
+  for(const field of new Set([select,...related,quantity]))if(field){field.addEventListener('change',refreshRate);field.addEventListener('input',refreshRate);}
+  refreshRate();
+ }
  async function refresh(){
   const request=++generation,company=select.value,assignment=target();
   if(!live())return;

@@ -73,6 +73,13 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   assert.deepEqual(facts.ledger,[]);
   await page.evaluate(async id=>{closeTaskDialog();await tcOpenEconomy(id,'entry');},fixture.works[0]);
   await page.getByRole('button',{name:'Empresas asignadas',...criteria}).click();
+  await page.getByRole('button',{name:'Asignar empresa',exact:false}).click();
+  await page.locator('#controlProvider').selectOption(fixture.company);
+  await page.locator('#controlConcept').selectOption(concepts.jornal);
+  await page.locator('#controlQuantity').fill('3');
+  await page.locator('[data-assignment-tariff]').filter({hasText:'270,00'}).waitFor();
+  await page.locator('#closeTask').click();
+
   await page.getByRole('button',{name:'Historial de precios',...criteria}).first().click();
   assert.equal(await page.locator('#tcTermsForm').count(),0);
   assert.deepEqual(errors,[]);
