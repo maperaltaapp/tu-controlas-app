@@ -709,7 +709,7 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
      const work=row.workName||NATIVE_WORKS.find(item=>item.id===row.work_id)?.name||'Otra obra';
      return `<li>${esc([work,row.activity_name].filter(Boolean).join(' · '))} <div>${overlapDatesHTML(row)}</div></li>`;
     }).join('')}</ul><p class="small">El mismo recurso coincide en estas fechas. Confirma la disponibilidad con la empresa.</p>`:'';
-    panel.innerHTML=`${incidents}${availability}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;
+    panel.innerHTML=`${incidents}${availability}`;
    }
    displayed=review.fingerprint;panel.hidden=false;
    return review;

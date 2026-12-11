@@ -142,12 +142,13 @@ function historicLink(report,group,prior,assignments){
  return false;
 }
 function savedJornalEstimate(report,group){
- if(group.unit!=='jornal'||!Array.isArray(report.jornal_estimates))return null;
+ if(!Array.isArray(report.jornal_estimates))return null;
  const matches=report.jornal_estimates.filter(row=>same(row?.activity_key,group.key));
  if(matches.length!==1)return null;
  const item=matches[0];
+ if(item.basis==='tarifario de empresa'?item.unit!==group.unit:group.unit!=='jornal')return null;
  if(item.basis==='pendiente'&&item.quantity===group.quantity&&item.price===null&&item.amount===null&&Array.isArray(item.choices)&&item.choices.length&&item.choices.every(c=>Number.isFinite(c?.price)&&c.price>=0&&c.price<=1e10&&typeof c.work_id==='string'&&validPostingDay(c.date)))return item;
- if(item.quantity!==group.quantity||typeof item.amount!=='number'||typeof item.price!=='number'||!['manual','tarifa vigente','valoración anterior'].includes(item.basis))return null;
+ if(item.quantity!==group.quantity||typeof item.amount!=='number'||typeof item.price!=='number'||!['manual','tarifa vigente','valoración anterior','tarifario de empresa'].includes(item.basis))return null;
  try{return amount(item.quantity,item.price)===item.amount?item:null;}catch{return null;}
 }
 function valuationRows(reports,assignments,raw){
@@ -228,8 +229,8 @@ async function open(workId,{guard=()=>true,onSaved=()=>{},reportId=null}={}){
  const estimateView=(r,i)=>{
   const item=estimateFor(r);if(!item)return '';
   const pending=item.basis==='pendiente';
-  return (pending?`<p class="small" data-jornal-choose>Precio por elegir</p>`:`<p class="small" data-jornal-total>Coste estimado: <strong>${eur(item.amount)}</strong> · ${rateEuro(item.price)} / jornal</p>`)
-   +(work.archived_at?'':`<button class="light" type="button" data-jornal-edit="${i}">${pending?'Elegir precio':'Editar precio estimado'}</button>`);
+  return (pending?`<p class="small" data-jornal-choose>Precio por elegir</p>`:`<p class="small" data-jornal-total>Coste estimado: <strong>${eur(item.amount)}</strong> · ${rateEuro(item.price)} / ${esc(r.group.unit)}</p>`)
+   +(work.archived_at||item.basis==='tarifario de empresa'?'':`<button class="light" type="button" data-jornal-edit="${i}">${pending?'Elegir precio':'Editar precio estimado'}</button>`);
  };
  host.innerHTML=''+rows.map((r,i)=>`<section class="tc-report-cost-row"><h3>${esc(workDateLabel(r.report.report_date))} · ${esc(r.group.name)}</h3><p>${esc(r.group.company)} · ${esc(r.group.concept)}</p>${r.group.quantity!=null?`<p class="small">${num(r.group.quantity)} ${esc(r.group.unit)} reales</p>`:''}${estimateView(r,i)}${r.prior&&!r.prior.valuation.input.void&&!r.orphan&&!r.historicalLink&&((r.prior.valuation.snapshot.mode==='fixed'?Date.parse(r.report.updated_at)!==Date.parse(r.prior.valuation.input.expected_report):r.group.quantity!==Number(r.prior.valuation.snapshot.quantity))||!r.options.some(o=>!o.error&&o.assignment.id===r.prior.valuation.input.assignment_id&&o.term?.id===r.prior.valuation.input.terms_id))?'<p class="status err">El parte o la tarifa cambió. Revisa su valoración.</p>':''}${r.prior?`<p class="small">Última valoración: ${eur(Number(r.prior.amount))}${r.prior.valuation.input.void?' · Anulada':r.prior.valuation.input.covered?' · Ya incluida en costes registrados':' · Coste incurrido estimado'}</p>`:''}${work.archived_at?'':`<button class="light" type="button" data-cost-value="${i}" ${r.options.some(o=>!o.error)?'':'disabled'}>${r.prior?'Revisar valoración':'Valorar'}</button>${r.prior&&!r.prior.valuation.input.void?`<button class="light" type="button" data-cost-void="${i}">Anular valoración</button>`:''}`}<p class="small">${esc(r.orphan?'El recurso cambió en el parte. Anula su valoración anterior antes de añadir el nuevo.':r.options.length?r.options.filter(o=>o.error).map(o=>o.error).join(' · '):r.historicalLink?'Asignación vinculada al Gantt · Valoración histórica conservada.':'Asigna este recurso a la obra y registra su tarifa para valorarlo.')}</p></section>`).join('');if(!rows.length)host.innerHTML+='<p>No hay recursos con cantidades para valorar.</p>';
  host.querySelectorAll('[data-cost-value]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.costValue],false));host.querySelectorAll('[data-cost-void]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.costVoid],true));
@@ -241,8 +242,8 @@ async function open(workId,{guard=()=>true,onSaved=()=>{},reportId=null}={}){
   const selection=options.length?`<label>Precios registrados<select id="jornalKnownPrice"><option value="">Elige un precio</option>${options.map((entry,i)=>{
    const origin=NATIVE_WORKS.find(w=>w.user_id===owner&&w.id===entry.work_id);
    return `<option value="${i}">${esc(rateEuro(entry.price))} / jornal · ${esc(origin?.name||'Otra obra')} · ${esc(workDateLabel(entry.date))} · ${esc(entry.source)}</option>`;
-  }).join('')}<option value="manual">Otro precio</option></select></label>`:'';
-  const form=dialogForm(`<form id="jornalPriceForm"><div class="top"><h2>${waiting?'Elegir precio estimado':'Editar precio estimado'}</h2><button id="closeTask" type="button" class="light">Volver</button></div><p>${esc(row.group.company)} · ${esc(row.group.concept)} · ${esc(workDateLabel(row.report.report_date))}</p>${selection}<label>Precio por jornal (€)<input id="jornalUnitPrice" inputmode="decimal" type="number" min="0" max="10000000000" step="0.0001" required value="${item.price??''}"></label><p id="jornalPreview" role="status"></p><button id="jornalPriceSave" class="dark" type="submit">Guardar precio de este parte</button><p id="jornalPriceError" class="status err" role="status"></p></form>`);
+  }).join('')}</select></label>`:'';
+  const form=dialogForm(`<form id="jornalPriceForm"><div class="top"><h2>${waiting?'Elegir precio estimado':'Editar precio estimado'}</h2><button id="closeTask" type="button" class="light">Volver</button></div><p>${esc(row.group.company)} · ${esc(row.group.concept)} · ${esc(workDateLabel(row.report.report_date))}</p>${selection}<label>Precio por jornal (€)<input id="jornalUnitPrice" readonly inputmode="decimal" type="number" min="0" max="10000000000" step="0.0001" required value="${item.price??''}"></label><p id="jornalPreview" role="status"></p><button id="jornalPriceSave" class="dark" type="submit">Guardar precio de este parte</button><p id="jornalPriceError" class="status err" role="status"></p></form>`);
   const field=id=>form.querySelector('#'+id),input=field('jornalUnitPrice'),save=field('jornalPriceSave'),err=field('jornalPriceError');
   const current=()=>form.isConnected&&form===document.getElementById('taskDialog')&&owner===session?.user?.id&&epoch===sessionEpoch&&guard();
   let busy=false,pending=null;

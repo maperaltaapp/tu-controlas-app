@@ -189,11 +189,37 @@ function resourceOptions(row,date=draft.report_date){
  return options.sort((a,b)=>(preferred.get(b.id)||0)-(preferred.get(a.id)||0)||a.name.localeCompare(b.name,'es'));
 }
 const usesCompanyResources=(row,date)=>!!row.concept_id||resourceOptions(row,date).length>0;
+const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
+function displayResourceRate(row,item,date,storedReport){
+ if(!item||!row.contractor_id)return null;
+ const match=storedReport?.jornal_estimates?.find(e=>Array.isArray(e.activity_key)&&e.activity_key[1]===(row.activity_id||row.activity_name)&&e.activity_key[2]===row.contractor_id&&e.activity_key[3]===item.id);
+ if(match&&Number.isFinite(match.price))return {price:match.price,amount:match.amount};
+ if(storedReport)return null; // Never show a later price as an already-saved estimate.
+ const company=CONTRACTORS.find(c=>c.id===row.contractor_id&&c.user_id===session?.user?.id&&!c.archived_at);
+ const live=company?.catalog?.find(i=>i.id===item.id&&i.active&&i.unit===item.unit);
+ return live?root.tcCompanyRateAt?.(live,date):null;
+}
+function rateNote(row,item,date,storedReport,control,shortcut=false){
+ const rate=displayResourceRate(row,item,date,storedReport);
+ if(!rate)return shortcut&&!storedReport?`<button class="light" type="button" data-part-tariff="${control}">Añadir en Tarifario</button>`:'';
+ return `<p class="small" data-part-rate="${esc(control)}" data-rate-price="${rate.price}" data-rate-unit="${esc(item.unit)}">${esc(money.format(rate.price)+' / '+item.unit)}${Number.isFinite(rate.amount)?' · Estimado: '+esc(money.format(rate.amount)):''}</p>`;
+}
+function bindRateNotes(form){
+ for(const note of form.querySelectorAll('[data-part-rate]')){
+  const field=[...form.querySelectorAll('input')].find(input=>input.id===note.dataset.partRate||(input.dataset.rateField&&input.dataset.rateField===note.dataset.partRate));
+  if(!field)continue;
+  const price=Number(note.dataset.ratePrice),unit=note.dataset.rateUnit;
+  const update=()=>{const quantity=field.valueAsNumber,amount=quantity*price;note.textContent=money.format(price)+' / '+unit+
+   (Number.isFinite(amount)&&quantity>=0&&amount<=1e10?' · Estimado: '+money.format(Math.round((amount+Number.EPSILON)*100)/100):'');};
+  if(!note.textContent.includes('Estimado:'))update();
+  field.addEventListener('input',update);
+ }
+}
 function resourceField(row,index,locked){
  const options=resourceOptions(row),selected=options.find(item=>item.id===row.concept_id);
  if(locked)return selected?`<p class="small">${esc(selected.name)}${row.actual_quantity!=null?' · '+esc(row.actual_quantity)+' '+esc(selected.unit):''}</p>`:'';
  if(!options.length)return '';
- return `<label>Recurso utilizado<select id="daConcept${index}"><option value="">Sin recurso indicado</option>${options.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>${selected?`<label>Cantidad ejecutada (${esc(selected.unit)})<input id="daQuantity${index}" type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}"></label>`:''}`;
+ return `<label>Recurso utilizado<select id="daConcept${index}"><option value="">Sin recurso indicado</option>${options.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>${selected?`<label>Cantidad ejecutada (${esc(selected.unit)})<input id="daQuantity${index}" type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}"></label>${rateNote(row,selected,draft.report_date,original,'daQuantity'+index,!original)}`:''}`;
 }
 function collect(){
  draft.activities=draft.activities.map((a,i)=>{
@@ -371,10 +397,11 @@ function openDailyBatch(){
     const resourceField=!locked&&resources.length?`<label>Recurso utilizado<select ${field('concept_id')}><option value="">Sin recurso indicado</option>${resources.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>`:'';
 
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
-    return `<fieldset ${locked?'disabled':''}><legend>${esc(name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend>${description}<div class="form-pair"><label>Avance acumulado (%)<input type="number" ${Number.isFinite(previousReports.get(entries.get(date).id)?.activities?.find(old=>sameActivity(old,row))?.progress_pct)?'required':''} min="0" max="100" step="0.01" value="${row.progress_pct??''}" ${field('progress_pct')}></label>${!usesCompanyResources(row,date)?`<label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label>`:''}</div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" ${field('actual_quantity')}></label>`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label>${toggle}</fieldset>`;
+    return `<fieldset ${locked?'disabled':''}><legend>${esc(name)}${company?' · '+esc(company):''}${used?' · '+esc(used.name):''}</legend>${description}<div class="form-pair"><label>Avance acumulado (%)<input type="number" ${Number.isFinite(previousReports.get(entries.get(date).id)?.activities?.find(old=>sameActivity(old,row))?.progress_pct)?'required':''} min="0" max="100" step="0.01" value="${row.progress_pct??''}" ${field('progress_pct')}></label>${!usesCompanyResources(row,date)?`<label>Operarios<input type="number" required min="0" max="500" step="1" value="${row.workers}" ${field('workers')}></label>`:''}</div>${companyField}${resourceField}${used?`<label>Cantidad ejecutada (${esc(used.unit)})<input type="number" min="0" max="999999999.999" step="0.001" value="${esc(row.actual_quantity??'')}" data-rate-field="${esc(date+':'+index)}" ${field('actual_quantity')}></label>${rateNote(row,used,date,previousReports.get(entries.get(date).id),date+':'+index)}`:''}<label>Observaciones<textarea maxlength="10000" ${field('observations')}>${esc(row.observations)}</textarea></label>${toggle}</fieldset>`;
    }).join('');
    return `<details class="tc-daily-batch-day" data-batch-editor-date="${date}" open><summary>${esc(label(date))}</summary>${fields}${editing?'':`<button type="button" class="light" data-batch-add-manual="${date}" ${rows.length>=100?'disabled':''}>Añadir trabajo puntual</button>`}</details>`;
   }).join('');
+  bindRateNotes(editors);
   save.disabled=!availabilityReady||selected.size<2;
   refreshLinks();
  }
@@ -521,7 +548,7 @@ renderFollowEditor=function(){
   <label>Actividad del Gantt<select id="dailyActivity"><option value="">Seleccionar</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label>
   ${replaceable.length?`<label>Acción<select id="dailyActivityAction"><option value="add">Añadir al parte</option>${replaceable.map(({entry,index})=>`<option value="${index}">Sustituir ${esc(entry.activity_name||'trabajo manual')}</option>`).join('')}</select></label>`:''}
   <button id="dailyAdd" type="button" class="light" disabled>Añadir actividad</button></details>`:'';
- const journalRows=Array.isArray(original?.jornal_estimates)?original.jornal_estimates:[];
+ const journalRows=Array.isArray(original?.jornal_estimates)?original.jornal_estimates.filter(row=>row.basis!=='tarifario de empresa'):[];
  const journalPending=journalRows.some(row=>row.basis==='pendiente');
  const journalButton=journalRows.length?`<button id="dailyJornalPrices" type="button" class="light">${journalPending?'Elegir precio de jornales':'Coste estimado de jornales'}</button>`:'';
  const dialog=dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" aria-label="Cerrar" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div>
@@ -535,6 +562,16 @@ renderFollowEditor=function(){
  if(journalButton)dialog.querySelector('#dailyForm')?.insertAdjacentHTML('beforeend',journalButton);
  const form=$('dailyForm'),owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,token=request;
  const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&$('dailyForm')===form;
+ bindRateNotes(form);
+ for(const button of form.querySelectorAll('[data-part-tariff]'))button.onclick=()=>{
+  if(!current()||busy)return;
+  collect();
+  const context=draft,row=draft.activities[Number(button.dataset.partTariff.replace('daQuantity',''))];
+  if(!row?.concept_id||!row.contractor_id)return;
+  root.tcOpenGenericPrice?.(row.contractor_id,row.concept_id,{onBack:()=>{
+   if(session?.user?.id===owner&&sessionEpoch===epoch&&nav===navigation&&token===request&&draft===context&&!busy)renderFollowEditor();
+  }});
+ };
  if($('dailyJornalPrices'))$('dailyJornalPrices').onclick=()=>{
   if(!current()||busy||!original?.id)return;
   collect();

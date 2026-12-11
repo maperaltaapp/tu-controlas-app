@@ -805,10 +805,10 @@ async function openWorkCompanies(view){
    return {title:row.concept_name||row.activity_name||'Asignación general a obra',details:[row.concept_name?row.activity_name:'',quantity,period].filter(Boolean).join(' · ')};
   };
   const label=row=>{const item=summary(row);return `<b>${escape(item.title)}</b>${item.details?`<span class="small">${escape(item.details)}</span>`:''}`};
-  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>`<div class="ec-assignment-actions">${work.archived_at?`<p>${label(row)}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${label(row)}</button>`}<button type="button" class="light" data-ec-terms="${escape(row.id)}">Contrato y tarifas</button></div>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
+  list.innerHTML=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(group=>`<section class="ec-company-group"><h3>${escape(group.name)}</h3><div class="tc-catalog-list">${group.rows.map(row=>`<div class="ec-assignment-actions">${work.archived_at?`<p>${label(row)}</p>`:`<button type="button" class="light" data-ec-assignment="${escape(row.id)}">${label(row)}</button>`}<button type="button" class="light" data-ec-terms="${escape(row.id)}">Historial de precios</button></div>`).join('')}</div></section>`).join('')||'<p class="small">Sin empresas asignadas.</p>';
   if(history.length){
    const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'});
-   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape([summary(row).title,summary(row).details].filter(Boolean).join(' · '))} · ${date.format(new Date(row.unlinked_at))} <button type="button" class="light" data-ec-terms="${escape(row.id)}">Contrato y tarifas</button></li>`).join('')}</ul></details>`);
+   list.insertAdjacentHTML('beforeend',`<details><summary>Asignaciones retiradas (${history.length})</summary><ul>${history.map(row=>`<li>${escape(row.name)} · ${escape([summary(row).title,summary(row).details].filter(Boolean).join(' · '))} · ${date.format(new Date(row.unlinked_at))} <button type="button" class="light" data-ec-terms="${escape(row.id)}">Historial de precios</button></li>`).join('')}</ul></details>`);
   }
   list.querySelectorAll('[data-ec-assignment]').forEach(button=>button.onclick=()=>edit(button.dataset.ecAssignment));
   const termsStatus=document.createElement('p');
@@ -822,19 +822,16 @@ async function openWorkCompanies(view){
    const id=button.dataset.ecTerms,workId=view.id,owner=view.owner;
    try{
     const query='work_id=eq.'+encodeURIComponent(workId)+'&id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner);
-    const [fresh,context]=await Promise.all([
-     readAll('elite_work_contractors',query),
-     eliteRequest('/rest/v1/rpc/tc_cost_sheet_context',{method:'POST',body:JSON.stringify({target_work:workId})}).catch(()=>null)
-    ]);
+    const fresh=await readAll('elite_work_contractors',query);
     if(!current())return;
     if(fresh.length!==1||fresh[0].id!==id||fresh[0].work_id!==workId||fresh[0].user_id!==owner){
      termsStatus.textContent='La asignación ya no está disponible. Volvé a abrir Empresas asignadas.';
      return;
     }
     // A row retired in the meantime must open as history, never as an editable rate.
-    root.TCCompanyTerms.open(fresh[0],{guard:()=>validView(view),onBack:reopen,splitReady:typeof context?.contracts==='string'});
+    root.TCCompanyTerms.open(fresh[0],{guard:()=>validView(view),onBack:reopen,readOnly:true,splitReady:true});
    }catch{
-    if(current())termsStatus.textContent='No se pudieron cargar las condiciones vigentes. Volvé a tocar Contrato y tarifas.';
+    if(current())termsStatus.textContent='No se pudieron cargar las condiciones vigentes. Volvé a abrir el historial.';
    }finally{
     openingTerms=false;if(current())buttons.forEach(b=>b.disabled=false);
    }

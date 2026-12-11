@@ -12,9 +12,9 @@ async function checkFixedContract(reconciled){
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'chromium',args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
   const page=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
   const errors=[];page.on('pageerror',e=>errors.push(String(e)));
-  await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(work=>tcOpenEconomy(work,'entry'),WORK);
+  await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>{const open=TCCompanyTerms.open;TCCompanyTerms.open=(row,options)=>open(row,{...options,readOnly:false});});await page.evaluate(work=>tcOpenEconomy(work,'entry'),WORK);
   await page.locator('#ecCompanies').click();
-  await page.locator('#ecCompanyList section').filter({hasText:'Contrata reparto QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Contrata reparto QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
   await page.selectOption('#tcTermsMode','fixed');await page.locator('#tcAllocationPanel summary').click();
   assert.equal(await page.locator('#tcTermsUnitLabel').isVisible(),false,'A fixed contract has no unit selector');
   await page.fill('#tcTermsPrice',String(contractTotal));const inputs=page.locator('[data-tc-allocation]');
