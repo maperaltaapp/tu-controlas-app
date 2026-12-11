@@ -216,7 +216,7 @@ root.tcOpenCompanyCatalog=function(id){
     const last=rows.find(x=>x.price===r.price)?.lastUse;
     return `<small>${esc(workDateLabel(r.valid_from))} · ${esc(money.format(r.price)+'/'+item.unit)}${last?' · Último uso: '+esc(workDateLabel(last.date))+' · '+esc(last.workName):''}</small>`;
    }).join('');
-   return `<li><div class="tc-tariff-price"><strong>${esc(item.name)}</strong><span>${liveRate?esc(money.format(liveRate.price)+'/'+item.unit):'Sin precio general'}</span></div>${usage}${previous}<button class="light" type="button" data-generic-price="${esc(item.id)}">${liveRate?'Actualizar precio':'Añadir precio'}</button> <button class="light" type="button" data-catalog-item="${esc(item.id)}">Editar concepto</button></li>`;
+   return `<li><div class="tc-tariff-price"><strong>${esc(item.name)}</strong><span>${liveRate?esc(money.format(liveRate.price)+'/'+item.unit):'Sin precio general'}</span></div>${usage}${previous}<button class="light" type="button" data-generic-price="${esc(item.id)}">${liveRate?'Actualizar precio':'Añadir precio'}</button> <button class="light" type="button" data-catalog-item="${esc(item.id)}" aria-label="Editar concepto: ${esc(item.name)}">Editar concepto</button></li>`;
   }).join('')+historical.filter(r=>!active.some(i=>i.id===r.concept&&(i.rates||[]).some(rate=>rate.price===r.price))).map(r=>`<li><div class="tc-tariff-price"><strong>${esc(r.resource)}</strong><span>${esc(money.format(r.price)+'/'+r.unit)}</span></div>${r.conditions.map(t=>`<small>${esc(t.work)} · Vigente desde ${esc(workDateLabel(t.date))} · Histórico</small>`).join('')}${r.lastUse?`<small>Último uso: ${esc(workDateLabel(r.lastUse.date))} · ${esc(r.lastUse.workName)}</small>`:''}</li>`).join('');
   control('catalogUnpriced').innerHTML='';
   bind();
