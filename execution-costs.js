@@ -95,6 +95,40 @@ function assignmentActiveOn(assignment,date){
  return Number.isFinite(retired.getTime())&&date<=workDayFormat.format(retired);
 }
 function preview(report,group,assignments){return assignments.filter(a=>a.work_id===report.work_id&&a.contractor_id===group.key[2]&&a.concept_id===group.key[3]&&assignmentActiveOn(a,report.report_date)&&(!a.activity_id||a.activity_id===(group.key[0]==='g'?group.key[1]:null))).map(a=>{const term=rateFor(a.economic_terms,report.report_date);let error='',total=null;if(!term)error='Sin tarifa vigente';else if(term.mode==='fixed'){const basis=fixedBasis(term,group.key);return {assignment:a,term,basis,total:null,error:basis===null?'Partida sin importe asignado.':''}}else if(group.quantity===null)error='Falta cantidad real en el parte';else if(term.unit!==group.unit)error='La unidad del parte no coincide con la tarifa';else try{total=amount(group.quantity,term.price)}catch(e){error=e.message}return {assignment:a,term,total,error}})}
+// An estimate never becomes a ledger entry; only a human-approved valuation does.
+function jornalEstimate(report,group,assignments,valuations,{saved=null,override=null}={}){
+ if(!report?.user_id||!report.work_id||!validPostingDay(report.report_date)||group?.unit!=='jornal'||typeof group.quantity!=='number'||group.quantity<0||!group.key?.[2]||!group.key?.[3])return null;
+ const matches=(a,b)=>a?.report_id===b.id&&a?.work_id===b.work_id&&a?.user_id===b.user_id&&same(a.activity_key,group.key);
+ let rate=null,source=null,sourceId=null;
+ if(override!==null){rate=override;source='manual';}
+ else if(saved&&matches(saved,report)){rate=saved.price;source=saved.source;sourceId=saved.sourceId;}
+ else{
+  // Require a genuine earlier valuation of the same company's same resource
+  // on this work. Do not copy isolated overrides or estimates to later parts.
+  const history=latest(valuations.filter(row=>row.user_id===report.user_id&&row.work_id===report.work_id&&validPostingDay(row.entry_date)&&row.entry_date<report.report_date))
+   .filter(row=>{
+    const v=row.valuation,identity=v?.input?.activity_key;
+    return identity?.[2]===group.key[2]&&identity?.[3]===group.key[3]&&v.input.void===false&&v.snapshot?.unit==='jornal'&&(v.snapshot.mode??'unit')==='unit'
+      &&typeof v.snapshot.price==='number'&&v.snapshot.price>=0&&v.snapshot.price<=1e10;
+   });
+  if(!history.length)return null;
+  const eligible=assignments.filter(a=>a.user_id===report.user_id&&a.work_id===report.work_id&&a.contractor_id===group.key[2]&&a.concept_id===group.key[3]
+   &&assignmentActiveOn(a,report.report_date)&&(!a.activity_id||group.key[0]==='g'&&a.activity_id===group.key[1]));
+  const scoped=eligible.filter(a=>a.activity_id);
+  const candidates=(scoped.length?scoped:eligible).map(a=>rateFor(a.economic_terms,report.report_date)).filter(Boolean);
+  if(candidates.some(x=>x.mode!=='unit'||x.unit!=='jornal'||typeof x.price!=='number'||!Number.isFinite(x.price)||x.price!==candidates[0].price))return null;
+  if(candidates.length){rate=candidates[0].price;source='tarifa vigente';sourceId=candidates[0].id;}
+  else{
+   const newest=history.reduce((date,row)=>row.entry_date>date?row.entry_date:date,'');
+   const recent=history.filter(row=>row.entry_date===newest);
+   if(recent.some(row=>row.valuation.snapshot.price!==recent[0].valuation.snapshot.price))return null;
+   rate=recent[0].valuation.snapshot.price;source='valoración anterior';sourceId=recent[0].id;
+  }
+ }
+ if(typeof rate!=='number'||!Number.isFinite(rate)||rate<0||rate>1e10||!['manual','tarifa vigente','valoración anterior'].includes(source))return null;
+ try{return {user_id:report.user_id,work_id:report.work_id,report_id:report.id,activity_key:[...group.key],quantity:group.quantity,price:rate,amount:amount(group.quantity,rate),source,sourceId};}
+ catch{return null;}
+}
 function historicLink(report,group,prior,assignments){
  const {input,snapshot}=prior?.valuation||{};
  if(group.key[0]!=='m'||!input||input.void||!snapshot)return false;
@@ -106,6 +140,14 @@ function historicLink(report,group,prior,assignments){
  if(term.mode==='unit')return group.quantity===Number(snapshot.quantity)&&group.unit===term.unit&&term.unit===snapshot.unit;
  if(term.mode==='fixed')return !Object.hasOwn(term,'activity_allocations')&&Number.isFinite(Date.parse(input.expected_report))&&Date.parse(report.updated_at)===Date.parse(input.expected_report);
  return false;
+}
+function savedJornalEstimate(report,group){
+ if(group.unit!=='jornal'||!Array.isArray(report.jornal_estimates))return null;
+ const matches=report.jornal_estimates.filter(row=>same(row?.activity_key,group.key));
+ if(matches.length!==1)return null;
+ const item=matches[0];
+ if(item.quantity!==group.quantity||typeof item.amount!=='number'||typeof item.price!=='number'||!['manual','tarifa vigente','valoración anterior'].includes(item.basis))return null;
+ try{return amount(item.quantity,item.price)===item.amount?item:null;}catch{return null;}
 }
 function valuationRows(reports,assignments,raw){
  const byResource=new Map(),byReport=new Map();
@@ -138,10 +180,15 @@ function valuationRows(reports,assignments,raw){
  }
  return rows;
 }
-async function valuationSources(work,owner,read,current){
+async function valuationSources(work,owner,read,current,{estimates=false}={}){
  const scope='work_id=eq.'+encodeURIComponent(work), columns='id,user_id,work_id,report_date,updated_at,activities';
+ const reportRead=async filter=>{
+  if(estimates)try{return await read('elite_daily_reports',scope+filter,columns+',jornal_estimates');}
+  catch(error){if(!['42703','PGRST204'].includes(error?.code)||!current())throw error;estimates=false;}
+  return read('elite_daily_reports',scope+filter,columns);
+ };
  const [reports,assignments,raw]=await Promise.all([
-  read('elite_daily_reports',scope+'&activities=neq.[]&order=report_date.desc,id.asc',columns),
+  reportRead('&activities=neq.[]&order=report_date.desc,id.asc'),
   read('elite_work_contractors',scope),read('elite_work_economic_entries',scope)
  ]);
  if(!current())return null;
@@ -158,7 +205,7 @@ async function valuationSources(work,owner,read,current){
   .map(row=>row.valuation?.input?.report_id).filter(id=>id&&!candidates.has(id)))];
  for(let offset=0;offset<missing.length;offset+=40){
   const ids=missing.slice(offset,offset+40);
-  const related=await read('elite_daily_reports',scope+'&id=in.('+ids.map(encodeURIComponent).join(',')+')&order=report_date.desc,id.asc',columns);
+  const related=await reportRead('&id=in.('+ids.map(encodeURIComponent).join(',')+')&order=report_date.desc,id.asc');
   if(!current())return null;
   add(related);
  }
@@ -170,14 +217,51 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  const live=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&owner===session?.user?.id&&epoch===sessionEpoch&&guard(),host=dialog.querySelector('#costReportBody');
  const back=()=>{if(live())onSaved();dialog.remove()};dialog.querySelector('#closeTask').onclick=back;dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
  try{
- const sources=await valuationSources(workId,owner,readAll,live);if(!sources||!live())return;
+ const sources=await valuationSources(workId,owner,readAll,live,{estimates:true});if(!sources||!live())return;
  const {reports,assignments,raw}=sources,rows=valuationRows(reports,assignments,raw);
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const eur=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format;
  const rateEuro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4}).format;
  const num=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3}).format;
- host.innerHTML=''+rows.map((r,i)=>`<section class="tc-report-cost-row"><h3>${esc(workDateLabel(r.report.report_date))} · ${esc(r.group.name)}</h3><p>${esc(r.group.company)} · ${esc(r.group.concept)}</p>${r.group.quantity!=null?`<p class="small">${num(r.group.quantity)} ${esc(r.group.unit)} reales</p>`:''}${r.prior&&!r.prior.valuation.input.void&&!r.orphan&&!r.historicalLink&&((r.prior.valuation.snapshot.mode==='fixed'?Date.parse(r.report.updated_at)!==Date.parse(r.prior.valuation.input.expected_report):r.group.quantity!==Number(r.prior.valuation.snapshot.quantity))||!r.options.some(o=>!o.error&&o.assignment.id===r.prior.valuation.input.assignment_id&&o.term?.id===r.prior.valuation.input.terms_id))?'<p class="status err">El parte o la tarifa cambió. Revisa su valoración.</p>':''}${r.prior?`<p class="small">Última valoración: ${eur(Number(r.prior.amount))}${r.prior.valuation.input.void?' · Anulada':r.prior.valuation.input.covered?' · Ya incluida en costes registrados':' · Coste incurrido estimado'}</p>`:''}${work.archived_at?'':`<button class="light" type="button" data-cost-value="${i}" ${r.options.some(o=>!o.error)?'':'disabled'}>${r.prior?'Revisar valoración':'Valorar'}</button>${r.prior&&!r.prior.valuation.input.void?`<button class="light" type="button" data-cost-void="${i}">Anular valoración</button>`:''}`}<p class="small">${esc(r.orphan?'El recurso cambió en el parte. Anula su valoración anterior antes de añadir el nuevo.':r.options.length?r.options.filter(o=>o.error).map(o=>o.error).join(' · '):r.historicalLink?'Asignación vinculada al Gantt · Valoración histórica conservada.':'Asigna este recurso a la obra y registra su tarifa para valorarlo.')}</p></section>`).join('');if(!rows.length)host.innerHTML+='<p>No hay recursos con cantidades para valorar.</p>';
+ const estimateFor=r=>!r.prior||r.prior.valuation.input.void?savedJornalEstimate(r.report,r.group):null;
+ const estimateView=(r,i)=>{
+  const item=estimateFor(r);if(!item)return '';
+  return `<p class="small" data-jornal-total>Coste estimado: <strong>${eur(item.amount)}</strong> · ${rateEuro(item.price)} / jornal</p>`
+   +(work.archived_at?'':`<button class="light" type="button" data-jornal-edit="${i}">Editar precio estimado</button>`);
+ };
+ host.innerHTML=''+rows.map((r,i)=>`<section class="tc-report-cost-row"><h3>${esc(workDateLabel(r.report.report_date))} · ${esc(r.group.name)}</h3><p>${esc(r.group.company)} · ${esc(r.group.concept)}</p>${r.group.quantity!=null?`<p class="small">${num(r.group.quantity)} ${esc(r.group.unit)} reales</p>`:''}${estimateView(r,i)}${r.prior&&!r.prior.valuation.input.void&&!r.orphan&&!r.historicalLink&&((r.prior.valuation.snapshot.mode==='fixed'?Date.parse(r.report.updated_at)!==Date.parse(r.prior.valuation.input.expected_report):r.group.quantity!==Number(r.prior.valuation.snapshot.quantity))||!r.options.some(o=>!o.error&&o.assignment.id===r.prior.valuation.input.assignment_id&&o.term?.id===r.prior.valuation.input.terms_id))?'<p class="status err">El parte o la tarifa cambió. Revisa su valoración.</p>':''}${r.prior?`<p class="small">Última valoración: ${eur(Number(r.prior.amount))}${r.prior.valuation.input.void?' · Anulada':r.prior.valuation.input.covered?' · Ya incluida en costes registrados':' · Coste incurrido estimado'}</p>`:''}${work.archived_at?'':`<button class="light" type="button" data-cost-value="${i}" ${r.options.some(o=>!o.error)?'':'disabled'}>${r.prior?'Revisar valoración':'Valorar'}</button>${r.prior&&!r.prior.valuation.input.void?`<button class="light" type="button" data-cost-void="${i}">Anular valoración</button>`:''}`}<p class="small">${esc(r.orphan?'El recurso cambió en el parte. Anula su valoración anterior antes de añadir el nuevo.':r.options.length?r.options.filter(o=>o.error).map(o=>o.error).join(' · '):r.historicalLink?'Asignación vinculada al Gantt · Valoración histórica conservada.':'Asigna este recurso a la obra y registra su tarifa para valorarlo.')}</p></section>`).join('');if(!rows.length)host.innerHTML+='<p>No hay recursos con cantidades para valorar.</p>';
  host.querySelectorAll('[data-cost-value]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.costValue],false));host.querySelectorAll('[data-cost-void]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.costVoid],true));
+ host.querySelectorAll('[data-jornal-edit]').forEach(b=>b.onclick=()=>editEstimate(rows[+b.dataset.jornalEdit]));
+ function editEstimate(row){
+  const item=estimateFor(row);if(!item||!live()||work.archived_at)return;
+  const form=dialogForm(`<form id="jornalPriceForm"><div class="top"><h2>Editar precio estimado</h2><button id="closeTask" type="button" class="light">Volver</button></div><p>${esc(row.group.company)} · ${esc(row.group.concept)} · ${esc(workDateLabel(row.report.report_date))}</p><label>Precio por jornal (€)<input id="jornalUnitPrice" inputmode="decimal" type="number" min="0" max="10000000000" step="0.0001" required value="${item.price}"></label><p id="jornalPreview" role="status"></p><button id="jornalPriceSave" class="dark" type="submit">Guardar precio de este parte</button><p id="jornalPriceError" class="status err" role="status"></p></form>`);
+  const field=id=>form.querySelector('#'+id),input=field('jornalUnitPrice'),save=field('jornalPriceSave'),err=field('jornalPriceError');
+  const current=()=>form.isConnected&&form===document.getElementById('taskDialog')&&owner===session?.user?.id&&epoch===sessionEpoch&&guard();
+  let busy=false,pending=null;
+  const back=()=>{if(current()&&!busy)open(workId,{guard,onSaved});};field('closeTask').onclick=back;
+  form.addEventListener('cancel',e=>{e.preventDefault();back()});
+  const price=()=>{
+   const value=input.value===''?NaN:Number(input.value);
+   if(!Number.isFinite(value)||value<0||value>1e10||Math.abs(value*1e4-Math.round(value*1e4))>.001)throw Error('Indica un precio válido de hasta cuatro decimales.');
+   return value;
+  };
+  const display=()=>{try{field('jornalPreview').textContent='Coste estimado: '+eur(amount(item.quantity,price()));}catch{field('jornalPreview').textContent='';}};
+  input.oninput=display;display();
+  field('jornalPriceForm').onsubmit=async e=>{
+   e.preventDefault();if(!current()||busy)return;
+   let rate;try{rate=price();amount(item.quantity,rate);}catch(error){err.textContent=error.message;return;}
+   if(pending!==null&&rate!==pending){err.textContent='Vuelve a usar el precio pendiente para comprobar el guardado anterior.';return;}
+   busy=true;pending=rate;save.disabled=true;input.disabled=true;err.textContent='';
+   try{
+    const reply=await eliteRequest('/rest/v1/rpc/tc_set_jornal_estimate',{method:'POST',body:JSON.stringify({p_report:row.report.id,p_work:workId,p_expected:row.report.updated_at,p_activity_key:row.group.key,p_price:rate,p_previous_price:item.price,p_previous_basis:item.basis})});
+    if(!current())return;
+    const updated=reply?.id===row.report.id&&reply.user_id===owner&&reply.work_id===workId?savedJornalEstimate(reply,row.group):null;
+    if(updated?.basis!=='manual'||updated.price!==rate)throw Error('No se pudo confirmar el precio. Vuelve a guardar para comprobarlo.');
+    open(workId,{guard,onSaved});
+   }catch(error){if(current()){if(error?.status>=400&&error.status<500)pending=null;err.textContent=error instanceof TypeError?'Guardado sin confirmar. Vuelve a pulsar Guardar.':error.message;}}
+   finally{busy=false;if(current()){save.disabled=false;input.disabled=false;}}
+  };
+ }
  function edit(row,cancel){if(!live())return;const options=row.options.filter(o=>!o.error),prior=row.prior,manualSources=raw.filter(r=>r.kind==='actual'&&!r.valuation&&(row.group.key[0]!=='g'||r.activity_id===row.group.key[1]));let operation=crypto.randomUUID(),busy=false;const payloadBase={operation_id:operation,target_report:row.report.id,activity_key:row.group.key,expected_report:row.report.updated_at,previous_id:prior?.id||null,cancel_valuation:cancel};
  const formDialog=dialogForm(`<form id="costValueForm"><div class="top"><h2>${cancel?'Anular valoración':'Valorar recurso'}</h2><button id="closeTask" type="button" class="light">Volver</button></div><p>${esc(row.group.company)} · ${esc(row.group.concept)}</p>${cancel?'':`<label>Asignación y tarifa<select id="costValueAssignment">${options.length>1?'<option value="">Elige asignación</option>':''}${options.map((o,i)=>`<option value="${i}">${esc(o.assignment.concept_name)} · ${rateEuro(o.term.mode==='fixed'?o.basis:o.term.price)}${o.term.mode==='fixed'?' · Precio cerrado':' / '+esc(o.term.unit)} · ${esc(o.term.valid_from)}</option>`).join('')}</select></label><label id="costFixedPercentLabel" hidden>Porcentaje aprobado para este parte (%)<input id="costFixedPercent" type="number" min="0" max="100" step=".001" value="${prior?.valuation.snapshot.mode==='fixed'?esc(prior.valuation.snapshot.quantity):''}" disabled></label><p id="costFixedInfo" class="small" hidden></p><p id="costValueTotal"></p><label>Tratamiento del importe<select id="costValueCovered" required><option value="">Elige una opción</option><option value="false">Añadir como coste incurrido estimado</option><option value="true" ${manualSources.length?'':'disabled'}>Ya incluido en costes registrados: no sumar de nuevo</option></select></label><label id="costValueExistingLabel" hidden>Coste registrado que incluye este importe<select id="costValueExisting"><option value="">Selecciona un coste</option>${manualSources.map(r=>`<option value="${esc(r.id)}">${esc(r.source_name)} · ${eur(Number(r.amount))} · ${esc(r.entry_date)}</option>`).join('')}</select></label>`}<label>${cancel?'Motivo de anulación':'Nota / aprobación (obligatoria en precio cerrado)'}<textarea id="costValueNote" maxlength="300" ${cancel?'required':''}></textarea></label><button class="dark" id="costValueSave">${cancel?'Confirmar anulación':'Confirmar valoración'}</button><p id="costValueError" class="status err" role="status"></p></form>`),field=id=>formDialog.querySelector('#'+id);
  const current=()=>formDialog.isConnected&&formDialog===document.getElementById('taskDialog')&&owner===session?.user?.id&&epoch===sessionEpoch&&guard();
@@ -187,5 +271,5 @@ async function open(workId,{guard=()=>true,onSaved=()=>{}}={}){
  }
  }catch(e){if(live()){host.textContent='No se pudieron cargar los costes. '+e.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(live())open(workId,{guard,onSaved})};host.append(retry)}}
 }
-return {key,latest,active,activeAt,actualTimeline,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
+return {key,latest,active,activeAt,actualTimeline,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,jornalEstimate,savedJornalEstimate,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
 });
