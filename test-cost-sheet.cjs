@@ -136,3 +136,15 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.equal(get({entries:[],reports:[]}).pending,1200);
  assert.equal(get({entries:[],reports:[],assignments:[{...assignment,economic_terms:[{...first,price:0}]}]}).pending,0);
 }
+{
+ const {cutoffVariance}=require('./cost-sheet.js');
+ const rows=[{activity_id:'a',updated:'2000'},{activity_id:'b',updated:'2000'},{activity_id:'c',updated:'4000'},{activity_id:'d',updated:null},{activity_id:'group',updated:'40000'},{activity_id:null,updated:'9999'}];
+ const dates=[{id:'a',end:'2026-12-09',parent_id:'group'},{id:'b',end:'2026-12-11'},{id:'c',end:'2026-12-12'},{id:'d',end:'2026-12-10'},{id:'group',end:'2026-12-11'}];
+ assert.deepEqual(cutoffVariance(rows,dates,'2026-12-11',3800),{actual:3800,planned:4000,shortfall:200,partial:true});
+ assert.equal(cutoffVariance(rows,dates,'2026-12-11',4000),null);
+ assert.equal(cutoffVariance(rows,dates,'2026-12-11',null),null);
+ assert.equal(cutoffVariance(rows,dates,'2026-12-09',3800),null);
+ assert.equal(cutoffVariance(rows,dates,'2026-02-31',3800),null);
+ assert.deepEqual(cutoffVariance([{activity_id:'a',updated:'0.29'}],[dates[0]],'2026-12-11','0.28'),{actual:.28,planned:.29,shortfall:.01,partial:false});
+ console.log('PASS cutoff warning: 3,800 vs 4,000 including the cut day, future excluded, partial rows and cents.');
+}

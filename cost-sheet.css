@@ -16,3 +16,5 @@
 .ec-contract-draft h3{margin:0 0 5px;overflow-wrap:anywhere}
 .ec-contract-draft dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0;font-size:12px}
 .ec-contract-draft dd{margin:2px 0 0;font-weight:650;overflow-wrap:anywhere}
+
+.ec-sheet-cutoff-warning{margin:8px 0;padding:10px 12px;border-inline-start:3px solid #a95009;background:#fff2dc;color:#663400;font-size:13px;line-height:1.45}

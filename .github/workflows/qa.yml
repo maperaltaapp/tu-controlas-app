@@ -59,6 +59,9 @@ jobs:
       - name: Verificar Tarifario común y estimaciones en dos obras
         run: node drafts/test-generic-tariffs-browser.cjs
 
+      - name: Verificar aviso de diferencia de coste al corte
+        run: node drafts/test-cost-cut-warning-browser.cjs
+
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
         uses: actions/upload-artifact@v7
