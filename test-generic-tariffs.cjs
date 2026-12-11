@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const {rateAt,genericPricePlan}=require('./company-catalog');
+const {savedJornalEstimate}=require('./execution-costs');
+const a=id=>id||'id';
+const row=(price,date='2026-12-11')=>({resource:{name:'Albañil',unit:'jornal',kind:'labor'},term:{price,valid_from:date}});
+const first=genericPricePlan([],row(85),a);
+const second=genericPricePlan(first.catalog,row(90),a);
+assert.equal(second.catalog.length,1);
+assert.deepEqual(second.item.rates.map(x=>x.price),[85,90]);
+assert.equal(rateAt(second.item,'2026-12-10'),null);
+assert.equal(rateAt(second.item,'2026-12-11').price,90);
+assert(genericPricePlan(second.catalog,row(90),a).unchanged);
+assert.equal(rateAt(genericPricePlan(second.catalog,row(0,'2026-12-12'),a).item,'2026-12-12').price,0);
+const key=['m','Grua','co','concept'],snapshot={activity_key:key,unit:'h',basis:'tarifario de empresa',price:85,amount:255,quantity:3};
+assert.equal(savedJornalEstimate({jornal_estimates:[snapshot]},{key,unit:'h',quantity:3}).amount,255);
+assert.equal(savedJornalEstimate({jornal_estimates:[snapshot]},{key,unit:'día',quantity:3}),null);
+console.log('PASS generic tariffs: precise dates, zero, same-day update, replay, non-labor snapshot validation.');

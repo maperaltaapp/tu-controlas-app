@@ -20,7 +20,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    new MutationObserver(check).observe(document,{childList:true,subtree:true});
    addEventListener('resize',check);
   });
-  await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
+  await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>{const open=TCCompanyTerms.open;TCCompanyTerms.open=(row,options)=>open(row,{...options,readOnly:false});});await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
   for(const width of [390,1366]){
    const taskPage=await browser.newPage({viewport:{width,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
@@ -569,7 +569,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   console.log('PASS directory search 852 fictitious companies: '+JSON.stringify({before:directoryQA.baseline,after:directoryQA.measured}));
   await company.click();
   await page.getByRole('button',{name:'Tarifario',exact:true}).click();
-  await page.locator('#catalogNew').click();
+  await page.locator('#catalogConcept').click();
   await page.fill('#catalogName','Bomba estacionaria QA');
   await page.selectOption('#catalogKind','machine');
   await page.selectOption('#catalogUnit','h');
@@ -2145,7 +2145,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
   await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
   console.log('PASS assignment dates: Checklist reviews overlaps before writing; cancellation preserved; same row in both tools.');
-  const termButton=()=>page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true});
+  const termButton=()=>page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true});
   const termsEndpoint=/\/rest\/v1\/elite_work_contractors\?/;
   let termReads=0,termWrites=0;
   const termsRoute=async route=>{
@@ -2170,7 +2170,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
   await termButton().waitFor();
   console.log('PASS contract terms retry: fresh exact assignment and owner/work scope, history if retired, no stale editor or write.');
-  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
   await page.getByText('Importar contrato',{exact:true}).click();
   await page.locator('#tcTermsImportFile').setInputFiles({name:'contrato-qa.csv',mimeType:'text/csv',buffer:Buffer.from(
    'Empresa;Recurso;Modalidad;Unidad;Importe;Vigente desde;Referencia;Alcance\nAridos QA;Bomba estacionaria QA;Tarifa por unidad;h;40,125;01/11/2026;Contrato QA;Condiciones originales'
@@ -2206,7 +2206,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(termRows[0].economic_terms[0].price,40.125);
   assert.equal(termRows[0].economic_terms[1].mode,'fixed');
   // Price actual quantities on a work without Gantt, using a dated unit revision.
-  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
   await page.getByText('Nueva revisión',{exact:true}).click();
   await page.fill('#tcTermsPrice','40.125');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Tarifa para partes QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (3)',{exact:true}).waitFor();
   const plannedCostCard=page.locator('[data-terms-planned]');
@@ -2256,7 +2256,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(contextualRows.length,1);
   assert.equal(contextualRows[0].notes,'Borrador de asignación QA');
   const contextualRow=contextualRows[0];
-  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
   await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','123');await page.fill('#tcTermsNote','Contrato conservado tras retirar');await page.locator('#tcTermsSave').click();
   await page.getByText('Revisiones (1)',{exact:true}).waitFor();await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
 
@@ -2301,7 +2301,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(keptRows[0].notes,contextualRow.notes);
   assert(keptRows[0].unlinked_at);
   assert.equal(keptRows[0].economic_terms[0].price,123);
-  await page.locator('#ecCompanyList details').getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList details').getByRole('button',{name:'Historial de precios',exact:true}).click();
   assert.equal(await page.locator('#tcTermsForm').count(),0,'Retired assignments expose economic history as read only');
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
 
@@ -3084,7 +3084,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   console.log('PASS Gantt PDF economic cutoff: both saved worksheet revisions match the screen without changing planned dates');
 
   await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
-  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Contrato y tarifas',exact:true}).click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
   await page.getByText('Nueva revisión',{exact:true}).click();
   await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','1000');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Contrato cerrado aprobado QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (4)',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();

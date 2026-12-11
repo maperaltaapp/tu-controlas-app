@@ -56,6 +56,9 @@ jobs:
       - name: Verificar Excel y PDF del Tarifario de Empresas
         run: node drafts/test-company-tariff-workbook-browser.cjs
 
+      - name: Verificar Tarifario común y estimaciones en dos obras
+        run: node drafts/test-generic-tariffs-browser.cjs
+
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
         uses: actions/upload-artifact@v7

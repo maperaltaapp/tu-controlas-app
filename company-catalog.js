@@ -2,7 +2,7 @@
 'use strict';
 const TYPES={machine:'Máquina',service:'Servicio',supply:'Suministro',labor:'Cuadrilla'};
 const UNITS=['h','día','servicio','ud','m³','kg','m²','ml','t','jornal'];
-const sameCatalog=(expected,actual)=>Array.isArray(actual)&&actual.length===expected.length&&expected.every((item,i)=>Object.keys(item).every(key=>item[key]===actual[i]?.[key]));
+const sameCatalog=(expected,actual)=>Array.isArray(actual)&&JSON.stringify(canonical(expected))===JSON.stringify(canonical(actual));
 function catalogOriginPlan(catalog,concept,{mode='unit'}={}){
  // Fixed-price contracts without an explicit resource are history only.
  if(!concept&&mode==='fixed')return {state:'reference-only'};
@@ -42,10 +42,10 @@ function companyJornalPrices({company,owner,works,assignments=[],reports=[],valu
   if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
   const d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date;
  };
- const register=(work,concept,price,date,kind,resource)=>{
+ const register=(work,concept,price,date,kind,resource,unit='jornal')=>{
   if(!concept||!worksById.has(work)||!Number.isFinite(price)||price<0||price>1e10||!civil(date))return;
-  const id=JSON.stringify([concept,price]);let row=result.get(id);
-  if(!row){row={concept,resource:names.get(concept)||resource||'Recurso',unit:'jornal',price,lastUse:null,lastRegistered:null};result.set(id,row);}
+  const id=JSON.stringify([concept,price,unit]);let row=result.get(id);
+  if(!row){row={concept,resource:names.get(concept)||resource||'Recurso',unit,price,lastUse:null,lastRegistered:null};result.set(id,row);}
   const entry={work,workName:worksById.get(work).name,date,kind};
   const field=kind==='Tarifa'?'lastRegistered':'lastUse',current=row[field];
   if(!current||date>current.date||date===current.date&&((kind==='Valoración'&&current.kind!=='Valoración')||kind===current.kind&&work.localeCompare(current.work)<0))row[field]=entry;
@@ -57,8 +57,8 @@ function companyJornalPrices({company,owner,works,assignments=[],reports=[],valu
  for(const r of records.values()){
   for(const e of r.jornal_estimates||[]){
    const key=e?.activity_key;
-   if(!Array.isArray(key)||key.length!==4||key[2]!==company.id||!['manual','tarifa vigente','valoración anterior'].includes(e.basis))continue;
-   register(r.work_id,key[3],e.price,r.report_date,'Estimación',null);
+   if(!Array.isArray(key)||key.length!==4||key[2]!==company.id||!['manual','tarifa vigente','valoración anterior','tarifario de empresa'].includes(e.basis))continue;
+   register(r.work_id,key[3],e.price,r.report_date,'Estimación',null,e.unit||'jornal');
   }
  }
  const inScope=valuations.filter(row=>own(row)&&row.kind==='accrual');
@@ -82,7 +82,7 @@ function companyTariffRows(input){
  }
  for(const usage of companyJornalPrices(input)){
   if(!usage.lastUse)continue; // Registered prices already appear with their precise contract scope.
-  const id=route(usage.concept,'unit','jornal',usage.price);
+  const id=route(usage.concept,'unit',usage.unit,usage.price);
   const known=group.get(id);
   if(known)known.lastUse=usage.lastUse;
   else group.set(id,{...usage,mode:'unit',conditions:[]});
@@ -90,6 +90,75 @@ function companyTariffRows(input){
  return [...group.values()].sort((a,b)=>a.resource.localeCompare(b.resource,'es')||
   (b.conditions[0]?.date||b.lastUse?.date||'').localeCompare(a.conditions[0]?.date||a.lastUse?.date||'')||a.price-b.price);
 }
+function rateAt(item,date){
+ return (item?.rates||[]).reduce((found,rate)=>rate.valid_from<=date&&(!found||rate.valid_from>=found.valid_from)?rate:found,null);
+}
+const norm=value=>String(value??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ');
+function genericPricePlan(catalog,proposal,makeId){
+ const unit=proposal.resource.unit,name=proposal.resource.name.trim(),price=proposal.term.price;
+ if(!UNITS.includes(unit)||!name||name.length>120||!Number.isFinite(price)||price<0||price>1e10||Math.abs(price*1e4-Math.round(price*1e4))>.01||!/^\d{4}-\d{2}-\d{2}$/.test(proposal.term.valid_from))throw Error('Revisa el concepto, la unidad y el precio.');
+ const matches=catalog.filter(i=>norm(i.name)===norm(name)&&i.unit===unit);
+ if(matches.length>1)throw Error('Hay varios conceptos con ese nombre y unidad.');
+ const found=matches[0];
+ if(found&&!found.active)throw Error('Reactiva el concepto antes de ponerle precio.');
+ const current=found||{id:makeId(),name,unit,kind:proposal.resource.kind,active:true};
+ const rate={price,valid_from:proposal.term.valid_from,...(proposal.term.reference?{reference:proposal.term.reference}:{})};
+ const rates=current.rates||[],latest=rateAt(current,rate.valid_from);
+ if(latest?.price===price&&latest.reference===rate.reference)return {catalog,item:current,unchanged:true};
+ const item={...current,rates:[...rates,rate]};
+ if(item.rates.length>100)throw Error('El concepto llegó al límite de revisiones.');
+ const result=found?catalog.map(i=>i.id===found.id?item:i):[...catalog,item];
+ if(result.length>100)throw Error('El tarifario admite hasta 100 conceptos.');
+ return {catalog:result,item};
+}
+const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
+async function saveCompanyCatalog(company,updated,owner){
+ const scope='id=eq.'+encodeURIComponent(company.id)+'&user_id=eq.'+encodeURIComponent(owner);
+ const matches=rows=>rows.length===1&&rows[0].id===company.id&&rows[0].user_id===owner&&sameCatalog(updated,rows[0].catalog);
+ let rows;
+ try{
+  rows=await eliteRequest('/rest/v1/elite_contractors?'+scope+'&updated_at=eq.'+encodeURIComponent(company.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({catalog:updated})});
+ }catch(e){if(!(e instanceof TypeError))throw e;rows=[];}
+ if(matches(rows))return rows[0];
+ rows=await readAll('elite_contractors',scope);
+ if(matches(rows))return rows[0];
+ throw Error('No se confirmó el cambio o el tarifario cambió. Vuelve a abrirlo antes de guardar.');
+}
+root.tcCompanyRateAt=rateAt;
+root.tcGenericPricePlan=genericPricePlan;
+root.tcSaveCompanyCatalog=saveCompanyCatalog;
+root.tcOpenGenericPrice=function(id,itemOrId,{onBack}={}){
+ const owner=session?.user?.id,epoch=sessionEpoch,company=CONTRACTORS.find(c=>c.id===id&&c.user_id===owner&&!c.archived_at);
+ if(!owner||!session?.access_token||!company)return;
+ const item=company.catalog?.find(i=>i.id===(typeof itemOrId==='string'?itemOrId:itemOrId?.id));
+ if(itemOrId&&(!item||!item.active))return;
+ const initial=rateAt(item,planningToday()),back=onBack||(()=>root.tcOpenCompanyCatalog(id));
+ const dlg=dialogForm(`<form id="genericPriceForm" class="tc-catalog"><div class="top"><h2>${item?'Actualizar precio':'Nuevo precio'}</h2><button id="closeTask" type="button" class="light" aria-label="Volver">✕</button></div><p>${esc(company.name)}</p><label>Concepto<input id="genericName" maxlength="120" required value="${esc(item?.name||'')}" ${item?'readonly':''}></label><label>Unidad<select id="genericUnit" ${item?'disabled':''}>${fieldOptions(Object.fromEntries(UNITS.map(u=>[u,u])),item?.unit||'jornal')}</select></label><label>Precio (€)<input id="genericAmount" type="number" inputmode="decimal" min="0" max="10000000000" step="0.0001" required value="${initial?.price??''}"></label><p class="status err" id="genericError" role="status"></p><button class="dark" id="genericSave" type="submit">Guardar precio</button></form>`);
+ const $=n=>dlg.querySelector('#'+n);
+ const current=()=>dlg.isConnected&&owner===session?.user?.id&&epoch===sessionEpoch&&!!session?.access_token;
+ let busy=false,pending=null;
+ const goBack=()=>{if(current()&&!busy)back();};
+ $('closeTask').onclick=goBack;dlg.addEventListener('cancel',e=>{e.preventDefault();goBack();});
+ $('genericPriceForm').onsubmit=async e=>{
+  e.preventDefault();if(!current()||busy)return;
+  const name=$('genericName').value,unit=$('genericUnit').value,price=$('genericAmount').valueAsNumber,date=planningToday();
+  const kind=item?.kind||({'jornal':'labor','h':'machine','día':'machine','servicio':'service'}[unit]||'supply');
+  const signature=JSON.stringify([name,unit,price,date]);
+  try{
+   if(pending&&pending.signature!==signature)throw Error('Comprueba primero el mismo precio o vuelve al tarifario.');
+   if(!pending)pending={signature,...genericPricePlan(company.catalog||[],{resource:{name,unit,kind},term:{price,valid_from:date}},()=>crypto.randomUUID())};
+   busy=true;$('genericSave').disabled=true;
+   if(!pending.unchanged){
+    const saved=await saveCompanyCatalog(company,pending.catalog,owner);
+    if(!current())return;
+    CONTRACTORS=CONTRACTORS.map(c=>c.id===id?saved:c);
+   }
+   if(current())back();
+  }catch(e){if(current())$('genericError').textContent=e.message;}
+  finally{busy=false;if(current())$('genericSave').disabled=false;}
+ };
+};
+
 root.tcOpenCompanyCatalog=function(id){
  const company=CONTRACTORS.find(row=>row.id===id);
  const owner=session?.user?.id,epoch=sessionEpoch;
@@ -97,38 +166,20 @@ root.tcOpenCompanyCatalog=function(id){
  const list=company.catalog||[];
  const entries=rows=>rows.map(item=>`<button class="tc-catalog-row light" type="button" data-catalog-item="${esc(item.id)}"><b>${esc(item.name)}</b><span>${esc(TYPES[item.kind])} · ${esc(item.unit)}</span></button>`).join('');
  const inactive=list.filter(item=>!item.active);
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Tarifario de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div id="catalogTariffStatus" role="status"></div><p id="tariffEditStatus" class="status err" role="status"></p><ul id="catalogTariffRows" class="tc-tariff-list" aria-label="Precios"></ul><div id="catalogUnpriced" class="tc-catalog-list">${entries(list.filter(item=>item.active))}</div>${inactive.length?`<p class="small">Conceptos inactivos (${inactive.length})</p><div class="tc-catalog-list">${entries(inactive)}</div>`:''}<div class="form-actions"><button id="catalogNew" class="dark" type="button">+ Concepto</button>${root.tcOpenTariffWorkbook?`<button id="catalogWorkbook" class="light" type="button">Importar tarifas</button>`:''}</div></div>`);
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Tarifario de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div id="catalogTariffStatus" role="status"></div><p id="tariffEditStatus" class="status err" role="status"></p><ul id="catalogTariffRows" class="tc-tariff-list" aria-label="Precios"></ul><div id="catalogUnpriced" class="tc-catalog-list">${entries(list.filter(item=>item.active))}</div>${inactive.length?`<p class="small">Conceptos inactivos (${inactive.length})</p><div class="tc-catalog-list">${entries(inactive)}</div>`:''}<div class="form-actions"><button id="catalogNew" class="dark" type="button">+ Precio</button><button id="catalogConcept" class="light" type="button">+ Concepto</button>${root.tcOpenTariffWorkbook?`<button id="catalogWorkbook" class="light" type="button">Importar tarifas</button>`:''}</div></div>`);
  const control=id=>dialog.querySelector('#'+id);
  control('closeTask').onclick=()=>editContractor(id);
- control('catalogNew').onclick=()=>editCatalogItem(company);
+ control('catalogNew').onclick=()=>root.tcOpenGenericPrice(id);
+ control('catalogConcept').onclick=()=>editCatalogItem(company);
  if(control('catalogWorkbook'))control('catalogWorkbook').onclick=()=>root.tcOpenTariffWorkbook(id);
  const bind=()=>dialog.querySelectorAll('[data-catalog-item]').forEach(button=>button.onclick=()=>{
   const item=list.find(row=>row.id===button.dataset.catalogItem);
   if(item)editCatalogItem(company,item);
  });
  bind();
- let request=0,editRequest=0;
+ let request=0;
  const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
  const status=control('catalogTariffStatus'),rows=control('catalogTariffRows');
- const signedIn=()=>session?.user?.id===owner&&sessionEpoch===epoch&&session?.access_token;
- async function updatePrice(target,button){
-  const ticket=++editRequest;
-  const live=()=>dialog.isConnected&&signedIn()&&ticket===editRequest;
-  if(!live()||!root.TCCompanyTerms)return;
-  button.disabled=true;
-  const error=control('tariffEditStatus');error.textContent='';
-  try{
-   const result=await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(target.assignment)+'&work_id=eq.'+
-    encodeURIComponent(target.workId)+'&contractor_id=eq.'+encodeURIComponent(id)+'&user_id=eq.'+encodeURIComponent(owner));
-   if(!live())return;
-   const exact=result.length===1&&result[0];
-   if(!exact||exact.id!==target.assignment||exact.work_id!==target.workId||exact.contractor_id!==id||exact.user_id!==owner||
-      exact.concept_id!==target.concept||exact.concept_unit!==target.unit||exact.unlinked_at||
-      !NATIVE_WORKS.some(w=>w.id===target.workId&&w.user_id===owner&&!w.archived_at))throw Error('La asignación ya no está disponible. Vuelve a abrir el tarifario.');
-   root.TCCompanyTerms.open(exact,{guard:()=>!!signedIn(),onBack:()=>root.tcOpenCompanyCatalog(id),newUnitPrice:true});
-  }catch(e){if(live())error.textContent=e.message;}
-  finally{if(dialog.isConnected&&signedIn())button.disabled=false;}
- }
  async function loadTariffs(){
   const ticket=++request;
   const live=()=>dialog.isConnected&&ticket===request&&session?.user?.id===owner&&sessionEpoch===epoch&&session?.access_token;
@@ -153,26 +204,25 @@ root.tcOpenCompanyCatalog=function(id){
   if(terms.status!=='fulfilled'){retry('No se pudieron cargar los precios.');return;}
   const complete=used.status==='fulfilled'&&accrual.status==='fulfilled';
   const data=companyTariffRows({company,owner,works:NATIVE_WORKS,assignments:terms.value,reports:complete?used.value:[],valuations:complete?accrual.value:[]});
-  const priced=new Set(),editable=new Set(list.filter(item=>item.active).map(item=>item.id));
-  const updateTargets=[],alreadyUpdated=new Set();
-  rows.innerHTML=data.map(row=>{
-   const title=`<strong>${esc(row.resource)}</strong><span>${esc(money.format(row.price)+(row.mode==='unit'?'/'+row.unit:''))}</span>`;
-   const editableHere=row.mode==='unit'&&row.concept?row.conditions.filter(term=>term.editable):[];
-   const assignmentsToEdit=new Set(editableHere.map(term=>term.assignment));
-   const target=assignmentsToEdit.size===1&&!alreadyUpdated.has(editableHere[0].assignment)&&editableHere[0];
-   if(target)alreadyUpdated.add(target.assignment);
-   const button=target?`<button class="light" type="button" data-tariff-update="${updateTargets.push(target)-1}" aria-label="Actualizar precio de ${esc(row.resource)} en ${esc(target.work)}">Actualizar precio</button>`:'';
-   const contracts=row.conditions.map(term=>`<small>${esc(term.work)} · Vigente desde ${esc(workDateLabel(term.date))}${term.reference?' · '+esc(term.reference):''}</small>`).join('');
-   const used=row.lastUse?`<small>Último uso: ${esc(workDateLabel(row.lastUse.date))} · ${esc(row.lastUse.workName)} · ${esc(row.lastUse.kind)}</small>`:'';
-   const edit=editable.has(row.concept)&&!priced.has(row.concept)?`<button class="light" type="button" data-catalog-item="${esc(row.concept)}" aria-label="Editar concepto: ${esc(row.resource)}">Editar concepto</button>`:'';
-   if(row.concept)priced.add(row.concept);
-   return `<li><div class="tc-tariff-price">${title}</div>${contracts}${used}${button}${edit}</li>`;
-  }).join('');
-  control('catalogUnpriced').innerHTML=entries(list.filter(item=>item.active&&!priced.has(item.id)));
+  const today=planningToday();
+  const active=list.filter(i=>i.active).sort((a,b)=>a.name.localeCompare(b.name,'es'));
+  const historical=data.filter(row=>row.mode==='unit');
+  rows.innerHTML=active.map(item=>{
+   const liveRate=rateAt(item,today),rows=historical.filter(r=>r.concept===item.id),shown=rows.find(r=>r.price===liveRate?.price);
+   const usage=shown?.lastUse?`<small>Último uso: ${esc(workDateLabel(shown.lastUse.date))} · ${esc(shown.lastUse.workName)}</small>`:'';
+   const oldRates=new Map();
+   for(const rate of item.rates||[])if(rate.price!==liveRate?.price&&(!oldRates.has(rate.price)||oldRates.get(rate.price).valid_from<=rate.valid_from))oldRates.set(rate.price,rate);
+   const previous=[...oldRates.values()].sort((a,b)=>b.valid_from.localeCompare(a.valid_from)).map(r=>{
+    const last=rows.find(x=>x.price===r.price)?.lastUse;
+    return `<small>${esc(workDateLabel(r.valid_from))} · ${esc(money.format(r.price)+'/'+item.unit)}${last?' · Último uso: '+esc(workDateLabel(last.date))+' · '+esc(last.workName):''}</small>`;
+   }).join('');
+   return `<li><div class="tc-tariff-price"><strong>${esc(item.name)}</strong><span>${liveRate?esc(money.format(liveRate.price)+'/'+item.unit):'Sin precio general'}</span></div>${usage}${previous}<button class="light" type="button" data-generic-price="${esc(item.id)}">${liveRate?'Actualizar precio':'Añadir precio'}</button> <button class="light" type="button" data-catalog-item="${esc(item.id)}" aria-label="Editar concepto: ${esc(item.name)}">Editar concepto</button></li>`;
+  }).join('')+historical.filter(r=>!active.some(i=>i.id===r.concept&&(i.rates||[]).some(rate=>rate.price===r.price))).map(r=>`<li><div class="tc-tariff-price"><strong>${esc(r.resource)}</strong><span>${esc(money.format(r.price)+'/'+r.unit)}</span></div>${r.conditions.map(t=>`<small>${esc(t.work)} · Vigente desde ${esc(workDateLabel(t.date))} · Histórico</small>`).join('')}${r.lastUse?`<small>Último uso: ${esc(workDateLabel(r.lastUse.date))} · ${esc(r.lastUse.workName)}</small>`:''}</li>`).join('');
+  control('catalogUnpriced').innerHTML='';
   bind();
-  rows.querySelectorAll('[data-tariff-update]').forEach(button=>button.onclick=()=>updatePrice(updateTargets[Number(button.dataset.tariffUpdate)],button));
+  rows.querySelectorAll('[data-generic-price]').forEach(button=>button.onclick=()=>root.tcOpenGenericPrice(id,button.dataset.genericPrice));
   if(!complete)retry('No se pudo consultar el último uso.');
-  else status.textContent=data.length?'':'Sin precios registrados.';
+  else status.textContent=active.length||historical.length?'':'Sin precios registrados.';
  }
  void loadTariffs();
 };
@@ -189,6 +239,7 @@ function editCatalogItem(company,currentItem){
   if(!active()||saving)return;
   const catalog=company.catalog||[];
   const updated=currentItem?catalog.map(row=>row.id===item.id?next:row):[...catalog,next];
+  if(item.rates?.length&&next.unit!==item.unit){field('catalogError').textContent='Crea otro concepto para una unidad distinta.';return;}
   if(!next.name||!Object.hasOwn(TYPES,next.kind)||!UNITS.includes(next.unit)){field('catalogError').textContent='Escribe un nombre y elige tipo y unidad.';return}
   if(updated.length>100){field('catalogError').textContent='El tarifario admite hasta 100 conceptos.';return}
   saving=true;
@@ -206,5 +257,5 @@ function editCatalogItem(company,currentItem){
  form.onsubmit=event=>{event.preventDefault();void save({...item,name:field('catalogName').value.trim(),kind:field('catalogKind').value,unit:field('catalogUnit').value})};
  if(currentItem)field('catalogActive').onclick=()=>save({...item,active:!item.active});
 }
-if(typeof module!=='undefined')module.exports={companyConditionHistory,catalogOriginPlan,companyJornalPrices,companyTariffRows};
+if(typeof module!=='undefined')module.exports={companyConditionHistory,catalogOriginPlan,companyJornalPrices,companyTariffRows,rateAt,genericPricePlan};
 })(typeof window==='undefined'?globalThis:window);

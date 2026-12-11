@@ -690,6 +690,24 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
  let generation=0,displayed=null;
  const live=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&sessionEpoch===epoch&&select.isConnected;
  const isNew=()=>!!select.value&&(select.value!==originalCompany||changed());
+ // Rates are displayed for reference, never entered in the assignment.
+ const form=select.closest('form'),quantity=form?.querySelector('#controlQuantity');
+ if(quantity&&typeof root.tcCompanyRateAt==='function'){
+  const output=document.createElement('p');output.className='small';output.dataset.assignmentTariff='';output.hidden=true;
+  quantity.closest('label').after(output);
+  const fmt=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
+  const refreshRate=()=>{
+   if(!live())return;
+   const source=resource(),company=CONTRACTORS.find(c=>c.id===select.value&&c.user_id===owner&&!c.archived_at);
+   const item=company?.catalog?.find(i=>i.id===source?.concept&&i.active),rate=item&&root.tcCompanyRateAt(item,source?.from||planningToday());
+   output.hidden=!rate;
+   if(!rate){output.textContent='';return;}
+   const sum=quantity.valueAsNumber*rate.price;
+   output.textContent=fmt.format(rate.price)+' / '+item.unit+(Number.isFinite(sum)&&sum>=0&&sum<=1e10?' · Estimado: '+fmt.format(Math.round((sum+Number.EPSILON)*100)/100):'');
+  };
+  for(const field of new Set([select,...related,quantity]))if(field){field.addEventListener('change',refreshRate);field.addEventListener('input',refreshRate);}
+  refreshRate();
+ }
  async function refresh(){
   const request=++generation,company=select.value,assignment=target();
   if(!live())return;
@@ -709,7 +727,7 @@ root.tcCompanyAssignmentNotice=function(select,originalCompany,{target=()=>'',re
      const work=row.workName||NATIVE_WORKS.find(item=>item.id===row.work_id)?.name||'Otra obra';
      return `<li>${esc([work,row.activity_name].filter(Boolean).join(' · '))} <div>${overlapDatesHTML(row)}</div></li>`;
     }).join('')}</ul><p class="small">El mismo recurso coincide en estas fechas. Confirma la disponibilidad con la empresa.</p>`:'';
-    panel.innerHTML=`${incidents}${availability}<small>Guardar confirma esta asignación con la revisión indicada.</small>`;
+    panel.innerHTML=`${incidents}${availability}`;
    }
    displayed=review.fingerprint;panel.hidden=false;
    return review;
