@@ -44,8 +44,19 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   const catalog=(await getCompany()).catalog;
   assert.equal(catalog.length,1);assert.equal(catalog[0].name,'Equipo de bombeo QA');
   await page.evaluate(id=>tcOpenCompanyCatalog(id),fixture.company);
-  await page.getByText('Contratos y tarifas por obra',criteria).click();
-  await page.locator('#catalogConditionRows').getByText(/Obra de la tarifa QA.*Vigente desde/).waitFor();
+  await page.locator('#catalogTariffRows').getByText(/Obra de la tarifa QA.*Vigente desde/).waitFor();
+  await page.getByRole('button',{name:'Actualizar precio de Equipo de bombeo QA en Obra de la tarifa QA'}).click();
+  await page.locator('#tcTermsPrice').waitFor({timeout:8000});
+  assert(await page.locator('#tcTermsUnit').isDisabled());
+  assert.equal(await page.locator('#tcTermsUnit').inputValue(),'h');
+  await page.locator('#tcTermsPrice').fill('90');
+  await page.locator('#tcTermsDate').fill('2026-06-08');
+  await page.locator('#tcTermsNote').fill('Revisión de la hora de bombeo QA');
+  await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (2)',criteria).waitFor();
+  await page.locator('#closeTask').click();
+  await page.locator('#catalogTariffRows').getByText(/90,00.*\/h/).waitFor();
+
   await page.evaluate(async id=>{closeTaskDialog();await editDailyReport(null,id,'2026-06-05');},fixture.other);
   await page.locator('#dailyManual').click();
   await page.locator('#daName0').fill('Bombeo en otra obra');
@@ -60,7 +71,7 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
    return {other,origin};
   },fixture);
   assert.equal(constraints.other.length,1);assert.equal(constraints.other[0].economic_terms,null);
-  assert.equal(constraints.origin.length,2);assert.equal(constraints.origin.find(x=>x.concept_id).economic_terms[0].price,85.025);
+  assert.equal(constraints.origin.length,2);assert.deepEqual(constraints.origin.find(x=>x.concept_id).economic_terms.map(x=>x.price),[85.025,90]);
   assert.deepEqual(errors,[]);
   console.log('PASS Chromium at 390px: real contract import/preview and atomic save; company origin/date; same resource in a second work report, no copied tariff or crew/machinery fields.');
  }finally{if(browser)await browser.close();server.kill();}

@@ -297,4 +297,10 @@ body>.elite-header{position:sticky;top:0;z-index:90}
 .tc-catalog-list{display:grid;gap:6px;margin-block:8px 12px}
 .tc-catalog-row{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:start;border-radius:var(--tc-radius);overflow-wrap:anywhere;}
 .tc-catalog-row span{color:#54657a;font-size:12px;flex-shrink:0;}
-.tc-catalog details{margin-block:8px 12px;}
+.tc-tariff-list{list-style:none;padding:0;margin:0;display:grid;gap:8px;}
+.tc-tariff-list li{padding:10px 0;border-bottom:1px solid #dfe7ef;overflow-wrap:anywhere;}
+.tc-tariff-price{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;}
+.tc-tariff-price span{font-variant-numeric:tabular-nums;font-weight:650;}
+.tc-tariff-list small{display:block;color:#54657a;margin-top:3px;}
+.tc-tariff-list li button{margin:5px 5px 0 0;}
+#tariffEditStatus:empty{display:none;}

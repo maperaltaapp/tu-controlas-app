@@ -568,7 +568,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(directoryQA.otherQuery,'');
   console.log('PASS directory search 852 fictitious companies: '+JSON.stringify({before:directoryQA.baseline,after:directoryQA.measured}));
   await company.click();
-  await page.getByRole('button',{name:'Catálogo',exact:true}).click();
+  await page.getByRole('button',{name:'Tarifario',exact:true}).click();
   await page.locator('#catalogNew').click();
   await page.fill('#catalogName','Bomba estacionaria QA');
   await page.selectOption('#catalogKind','machine');
@@ -578,7 +578,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await concept.waitFor();
   await concept.click();
   await page.locator('#catalogActive').click();
-  await page.getByText('Conceptos inactivos (1)',{exact:true}).click();
+  await page.getByText('Conceptos inactivos (1)',{exact:true}).waitFor();
   await concept.click();
   await page.locator('#catalogActive').click();
   await concept.waitFor();

@@ -79,10 +79,20 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   assert.match(await next().locator('[data-jornal-total]').innerText(),/255,00/);
   assert.equal(await next().locator('[data-jornal-choose]').count(),0);
   await page.evaluate(id=>tcOpenCompanyCatalog(id),fixture.company);
-  await page.getByText('Historial de precios de jornales',criteria).click();
-  const history=page.locator('#catalogJornalRows li');await history.first().waitFor();
+  const history=page.locator('#catalogTariffRows li');await history.first().waitFor();
+  assert.equal(await page.locator('.tc-catalog details').count(),0);
+  assert.equal(await history.filter({hasText:'80,00'}).count(),1);
+  assert.equal(await history.filter({hasText:'85,00'}).count(),1);
+  await history.filter({hasText:'80,00'}).getByText(/Vigente desde/).waitFor();
   await history.filter({hasText:'80,00'}).getByText(/Último uso.*Primera obra QA/).waitFor();
   await history.filter({hasText:'85,00'}).getByText(/Último uso.*Primera obra QA/).waitFor();
+  for(const width of [390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await history.first().evaluate(el=>el.getBoundingClientRect().right<=innerWidth),'Prices must fit in the viewport');
+   if(process.env.TC_TARIFF_SCREENSHOTS)await page.screenshot({path:process.env.TC_TARIFF_SCREENSHOTS+'/tarifario-despues-'+width+'.png'});
+  }
+  await page.setViewportSize({width:390,height:900});
+
   await day(fixture.other,'2026-11-19','Otra obra QA');
   await costs(fixture.other);assert.equal(await page.locator('[data-jornal-total]').count(),0);
   await page.getByText('Precio por elegir',criteria).waitFor();
