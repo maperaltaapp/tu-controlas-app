@@ -18,3 +18,7 @@ La función pura `jornalEstimate` reutiliza el cálculo monetario existente, exi
 El guardado existente de Partes (incluidos lotes) calcula el estimado del grupo de jornales y lo guarda junto con el parte, sin asiento. Costes de partes muestra el importe y «Editar precio estimado», con vista previa y reintento seguro. Editar el estimado no cambia la fecha de revisión operativa ni invalida otras valoraciones del día. Al confirmar una valoración oficial se deja de mostrar el estimado como un coste adicional. El rollback conserva los estimados históricos.
 
 Chromium 390 px con datos ficticios: valoración de referencia, 240 € automáticos, edición a 255 €, reintento tras perder respuesta, 240 € en el siguiente parte, lote de 160 € y 320 €, otra obra sin precio. PostgreSQL local probó ambos propietarios, tarifa por fecha, cero, sin dato y reversión. No desplegado.
+
+## Aclaración posterior de Martín
+
+No publicar la versión anterior #406. En Registro de empresas, un precio por recurso y unidad muestra la fecha y obra de su último uso (distinta de la vigencia). En el siguiente parte, si hay dos precios anteriores/nuevos, se ofrecen y no se aplica ninguno sin que el usuario elija. Una referencia de otra obra nunca se aplica automáticamente. Mantener el coste separado del libro económico. Cambios aún en candidata: historial de empresa y selección pendiente en SQL; falta integrar selector en Partes/Costes de partes, probar elección/último uso y publicar después.

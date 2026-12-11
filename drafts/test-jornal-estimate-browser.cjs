@@ -62,17 +62,35 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   await page.locator('#jornalPriceSave').click();
   await newer().locator('[data-jornal-total]').filter({hasText:'255,00'}).waitFor();
   await day(fixture.work,'2026-11-20','Siguiente parte QA');
-  await costs(fixture.work);
-  assert.match(await page.locator('.tc-report-cost-row').filter({hasText:'Siguiente parte QA'}).locator('[data-jornal-total]').innerText(),/240,00/);
+  await page.evaluate(async work=>{closeTaskDialog();await editDailyReport(null,work,'2026-11-20');},fixture.work);
+  await page.getByRole('button',{name:'Elegir precio de jornales',...criteria}).click();
+  const next=()=>page.locator('.tc-report-cost-row').filter({hasText:'Siguiente parte QA'});
+  await next().getByText('Precio por elegir',criteria).waitFor();
+  assert.equal(await next().locator('[data-jornal-total]').count(),0);
+  await next().getByRole('button',{name:'Elegir precio',...criteria}).click();
+  const values=await page.locator('#jornalKnownPrice option').allTextContents();
+  assert(values.some(t=>t.includes('80,00')&&t.includes('Primera obra QA')));
+  assert(values.some(t=>t.includes('85,00')));
+  await page.locator('#jornalKnownPrice').selectOption({label:values.find(t=>t.includes('80,00'))});
+  assert.match(await page.locator('#jornalPreview').innerText(),/240,00/);
+  await page.unroute(endpoint);
+  await page.locator('#jornalPriceSave').click();
+  await next().locator('[data-jornal-total]').filter({hasText:'240,00'}).waitFor();
+  await page.evaluate(id=>tcOpenCompanyCatalog(id),fixture.company);
+  await page.getByText('Historial de precios de jornales',criteria).click();
+  const history=page.locator('#catalogJornalRows li');await history.first().waitFor();
+  await history.filter({hasText:'80,00'}).getByText(/Último uso.*Primera obra QA/).waitFor();
+  await history.filter({hasText:'85,00'}).getByText(/Último uso.*Primera obra QA/).waitFor();
   await day(fixture.other,'2026-11-19','Otra obra QA');
   await costs(fixture.other);assert.equal(await page.locator('[data-jornal-total]').count(),0);
+  await page.getByText('Precio por elegir',criteria).waitFor();
   const batch=await page.evaluate(fixt=>eliteRequest('/rest/v1/rpc/tc_create_daily_report_batch',{method:'POST',body:JSON.stringify({
    target_work:fixt.work,target_batch:crypto.randomUUID(),expected_plan_revision:0,days:[2,4].map((n,i)=>({
     id:crypto.randomUUID(),date:'2026-11-'+String(23+i),activities:[{activity_id:null,activity_name:'Lote QA jornales',progress_pct:null,workers:0,machines:0,observations:'',
       contractor_id:fixt.company,concept_id:fixt.concept,actual_quantity:n}]
    }))
   })}),fixture);
-  assert.deepEqual(batch.reports.map(r=>r.jornal_estimates[0].amount),[160,320]);
+  assert.deepEqual(batch.reports.map(r=>r.jornal_estimates[0].basis),['pendiente','pendiente']);
   assert.equal(tries,2);
   const ledger=await page.evaluate(id=>readAll('elite_work_economic_entries','work_id=eq.'+id),fixture.work);
   assert.equal(ledger.length,1);assert.equal(ledger[0].kind,'accrual');assert.equal(Number(ledger[0].amount),240);
@@ -82,6 +100,6 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   await newer().getByText('Última valoración:',{exact:false}).waitFor();
   assert.equal(await newer().locator('[data-jornal-total]').count(),0,'The estimate is not shown as a second cost once valued');
   assert.deepEqual(errors,[]);
-  console.log('PASS 390 px: valoración inicial, guardado automático del parte, 240 €, edición puntual 255 €, siguiente parte 240 €, sin trasladar importe a otra obra ni añadir asiento.');
+  console.log('PASS 390 px: valoración inicial, 240 € iniciales, edición a 255 €, siguiente parte sin precio elegido, alternativas y confirmación; último uso por obra/fecha, lotes y sin asiento extra.');
  }finally{if(browser)await browser.close();server.kill();}
 })().catch(err=>{console.error(err);process.exit(1);});

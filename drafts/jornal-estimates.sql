@@ -20,6 +20,7 @@ declare
  bad_count integer;
  different_rates integer;
  basis text;
+ choices jsonb;
 begin
  -- Do not recalculate records imported or restored by maintenance jobs.
  if new.user_id is distinct from (select auth.uid()) or current_setting('elite.daily_report_sync',true) is distinct from 'on' then
@@ -61,12 +62,13 @@ begin
  order by 1
  loop
   if g.quantity is null or g.quantity<0 or g.quantity>100000000000 then continue;end if;
-  stored:=null;prev:=null;candidate:=null;basis:=null;
+  stored:=null;prev:=null;candidate:=null;basis:=null;choices:='[]';
   select e into prev from jsonb_array_elements(old_estimates) e where e->'activity_key'=g.activity_key;
   if manual then
    if prev is null then continue;end if;
    select e into stored from jsonb_array_elements(supplied) e where e->'activity_key'=g.activity_key;
    if stored is null then raise exception 'No se puede quitar una estimación en esta edición.';end if;
+   choices:=coalesce(prev->'choices','[]');
    if stored is not distinct from prev then
     candidate:=(prev->>'price')::numeric;basis:=prev->>'basis';
    else
@@ -77,7 +79,7 @@ begin
     end if;
    end if;
   elsif prev is not null then
-   candidate:=(prev->>'price')::numeric;basis:=prev->>'basis';
+   candidate:=(prev->>'price')::numeric;basis:=prev->>'basis';choices:=coalesce(prev->'choices','[]');
   else
    with history as (
     select e.entry_date,(e.valuation#>>'{snapshot,price}')::numeric price
@@ -90,7 +92,6 @@ begin
         and newer.kind='accrual' and newer.entry_date<new.report_date and newer.valuation#>>'{input,previous_id}'=e.id::text)
    ), recent as (select price from history where entry_date=(select max(entry_date) from history))
    select min(price),count(distinct price) into prior_rate,different_rates from recent;
-   if prior_rate is null then continue;end if;
    with eligible as (
     select a.activity_id,v.term
     from public.elite_work_contractors a
@@ -107,15 +108,48 @@ begin
     case when count(distinct case when jsonb_typeof(term->'price')='number' then (term->>'price')::numeric end)=1
       then min(case when jsonb_typeof(term->'price')='number' then (term->>'price')::numeric end) else null end
     into rate_count,bad_count,candidate from chosen;
-   if bad_count>0 or (rate_count>0 and candidate is null) then continue;end if;
-   if rate_count>0 then basis:='tarifa vigente';
+   -- Keep alternatives with their origin. No earlier write, different company,
+   -- or different unit can enter this list.
+   with used as (
+    select d.work_id,d.report_date as day,(v->>'price')::numeric price,'Parte'::text as source
+    from public.elite_daily_reports d
+    cross join lateral jsonb_array_elements(coalesce(d.jornal_estimates,'[]')) v
+    where d.user_id=new.user_id and d.report_date<new.report_date
+       and v#>>'{activity_key,2}'=g.activity_key->>2 and v#>>'{activity_key,3}'=g.activity_key->>3
+       and v->>'basis' in ('manual','tarifa vigente','valoración anterior') and jsonb_typeof(v->'price')='number'
+    union all
+    select e.work_id,e.entry_date,(e.valuation#>>'{snapshot,price}')::numeric,'Valoración'
+    from public.elite_work_economic_entries e
+    where e.user_id=new.user_id and e.kind='accrual' and e.entry_date<new.report_date
+       and e.valuation#>>'{input,activity_key,2}'=g.activity_key->>2 and e.valuation#>>'{input,activity_key,3}'=g.activity_key->>3
+       and e.valuation#>>'{input,void}'='false' and e.valuation#>>'{snapshot,unit}'='jornal'
+       and coalesce(e.valuation#>>'{snapshot,mode}','unit')='unit' and jsonb_typeof(e.valuation#>'{snapshot,price}')='number'
+       and not exists(select 1 from public.elite_work_economic_entries e2 where e2.user_id=e.user_id and e2.work_id=e.work_id
+        and e2.kind='accrual' and e2.entry_date<new.report_date and e2.valuation#>>'{input,previous_id}'=e.id::text)
+    union all
+    select a.work_id,(t->>'valid_from')::date,(t->>'price')::numeric,'Tarifa'
+    from public.elite_work_contractors a cross join lateral jsonb_array_elements(coalesce(a.economic_terms,'[]')) t
+    where a.user_id=new.user_id and a.contractor_id::text=g.activity_key->>2 and a.concept_id::text=g.activity_key->>3
+       and t->>'mode'='unit' and t->>'unit'='jornal' and jsonb_typeof(t->'price')='number' and t->>'valid_from'<=new.report_date::text
+   ), by_price as (
+    select distinct on (price) work_id,day,price,source from used where price between 0 and 10000000000
+    order by price,case when work_id=new.work_id then 0 else 1 end,day desc,work_id,source
+   ), bounded as (
+    select * from by_price order by (work_id=new.work_id) desc,day desc,price limit 25
+   )
+   select coalesce(jsonb_agg(jsonb_build_object('price',price,'work_id',work_id,'date',day,'source',source)
+      order by (work_id=new.work_id) desc,day desc,price),'[]') into choices from bounded;
+   if jsonb_array_length(choices)=0 then continue;end if;
+   if jsonb_array_length(choices)>1 or prior_rate is null or bad_count>0 or (rate_count>0 and candidate is null) then
+    candidate:=null;basis:='pendiente';
+   elsif rate_count>0 then basis:='tarifa vigente';
    elsif different_rates=1 then candidate:=prior_rate;basis:='valoración anterior';
-   else continue;end if;
+   else candidate:=null;basis:='pendiente';end if;
   end if;
   if candidate<0 or candidate>10000000000 or round(g.quantity*candidate,2)>10000000000 then
    if manual then raise exception 'El coste estimado supera el límite.';else continue;end if;
   end if;
-  estimated:=estimated||jsonb_build_array(jsonb_build_object('activity_key',g.activity_key,'quantity',g.quantity,'price',candidate,'amount',round(g.quantity*candidate,2),'basis',basis));
+  estimated:=estimated||jsonb_build_array(jsonb_build_object('activity_key',g.activity_key,'quantity',g.quantity,'price',candidate,'amount',round(g.quantity*candidate,2),'basis',basis,'choices',choices));
  end loop;
  new.jornal_estimates:=nullif(estimated,'[]');
  -- Editing an estimate does not invalidate other valuation revisions on this report.
