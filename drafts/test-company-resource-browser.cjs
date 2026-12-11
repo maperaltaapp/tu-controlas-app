@@ -75,4 +75,8 @@ const assert=require('node:assert/strict'),os=require('node:os'),fs=require('nod
   assert.deepEqual(errors,[]);
   console.log('PASS Chromium at 390px: real contract import/preview and atomic save; company origin/date; same resource in a second work report, no copied tariff or crew/machinery fields.');
  }finally{if(browser)await browser.close();server.kill();}
+ const workbookQa=spawnSync(process.execPath,[path.join(__dirname,'test-company-tariff-workbook-browser.cjs')],{
+  cwd:root,env:{...process.env,TC_GANTT_QA_PORT:String(port+3)},stdio:'inherit'
+ });
+ assert.equal(workbookQa.status,0,workbookQa.error?.message||'Workbook browser QA failed');
 })().catch(err=>{console.error(err);process.exit(1);});

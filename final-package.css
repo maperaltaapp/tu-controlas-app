@@ -304,3 +304,7 @@ body>.elite-header{position:sticky;top:0;z-index:90}
 .tc-tariff-list small{display:block;color:#54657a;margin-top:3px;}
 .tc-tariff-list li button{margin:5px 5px 0 0;}
 #tariffEditStatus:empty{display:none;}
+
+#tariffWorkbookForm[hidden],#tariffWorkbookForm [hidden]{display:none!important;}
+#tariffWorkbookForm .tc-tariff-list label.inline{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin:0;}
+#tariffWorkbookForm .tc-tariff-list input[type=checkbox]{width:17px;height:17px;flex:none;margin:0;}

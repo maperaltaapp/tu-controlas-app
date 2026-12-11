@@ -311,12 +311,15 @@ async function readTables(file,consent=false){
  if(/\.(csv|tsv|txt)$/.test(filename))return [{label:file.name,rows:costCsvRows(await file.text())}];
  if(filename.endsWith('.xlsx')){
   const entries=await zipEntries(await file.arrayBuffer());
+  const workbook=entries.get('xl/workbook.xml');
+  const flag=workbook?parseSheetXML(workbook,DOMParser).getElementsByTagName('workbookPr')[0]?.getAttribute('date1904'):null;
+  const date1904=flag==='1'||flag==='true';
   return workbookSheets(entries,DOMParser).map(sheet=>{
    try{
     // Preview only the numeric result stored by Excel. Never run formulas or follow links.
     const formulaRows=[];
     const rows=rowsFromSheet(entries,sheet.id,DOMParser,{typedNumbers:true,complete:true,formulaRows});
-    return {label:sheet.label,rows,formulaRows};
+    return {label:sheet.label,rows,formulaRows,date1904};
    }
    catch(error){return {label:sheet.label,rows:[],error:error.message};}
   });
