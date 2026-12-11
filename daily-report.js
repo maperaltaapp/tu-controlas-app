@@ -521,6 +521,9 @@ renderFollowEditor=function(){
   <label>Actividad del Gantt<select id="dailyActivity"><option value="">Seleccionar</option>${suggested.length?`<optgroup label="Previstas para este día">${suggested.map(option).join('')}</optgroup>`:''}${others.length?`<optgroup label="Otras actividades">${others.map(option).join('')}</optgroup>`:''}</select></label>
   ${replaceable.length?`<label>Acción<select id="dailyActivityAction"><option value="add">Añadir al parte</option>${replaceable.map(({entry,index})=>`<option value="${index}">Sustituir ${esc(entry.activity_name||'trabajo manual')}</option>`).join('')}</select></label>`:''}
   <button id="dailyAdd" type="button" class="light" disabled>Añadir actividad</button></details>`:'';
+ const journalRows=Array.isArray(original?.jornal_estimates)?original.jornal_estimates:[];
+ const journalPending=journalRows.some(row=>row.basis==='pendiente');
+ const journalButton=journalRows.length?`<button id="dailyJornalPrices" type="button" class="light">${journalPending?'Elegir precio de jornales':'Coste estimado de jornales'}</button>`:'';
  const dialog=dialogForm(`<form id="dailyForm" class="tc-daily-form"><div class="top"><h2>${original?'Editar':'Nuevo'} parte diario</h2><button id="closeTask" aria-label="Cerrar" type="button" class="light">✕</button></div><div class="form-pair"><label>Obra<select id="dailyWork" required ${original?'disabled':''}><option value="">Elige obra</option>${works.map(w=>`<option value="${w.id}" ${w.id===draft.work_id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Fecha<input id="dailyDate" type="date" min="2000-01-01" max="${planningToday()}" required value="${draft.report_date}" ${original?'readonly':''}></label></div>
  ${original?.format_version!==2&&original?`<details class="tc-daily-legacy"><summary>Información anterior conservada</summary><p>${esc(original.notes||'Sin observaciones generales.')}</p>${original.progress_note?`<p>${esc(original.progress_note)}</p>`:''}<p class="small">Los datos y recursos del parte anterior se conservan íntegros. Su porcentaje global no se convierte en avance de una actividad.</p></details>`:''}
  ${previous?`<button id="dailyCopyLast" type="button" class="light">Reutilizar trabajos del ${esc(previous.report_date.split('-').reverse().join('/'))}</button>`:''}
@@ -529,8 +532,19 @@ renderFollowEditor=function(){
  <div id="dailyActivities">${draft.activities.map(entryEditor).join('')}</div>${picker}
  ${draft.work_id?'<button id="dailyManual" type="button" class="light">Añadir trabajo manual</button>':''}
  <div id="dailyError" class="status err" role="status"></div><div class="form-actions"><button id="dailySave" class="dark" ${draft.activities.length?'':'disabled'}>Guardar parte</button>${!original&&draft.activities.length&&draft.work_id?'<button id="dailyBatch" type="button" class="light">Repetir en otros días</button>':''}${original?.batch_id&&batchUnavailable?'<button id="dailyBatchRetry" type="button" class="light">Comprobar lote</button><span id="dailyBatchStatus" role="status">No se pudo cargar el lote. Puedes editar esta jornada.</span>':''}${!batchUnavailable&&original?.batch_id&&DAILY_REPORTS.filter(report=>report.batch_id===original.batch_id&&report.work_id===original.work_id).length>1?'<button id="dailyBatch" type="button" class="light">Editar jornadas del lote</button>':''}<button id="dailyHistory" type="button" class="light">Historial</button></div></form>`);
+ if(journalButton)dialog.querySelector('#dailyForm')?.insertAdjacentHTML('beforeend',journalButton);
  const form=$('dailyForm'),owner=session?.user?.id,epoch=sessionEpoch,nav=navigation,token=request;
  const current=()=>!!owner&&session?.user?.id===owner&&!!session?.access_token&&epoch===sessionEpoch&&nav===navigation&&token===request&&$('dailyForm')===form;
+ if($('dailyJornalPrices'))$('dailyJornalPrices').onclick=()=>{
+  if(!current()||busy||!original?.id)return;
+  collect();
+  if(draftSignature(draft.activities)!==initialActivities){
+   $('dailyError').textContent='Guarda los cambios del parte antes de elegir el precio.';return;
+  }
+  const id=original.id,work=draft.work_id;
+  const keepsScope=()=>!!owner&&owner===session?.user?.id&&epoch===sessionEpoch&&nav===navigation&&token===request;
+  root.TCExecutionCosts?.open(work,{reportId:id,guard:keepsScope,onSaved:()=>{if(keepsScope())void editDailyReport(id);}});
+ };
  if($('dailyCopyLast'))$('dailyCopyLast').onclick=()=>{
   if(!current()||busy||original||!previous)return;
   collect();
@@ -708,8 +722,14 @@ saveDailyReport=async function(event){
   pendingSave=null;
   DAILY_REPORTS=DAILY_REPORTS.filter(r=>r.id!==saved.id).concat(saved);WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==expected.work_id).concat(plans);OWN_TASKS=OWN_TASKS.filter(t=>t.work_id!==expected.work_id).concat(tasks);
   followWork=expected.work_id;closeTaskDialog();release();
-  statusMessage(expected.activities.some(a=>Number.isFinite(a.progress_pct))?'Parte y avance guardados y verificados.':'Parte guardado y verificado.');
+  const requestedPrice=Array.isArray(saved.jornal_estimates)&&saved.jornal_estimates.some(row=>row.basis==='pendiente');
+  statusMessage(requestedPrice?'Parte guardado. Falta elegir el precio de los jornales.':expected.activities.some(a=>Number.isFinite(a.progress_pct))?'Parte y avance guardados y verificados.':'Parte guardado y verificado.');
   await openFollowup();
+  if(requestedPrice&&session?.user?.id===saved.user_id&&mode==='followup'&&followWork===saved.work_id){
+   const reportEpoch=sessionEpoch,reportNav=navigation;
+   const keepsSelection=()=>session?.user?.id===saved.user_id&&sessionEpoch===reportEpoch&&navigation===reportNav&&followWork===saved.work_id;
+   void root.TCExecutionCosts?.open(saved.work_id,{reportId:saved.id,guard:keepsSelection,onSaved:()=>{}});
+  }
  }catch(error){if(active()){renderFollowEditor();$('dailyError').textContent=error instanceof TypeError&&pendingSave===draft.id?'Guardado sin confirmar. El borrador sigue abierto. Cuando vuelva la conexión, toca Guardar parte.':error.message;}}
  finally{release();}
 };

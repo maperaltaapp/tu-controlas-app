@@ -50,6 +50,9 @@ jobs:
       - name: Verificar contrato y recurso en dos obras de prueba
         run: node drafts/test-company-resource-browser.cjs
 
+      - name: Verificar estimación de jornales y edición puntual
+        run: node drafts/test-jornal-estimate-browser.cjs
+
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
         uses: actions/upload-artifact@v7

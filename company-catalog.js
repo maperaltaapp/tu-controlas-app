@@ -32,6 +32,44 @@ function companyConditionHistory(rows,works,company,owner){
  }
  return out.sort((a,b)=>b.date.localeCompare(a.date)||a.work.localeCompare(b.work,'es'));
 }
+// Dates of use come from saved parts, not the contract's effective date.
+function companyJornalPrices({company,owner,works,assignments=[],reports=[],valuations=[]}){
+ const worksById=new Map(works.filter(w=>w.user_id===owner).map(w=>[w.id,w]));
+ const own=row=>row.user_id===owner&&worksById.has(row.work_id);
+ const names=new Map((company.catalog||[]).map(row=>[row.id,row.name]));
+ const result=new Map(),records=new Map(reports.filter(own).map(row=>[row.id,row]));
+ const civil=date=>{
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+  const d=new Date(date+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===date;
+ };
+ const register=(work,concept,price,date,kind,resource)=>{
+  if(!concept||!worksById.has(work)||!Number.isFinite(price)||price<0||price>1e10||!civil(date))return;
+  const id=JSON.stringify([concept,price]);let row=result.get(id);
+  if(!row){row={concept,resource:names.get(concept)||resource||'Recurso',unit:'jornal',price,lastUse:null,lastRegistered:null};result.set(id,row);}
+  const entry={work,workName:worksById.get(work).name,date,kind};
+  const field=kind==='Tarifa'?'lastRegistered':'lastUse',current=row[field];
+  if(!current||date>current.date||date===current.date&&((kind==='Valoración'&&current.kind!=='Valoración')||kind===current.kind&&work.localeCompare(current.work)<0))row[field]=entry;
+ };
+ for(const a of assignments.filter(own)){
+  if(a.contractor_id!==company.id)continue;
+  for(const term of a.economic_terms||[])if(term?.mode==='unit'&&term.unit==='jornal')register(a.work_id,a.concept_id,term.price,term.valid_from,'Tarifa',a.concept_name);
+ }
+ for(const r of records.values()){
+  for(const e of r.jornal_estimates||[]){
+   const key=e?.activity_key;
+   if(!Array.isArray(key)||key.length!==4||key[2]!==company.id||!['manual','tarifa vigente','valoración anterior'].includes(e.basis))continue;
+   register(r.work_id,key[3],e.price,r.report_date,'Estimación',null);
+  }
+ }
+ const inScope=valuations.filter(row=>own(row)&&row.kind==='accrual');
+ const replaced=new Set(inScope.map(row=>row.valuation?.input?.previous_id).filter(Boolean));
+ for(const e of inScope){
+  const v=e.valuation,k=v?.input?.activity_key,r=records.get(v?.input?.report_id);
+  if(replaced.has(e.id)||!r||r.work_id!==e.work_id||k?.[2]!==company.id||v.input.void!==false||v.snapshot?.unit!=='jornal'||(v.snapshot.mode??'unit')!=='unit')continue;
+  register(e.work_id,k[3],v.snapshot.price,r.report_date,'Valoración',v.snapshot.resource);
+ }
+ return [...result.values()].sort((a,b)=>a.resource.localeCompare(b.resource,'es')||(b.lastUse?.date||b.lastRegistered?.date||'').localeCompare(a.lastUse?.date||a.lastRegistered?.date||'')||a.price-b.price);
+}
 root.tcOpenCompanyCatalog=function(id){
  const company=CONTRACTORS.find(row=>row.id===id);
  const owner=session?.user?.id,epoch=sessionEpoch;
@@ -39,7 +77,7 @@ root.tcOpenCompanyCatalog=function(id){
  const list=company.catalog||[];
  const entries=rows=>rows.map(item=>`<button class="tc-catalog-row light" type="button" data-catalog-item="${esc(item.id)}"><b>${esc(item.name)}</b><span>${esc(TYPES[item.kind])} · ${esc(item.unit)}</span></button>`).join('');
  const inactive=list.filter(item=>!item.active);
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Catálogo de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div class="tc-catalog-list">${entries(list.filter(item=>item.active))||'<p class="small">Sin conceptos activos.</p>'}</div>${inactive.length?`<details><summary>Conceptos inactivos (${inactive.length})</summary><div class="tc-catalog-list">${entries(inactive)}</div></details>`:''}<button id="catalogNew" class="dark" type="button">+ Concepto</button><details id="catalogConditions"><summary>Contratos y tarifas por obra</summary><div id="catalogConditionRows" role="status"></div></details></div>`);
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Catálogo de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div class="tc-catalog-list">${entries(list.filter(item=>item.active))||'<p class="small">Sin conceptos activos.</p>'}</div>${inactive.length?`<details><summary>Conceptos inactivos (${inactive.length})</summary><div class="tc-catalog-list">${entries(inactive)}</div></details>`:''}<button id="catalogNew" class="dark" type="button">+ Concepto</button><details id="catalogConditions"><summary>Contratos y tarifas por obra</summary><div id="catalogConditionRows" role="status"></div></details><details id="catalogJornalPrices"><summary>Historial de precios de jornales</summary><div id="catalogJornalRows" role="status"></div></details></div>`);
  dialog.querySelector('#closeTask').onclick=()=>editContractor(id);
  dialog.querySelector('#catalogNew').onclick=()=>editCatalogItem(company);
  dialog.querySelectorAll('[data-catalog-item]').forEach(button=>button.onclick=()=>editCatalogItem(company,list.find(item=>item.id===button.dataset.catalogItem)));
@@ -58,6 +96,31 @@ root.tcOpenCompanyCatalog=function(id){
    const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
    rows.innerHTML=entries.length?'<ul>'+entries.map(item=>`<li><strong>${esc(item.resource)}</strong> · ${esc(money.format(item.price)+(item.mode==='unit'?'/'+item.unit:''))}<br>${esc(item.work)} · Vigente desde ${esc(workDateLabel(item.date))}${item.reference?' · '+esc(item.reference):''}</li>`).join('')+'</ul>':'Sin tarifas o contratos registrados.';
   }catch{if(live())rows.textContent='No se pudieron consultar. Cerrá y volvé a abrir el historial.';}
+ };
+ const pricePanel=dialog.querySelector('#catalogJornalPrices'),priceRows=dialog.querySelector('#catalogJornalRows');
+ let priceRequest=0;
+ pricePanel.ontoggle=async()=>{
+  const ticket=++priceRequest;if(!pricePanel.open)return;
+  const live=()=>dialog.isConnected&&ticket===priceRequest&&pricePanel.open&&session?.user?.id===owner&&sessionEpoch===epoch&&session?.access_token;
+  if(!live())return;
+  priceRows.textContent='Cargando…';
+  try{
+   const uid='user_id=eq.'+encodeURIComponent(owner),companyFilter='contractor_id=eq.'+encodeURIComponent(id);
+   const reportScope=uid+'&activities=cs.'+encodeURIComponent(JSON.stringify([{contractor_id:id}]))+'&order=report_date.desc,id.asc';
+   const readReports=async()=>{
+    try{return await readAll('elite_daily_reports',reportScope,'id,user_id,work_id,report_date,jornal_estimates');}
+    catch(e){if(!['42703','PGRST204'].includes(e?.code)||!live())throw e;return readAll('elite_daily_reports',reportScope,'id,user_id,work_id,report_date');}
+   };
+   const [assignments,reports,valuations]=await Promise.all([
+    readAll('elite_work_contractors',uid+'&'+companyFilter+'&order=id.asc','id,user_id,work_id,contractor_id,concept_id,concept_name,economic_terms'),
+    readReports(),
+    readAll('elite_work_economic_entries',uid+'&kind=eq.accrual&valuation->input->activity_key->>2=eq.'+encodeURIComponent(id)+'&order=id.asc','id,user_id,work_id,kind,valuation'),
+   ]);
+   if(!live())return;
+   const data=companyJornalPrices({company,owner,works:NATIVE_WORKS,assignments,reports,valuations});
+   const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:4});
+   priceRows.innerHTML=data.length?'<ul>'+data.map(row=>`<li><strong>${esc(row.resource)} · ${esc(money.format(row.price))}/jornal</strong><br>${row.lastUse?`Último uso: ${esc(workDateLabel(row.lastUse.date))} · ${esc(row.lastUse.workName)} · ${esc(row.lastUse.kind)}`:row.lastRegistered?`Vigente desde ${esc(workDateLabel(row.lastRegistered.date))} · ${esc(row.lastRegistered.workName)} · Sin uso registrado`:'Sin uso registrado'}</li>`).join('')+'</ul>':'Sin precios de jornales registrados.';
+  }catch{if(live())priceRows.textContent='No se pudieron consultar los precios. Cerrá y volvé a abrir el historial.';}
  };
 };
 function editCatalogItem(company,currentItem){
@@ -90,5 +153,5 @@ function editCatalogItem(company,currentItem){
  form.onsubmit=event=>{event.preventDefault();void save({...item,name:field('catalogName').value.trim(),kind:field('catalogKind').value,unit:field('catalogUnit').value})};
  if(currentItem)field('catalogActive').onclick=()=>save({...item,active:!item.active});
 }
-if(typeof module!=='undefined')module.exports={companyConditionHistory,catalogOriginPlan};
+if(typeof module!=='undefined')module.exports={companyConditionHistory,catalogOriginPlan,companyJornalPrices};
 })(typeof window==='undefined'?globalThis:window);

@@ -70,7 +70,7 @@ async function checkFixedContract(reconciled){
    for(const date of ['2020-05-01','2020-05-02','2020-05-03'])await eliteRequest('/rest/v1/elite_daily_reports',{method:'POST',body:JSON.stringify({id:crypto.randomUUID(),work_id:work,report_date:date,notes:'Parte anterior no valorable QA',labor:[],machines:[],incidents:[]})});
   },WORK);
   const scopeRequest=page.waitForResponse(response=>{
-   const args=new URL(response.url());return args.pathname.endsWith('/rest/v1/elite_daily_reports')&&args.searchParams.get('activities')==='neq.[]';
+   const args=new URL(response.url());return response.ok()&&args.pathname.endsWith('/rest/v1/elite_daily_reports')&&args.searchParams.get('activities')==='neq.[]';
   });
   await page.locator('#ecReportCosts').click();
   const response=await scopeRequest;
