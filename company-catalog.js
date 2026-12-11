@@ -97,10 +97,11 @@ root.tcOpenCompanyCatalog=function(id){
  const list=company.catalog||[];
  const entries=rows=>rows.map(item=>`<button class="tc-catalog-row light" type="button" data-catalog-item="${esc(item.id)}"><b>${esc(item.name)}</b><span>${esc(TYPES[item.kind])} · ${esc(item.unit)}</span></button>`).join('');
  const inactive=list.filter(item=>!item.active);
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Tarifario de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div id="catalogTariffStatus" role="status"></div><p id="tariffEditStatus" class="status err" role="status"></p><ul id="catalogTariffRows" class="tc-tariff-list" aria-label="Precios"></ul><div id="catalogUnpriced" class="tc-catalog-list">${entries(list.filter(item=>item.active))}</div>${inactive.length?`<p class="small">Conceptos inactivos (${inactive.length})</p><div class="tc-catalog-list">${entries(inactive)}</div>`:''}<button id="catalogNew" class="dark" type="button">+ Concepto</button></div>`);
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Tarifario de ${esc(company.name)}</h2><button id="closeTask" aria-label="Volver a la empresa" class="light" type="button">✕</button></div><div id="catalogTariffStatus" role="status"></div><p id="tariffEditStatus" class="status err" role="status"></p><ul id="catalogTariffRows" class="tc-tariff-list" aria-label="Precios"></ul><div id="catalogUnpriced" class="tc-catalog-list">${entries(list.filter(item=>item.active))}</div>${inactive.length?`<p class="small">Conceptos inactivos (${inactive.length})</p><div class="tc-catalog-list">${entries(inactive)}</div>`:''}<div class="form-actions"><button id="catalogNew" class="dark" type="button">+ Concepto</button>${root.tcOpenTariffWorkbook?`<button id="catalogWorkbook" class="light" type="button">Importar tarifas de Excel</button>`:''}</div></div>`);
  const control=id=>dialog.querySelector('#'+id);
  control('closeTask').onclick=()=>editContractor(id);
  control('catalogNew').onclick=()=>editCatalogItem(company);
+ if(control('catalogWorkbook'))control('catalogWorkbook').onclick=()=>root.tcOpenTariffWorkbook(id);
  const bind=()=>dialog.querySelectorAll('[data-catalog-item]').forEach(button=>button.onclick=()=>{
   const item=list.find(row=>row.id===button.dataset.catalogItem);
   if(item)editCatalogItem(company,item);
