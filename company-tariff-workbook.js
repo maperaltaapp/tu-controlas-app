@@ -7,10 +7,12 @@ root.tcOpenTariffWorkbook=async function(id){
  const owner=session?.user?.id,epoch=sessionEpoch;
  if(!owner||!session?.access_token||!root.TCCompanyContractImport||!root.TCCompanyTerms)return;
  const quit=()=>root.tcOpenCompanyCatalog(id);
- const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Importar tarifas de Excel</h2><button id="closeTask" type="button" class="light" aria-label="Volver al tarifario">✕</button></div><p id="tariffWorkbookCompany"></p><form id="tariffWorkbookForm" hidden>
+ const dialog=dialogForm(`<div class="tc-catalog"><div class="top"><h2>Importar tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver al tarifario">✕</button></div><p id="tariffWorkbookCompany"></p><form id="tariffWorkbookForm" hidden>
  <label>Obra<select id="tariffWorkbookWork" required></select></label>
- <div class="form-pair"><label>Tipo si no figura en Excel<select id="tariffWorkbookKind" required>${Object.entries(kinds).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></label><label>Vigencia si no figura en Excel<input id="tariffWorkbookDate" type="date" min="1990-01-01" max="2100-12-31" required value="${esc(planningToday())}"></label></div>
- <label>Archivo Excel<input id="tariffWorkbookFile" type="file" accept=".xlsx"></label><label id="tariffWorkbookSheetLabel" hidden>Hoja<select id="tariffWorkbookSheet"></select></label>
+ <div class="form-pair"><label>Tipo si no figura en el archivo<select id="tariffWorkbookKind" required>${Object.entries(kinds).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></label><label>Vigencia si no figura en el archivo<input id="tariffWorkbookDate" type="date" min="1990-01-01" max="2100-12-31" required value="${esc(planningToday())}"></label></div>
+ <label>Archivo Excel o PDF<input id="tariffWorkbookFile" type="file" accept=".xlsx,.pdf"></label>
+ <div id="tariffPdfOptions" hidden><label class="inline"><input id="tariffPdfConsent" type="checkbox"> Cargar lector PDF (PDF.js desde cdnjs)</label><small>El archivo se lee en este dispositivo.</small></div>
+ <label id="tariffPdfUnitLabel" hidden>Unidad si no figura en el PDF<select id="tariffPdfUnit"><option value="">Selecciona la unidad</option><option value="h">Hora</option><option value="día">Día</option><option value="ud">Unidad</option><option value="servicio">Servicio</option><option value="jornal">Jornal</option><option value="ml">Metro lineal</option><option value="t">Tonelada</option></select></label><label id="tariffWorkbookSheetLabel" hidden>Hoja<select id="tariffWorkbookSheet"></select></label>
  <div id="tariffWorkbookPreview"></div><button id="tariffWorkbookApply" type="submit" class="dark" hidden>Guardar tarifas seleccionadas</button></form>
  <p id="tariffWorkbookStatus" class="status" role="status">Cargando obras de la empresa…</p></div>`);
  const $=n=>dialog.querySelector('#'+n);
@@ -41,7 +43,7 @@ root.tcOpenTariffWorkbook=async function(id){
   $('tariffWorkbookCompany').textContent=company.name;
   if(!works.length)throw Error('Vincula la empresa a una obra activa para importar su contrato. No se asignarán tarifas a otras obras.');
   $('tariffWorkbookWork').innerHTML='<option value="">Selecciona la obra</option>'+works.map(w=>`<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
-  form.hidden=false;status.textContent='Excel con columnas Recurso, Unidad y Precio.';
+  form.hidden=false;status.textContent='Excel o PDF con texto. Revisa las tarifas antes de guardar.';
  }catch(e){if(current())error(e);return;}
  let sheets=[],proposals=[];
  const selected=()=>[...preview.querySelectorAll('[data-tariff-row]:checked')].map(n=>proposals[Number(n.dataset.tariffRow)]);
@@ -54,7 +56,7 @@ root.tcOpenTariffWorkbook=async function(id){
   const anchor=anchors.get($('tariffWorkbookWork').value),sheet=sheets[Number($('tariffWorkbookSheet').value)];
   if(!anchor){status.textContent='Selecciona la obra a la que corresponde el contrato.';return;}
   try{
-   const defaults={kind:$('tariffWorkbookKind').value,date:$('tariffWorkbookDate').value};
+   const defaults={kind:$('tariffWorkbookKind').value,date:$('tariffWorkbookDate').value,unit:$('tariffPdfUnit').value};
    const catalog=new Map(),linked=new Map();
    for(const resource of company.catalog||[]){
     const id=identity(resource.kind,resource.name);
@@ -72,31 +74,37 @@ root.tcOpenTariffWorkbook=async function(id){
     return {...r,existing:existing||null};
    });
    preview.innerHTML='<ul class="tc-tariff-list" aria-label="Vista previa">'+proposals.map((r,i)=>{
-    const label=`Fila ${r.line} · ${r.name||'Sin nombre'}`;
+    const label=`${typeof r.line==='number'?'Fila '+r.line:r.line} · ${r.name||'Sin nombre'}`;
     if(r.error)return `<li><strong>${esc(label)}</strong><small>${esc(r.error)}</small></li>`;
     return `<li><label class="inline"><input type="checkbox" data-tariff-row="${i}"${i<40?' checked':''}> <strong>${esc(label)}</strong></label><small>${esc(money.format(r.term.price)+'/'+r.term.unit)} · Vigente desde ${esc(workDateLabel(r.term.valid_from))} · ${r.existing?'Nueva revisión':'Nuevo precio'}</small></li>`;
    }).join('')+'</ul>';
-   status.textContent='Revisa las filas y selecciona hasta 40. Todavía no se guardó nada.';
+   status.textContent=sheet.source==='PDF'?'Comprueba descripción, precio y unidad con el PDF. Selecciona hasta 40. Todavía no se guardó nada.':'Revisa las filas y selecciona hasta 40. Todavía no se guardó nada.';
    update();
   }catch(e){error(e);}
  }
  preview.onchange=update;
- for(const n of ['tariffWorkbookWork','tariffWorkbookKind','tariffWorkbookDate','tariffWorkbookSheet'])$(n).onchange=review;
- $('tariffWorkbookFile').onchange=async()=>{
+ for(const n of ['tariffWorkbookWork','tariffWorkbookKind','tariffWorkbookDate','tariffWorkbookSheet','tariffPdfUnit'])$(n).onchange=review;
+ async function readTariffFile(){
   if(!current()||saving||pending)return;
   const ticket=++reading,file=$('tariffWorkbookFile').files?.[0];
   sheets=[];proposals=[];preview.innerHTML='';apply.hidden=true;$('tariffWorkbookSheetLabel').hidden=true;
-  if(!file){status.textContent='Selecciona un archivo Excel.';return;}
-  status.textContent='Leyendo Excel en este dispositivo…';
+  const pdf=/\.pdf$/i.test(file?.name||'');
+  $('tariffPdfOptions').hidden=!pdf;$('tariffPdfUnitLabel').hidden=true;status.className='status';
+  if(!file){status.textContent='Selecciona un Excel o PDF.';return;}
+  if(pdf&&!$('tariffPdfConsent').checked){status.textContent='Activa el lector PDF para revisar el archivo.';return;}
+  status.textContent='Leyendo el archivo en este dispositivo…';
   try{
-   const data=await root.TCCompanyContractImport.inspectTariffWorkbook(file);
+   const data=await root.TCCompanyContractImport.inspectTariffFile(file,$('tariffPdfConsent').checked);
    if(!current()||ticket!==reading)return;
    sheets=data.filter(t=>!t.error);
-   if(!sheets.length)throw Error('No se pudo leer una hoja válida en el Excel.');
+   if(!sheets.length)throw Error('No se pudo leer el archivo de tarifas.');
    $('tariffWorkbookSheet').innerHTML=sheets.map((t,i)=>`<option value="${i}">${esc(t.label)}</option>`).join('');
-   $('tariffWorkbookSheetLabel').hidden=sheets.length<2;review();
+   $('tariffWorkbookSheetLabel').hidden=sheets.length<2;
+   $('tariffPdfUnitLabel').hidden=!pdf||!sheets[0].rows.slice(1).some((r,i)=>!r[1]&&!sheets[0].errors?.[i+1]);review();
   }catch(e){if(current()&&ticket===reading)error(e);}
- };
+ }
+ $('tariffWorkbookFile').onchange=()=>{$('tariffPdfUnit').value='';readTariffFile();};
+ $('tariffPdfConsent').onchange=readTariffFile;
  form.onsubmit=async e=>{
   e.preventDefault();if(!current()||saving)return;
   const chosen=selected(),anchor=anchors.get($('tariffWorkbookWork').value);

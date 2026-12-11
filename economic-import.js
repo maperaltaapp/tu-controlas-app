@@ -278,7 +278,9 @@ function pdfColumnTable(pages){
  }
  return [labels,...records.map(r=>r.left.values)];
 }
-async function pdfRows(file,columns=false){
+async function readPdfPages(file,consent){
+ if(!file||file.size>MAX_BYTES||!file.name.toLowerCase().endsWith('.pdf'))throw Error('Selecciona un PDF de hasta 8 MB.');
+ if(!consent)throw Error('Autoriza la carga de PDF.js para procesar el archivo en este navegador.');
  const url='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
  const module=await import(url);
  module.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
@@ -291,8 +293,12 @@ async function pdfRows(file,columns=false){
    for(const item of content.items){if(!item.str||!item.transform)continue;const y=Math.round(item.transform[5]/4)*4;const arr=grouped.get(y)||[];arr.push({x:item.transform[4],width:item.width||0,str:item.str});grouped.set(y,arr)}
    pages.push([...grouped.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items));
   }
-  return columns?pdfColumnTable(pages):pages.flatMap(page=>page.map(items=>[items.sort((a,b)=>a.x-b.x).map(i=>i.str).join(' ')]));
+  return pages;
  }finally{await document.destroy();}
+}
+async function pdfRows(file,columns=false){
+ const pages=await readPdfPages(file,true);
+ return columns?pdfColumnTable(pages):pages.flatMap(page=>page.map(items=>[items.sort((a,b)=>a.x-b.x).map(i=>i.str).join(' ')]));
 }
 async function read(file,kind='budget',names=[],consent=false){
  if(!file||file.size>MAX_BYTES)throw Error('Archivo no válido o mayor de 8 MB.');
@@ -330,5 +336,5 @@ async function readTables(file,consent=false){
  }
  throw Error('Formatos admitidos: XLSX, CSV y PDF con texto.');
 }
-return {number,key,summaryRow,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,pdfColumnTable,read,readTables};
+return {number,key,summaryRow,csvRows,detect,zipEntries,xlsxRows,workbookSheets,rowsFromSheet,pdfColumnTable,readPdfPages,read,readTables};
 });

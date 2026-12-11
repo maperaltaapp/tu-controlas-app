@@ -12,7 +12,7 @@ const words={
  reference:['referencia','referencia del contrato','nº contrato'],note:['alcance','motivo','observaciones']
 };
 const labels=value=>Object.entries(words).find(([,aliases])=>aliases.includes(key(value)))?.[0]||null;
-const canonicalUnit=value=>({horas:'h',hora:'h',h:'h',dia:'día',dias:'día',jornal:'jornal',jornales:'jornal',servicio:'servicio',ud:'ud','m³':'m³',m3:'m³',kg:'kg','m²':'m²',m2:'m²',ml:'ml',t:'t',contrato:'contrato'})[key(value)]||null;
+const canonicalUnit=value=>({horas:'h',hora:'h',h:'h',dia:'día',dias:'día',jornal:'jornal',jornales:'jornal',servicio:'servicio',ud:'ud',unidad:'ud',unidades:'ud','ud.':'ud','m³':'m³',m3:'m³',kg:'kg','m²':'m²',m2:'m²',ml:'ml',t:'t',contrato:'contrato'})[key(value)]||null;
 function dateValue(value){
  const raw=String(value??'').trim(),iso=/^(\d{4})-(\d{2})-(\d{2})$/.exec(raw),eu=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(raw);
  const candidate=iso?raw:eu?eu[3]+'-'+eu[2]+'-'+eu[1]:null,ms=Date.parse(candidate||'');
@@ -91,14 +91,15 @@ function batchPrices(table,company,defaults,validate){
   if(!Object.values(source).some(v=>String(v??'').trim()))continue;
   const name=String(source.concept??'').trim().replace(/\s+/g,' '),resourceKey=key(name);
   if(/^(?:total(?: general)?|subtotal|iva(?: \d+ ?%)?)$/.test(resourceKey)&&!String(source.unit??'').trim())continue;
-  const raw={line:i+1,name,resource:null,term:null,error:null};
+  const raw={line:table.locations?.[i]||i+1,name,resource:null,term:null,error:null};
   try{
+   if(table.errors?.[i])throw Error(table.errors[i]);
    if(String(source.company??'').trim()&&key(source.company)!==key(company.name))throw Error('Empresa distinta.');
    const formula=table.formulaRows?.[i];
    if(formula&&columns.some((f,j)=>f&&Object.hasOwn(formula,j)))throw Error('Sustituye las fórmulas por valores.');
    if(!name||name.length>120)throw Error('Indica el nombre del recurso.');
    const kind=String(source.kind??'').trim()?({maquina:'machine',equipo:'machine',servicio:'service',suministro:'supply',cuadrilla:'labor'}[key(source.kind)]):defaults.kind;
-   const unit=canonicalUnit(String(source.unit??'').trim().replace(/^€\s*\/\s*/,'')),price=priceValue(source.price);
+   const unit=canonicalUnit(String(source.unit||((table.source==='PDF'&&defaults.unit)||'')).trim().replace(/^€\s*\/\s*/,'')),price=priceValue(source.price);
    if(!['machine','service','supply','labor'].includes(kind))throw Error('Indica el tipo de recurso.');
    if(!unit||unit==='contrato')throw Error('Indica una unidad válida.');
    if(!String(source.price??'').trim()||!Number.isFinite(price))throw Error('Indica un precio inequívoco.');
@@ -107,7 +108,7 @@ function batchPrices(table,company,defaults,validate){
    const date=dateValue(excelDate||(String(source.date??'').trim()?source.date:defaults.date));
    if(!date)throw Error('Indica la vigencia como AAAA-MM-DD o DD/MM/AAAA.');
    raw.resource={name,kind,unit};
-   raw.term=validate({mode:'unit',unit,price,valid_from:date,reference:String(source.reference??'').trim(),note:String(source.note??'').trim()||'Tarifas de contrato importadas desde Excel'});
+   raw.term=validate({mode:'unit',unit,price,valid_from:date,reference:String(source.reference??'').trim(),note:String(source.note??'').trim()||'Tarifas de contrato importadas desde '+(table.source==='PDF'?'PDF':'Excel')});
    const id=JSON.stringify([resourceKey,kind]);
    const previous=identity.get(id);
    if(previous){previous.error='Recurso repetido. Elige una fila por recurso en la hoja.';raw.error=previous.error;}
@@ -122,5 +123,95 @@ async function inspectTariffWorkbook(file){
  if(!file?.name?.toLowerCase().endsWith('.xlsx'))throw Error('Selecciona un archivo Excel .xlsx.');
  return readers.readTables(file);
 }
-return {selectOne,inspect,batchPrices,inspectTariffWorkbook};
+const pdfAmount=/^(?:(?:€|EUR)\s*)?(\d{1,3}(?:[.\s]\d{3})+,\d{1,4}|\d+(?:,\d{1,4}|\.\d{1,4})?)(?:\s*(?:€|EUR))?(?:\s*(?:\/|por\s+)\s*(h|horas?|d[ií]as?|jornales?|servicio|ud\.?|unidad(?:es)?|m[²³23]|ml|kg|t))?$/i;
+function pdfPrice(value){
+ const hit=pdfAmount.exec(String(value??'').trim());
+ if(!hit)return null;
+ const amount=priceValue(hit[1].replace(/\s/g,'.'));
+ return amount===null?null:{amount,unit:canonicalUnit(String(hit[2]||'').replace(/\.$/,''))};
+}
+const pdfSummary=name=>/^(?:sub\s*total|total|iva|base imponible|descuento|retencion|pagina|page)(?:[: .]|$)/.test(key(name));
+function pdfCells(items){
+ const out=[];
+ for(const item of [...items].filter(i=>String(i.str||'').trim()).sort((a,b)=>a.x-b.x)){
+  const prev=out.at(-1),end=item.x+item.width;
+  if(prev&&item.x-prev.end<=8){prev.str+=' '+item.str.trim();prev.end=Math.max(prev.end,end);}
+  else out.push({x:item.x,end,str:item.str.trim()});
+ }
+ return out;
+}
+function pdfTariffHeader(cells){
+ const fields=cells.map(({str})=>{
+  const label=key(str);
+  if(batchAliases.concept.includes(label)||['descripcion del equipo','descripcion del recurso','equipo / servicio','maquina / equipo','servicio'].includes(label))return {field:'concept'};
+  if(batchAliases.unit.includes(label)||['ud','unidad de medida'].includes(label))return {field:'unit'};
+  const price=/^(?:precio unitario|precio neto|tarifa|precio)(?:\s*\(?(?:€|eur)(?:\s*\/\s*([^ )]+))?\)?)?$/.exec(label)||/^(?:€|eur)\s*\/\s*([^ )]+)$/.exec(label);
+  if(price)return {field:'price',unit:canonicalUnit(price[1]),invalidUnit:!!price[1]&&!canonicalUnit(price[1])};
+  if(batchAliases.company.includes(label))return {field:'company'};
+  return {field:'other'};
+ });
+ return fields.some(x=>x.field==='concept')&&fields.some(x=>x.field==='price')?fields:null;
+}
+function pdfTariffTable(pages,label){
+ const rows=[['Recurso','Unidad','Precio','Empresa']], locations=[], errors={};
+ const add=(line,name,unit,price,company,error)=>{
+  if(rows.length>150)throw Error('El PDF contiene más de 150 filas de tarifas. Divídelo antes de importar.');
+  locations[rows.length]=line;if(error)errors[rows.length]=error;
+  rows.push([name,unit||'',price??'',company||'']);
+ };
+ pages.forEach((lines,p)=>{
+  const page=lines.map(pdfCells).filter(x=>x.length);
+  const hasTable=page.some(c=>pdfTariffHeader(c));
+  let format=null;
+  page.forEach((cells,i)=>{
+   const loc='Pág. '+(p+1)+' · línea '+(i+1),header=pdfTariffHeader(cells);
+   if(header){format={fields:header,cells};return;}
+   if(hasTable&&!format)return;
+   if(!format){
+    // No layout assumptions: a free-form line must end in an explicit €/unit amount.
+    const raw=cells.map(x=>x.str).join(' '),m=raw.match(/^(.+?)\s+((?:€\s*)?\d[\d.,]*(?:\s+(?:€|EUR)|€)\s*\/\s*[\wí²³.]+)$/i);
+    if(!m||pdfSummary(m[1]))return;
+    const parsed=pdfPrice(m[2]);
+    // Reject rows containing an earlier explicit price, not equipment specs such as "60 t".
+    const ambiguous=/(?:€|\bEUR\b|\bUSD\b|\$)/i.test(m[1]);
+    add(loc,m[1],parsed?.unit,parsed?.amount,'',!parsed?.unit||ambiguous?'Hay más de un precio o no se distingue la unidad.':null);
+    return;
+   }
+   const {fields,cells:heads}=format,values=Array.from(heads,()=>[]);
+   const edges=heads.slice(1).map((cell,j)=>Math.max(heads[j].end+3,cell.x-16));
+   let overlaps=false;
+   for(const c of cells){
+    const index=edges.filter(x=>x<=(c.x+c.end)/2).length;
+    if(c.x<(edges[index-1]??-Infinity)-3||c.end>(edges[index]??Infinity)+3)overlaps=true;
+    values[index].push(c.str);
+   }
+   const value=f=>values[fields.findIndex(x=>x.field===f)]?.join(' ')||'';
+   const description=value('concept');
+   if(pdfSummary(description)||pdfSummary(cells[0].str)){
+    if(/^(?:total|iva|base imponible)(?:[: .]|$)/.test(key(description||cells[0].str)))format=null;
+    return;
+   }
+   const sourcePrice=value('price');
+   if(!sourcePrice){
+    if(values.some((v,j)=>fields[j].field==='price'&&v.length))add(loc,description,'',null,'','Hay varias columnas de precios; deja una sola antes de importar.');
+    return;
+   }
+   const parsed=pdfPrice(sourcePrice),declared=canonicalUnit(value('unit')),headerUnit=fields.find(x=>x.field==='price')?.unit;
+   const name=description;
+   // Continuation lines without a name are never borrowed from a neighbouring row.
+   const units=[declared,parsed?.unit,headerUnit].filter(Boolean);
+   const ambiguous=overlaps||fields.filter(f=>f.field==='concept').length!==1||fields.filter(f=>f.field==='price').length!==1||
+    fields.filter(f=>f.field==='unit').length>1||values[fields.findIndex(f=>f.field==='price')].length!==1||
+    fields.some(f=>f.invalidUnit)||new Set(units).size>1||Boolean(value('unit')&&!declared)||!parsed||!description;
+   add(loc,name,units[0],parsed?.amount,value('company'),ambiguous?'Descripción, unidad o precio ambiguo. Comprueba el PDF.':null);
+  });
+ });
+ if(rows.length===1)throw Error('No encontré tarifas en el PDF. Usa un PDF con texto seleccionable y columnas Descripción y Precio, o filas con precio en €/unidad. Los escaneados no se pueden leer.');
+ return {label,rows,locations,errors,source:'PDF'};
+}
+async function inspectTariffFile(file,allowPdf=false){
+ if(file?.name?.toLowerCase().endsWith('.pdf'))return [pdfTariffTable(await readers.readPdfPages(file,allowPdf),file.name)];
+ return inspectTariffWorkbook(file);
+}
+return {selectOne,inspect,batchPrices,inspectTariffWorkbook,inspectTariffFile,pdfTariffTable};
 });
