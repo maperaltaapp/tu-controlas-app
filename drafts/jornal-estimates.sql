@@ -21,6 +21,8 @@ declare
  different_rates integer;
  basis text;
  choices jsonb;
+ decision_price numeric;
+ new_choice boolean;
 begin
  -- Do not recalculate records imported or restored by maintenance jobs.
  if new.user_id is distinct from (select auth.uid()) or current_setting('elite.daily_report_sync',true) is distinct from 'on' then
@@ -62,7 +64,7 @@ begin
  order by 1
  loop
   if g.quantity is null or g.quantity<0 or g.quantity>100000000000 then continue;end if;
-  stored:=null;prev:=null;candidate:=null;basis:=null;choices:='[]';
+  stored:=null;prev:=null;candidate:=null;basis:=null;choices:='[]';decision_price:=null;new_choice:=false;
   select e into prev from jsonb_array_elements(old_estimates) e where e->'activity_key'=g.activity_key;
   if manual then
    if prev is null then continue;end if;
@@ -111,14 +113,15 @@ begin
    -- Keep alternatives with their origin. No earlier write, different company,
    -- or different unit can enter this list.
    with used as (
-    select d.work_id,d.report_date as day,(v->>'price')::numeric price,'Parte'::text as source
+    select d.work_id,d.report_date as day,(v->>'price')::numeric price,'Parte'::text as source,
+     case when v->>'basis'='manual' then 1 else 0 end as decision_rank, coalesce(v->'choices','[]') as known
     from public.elite_daily_reports d
     cross join lateral jsonb_array_elements(coalesce(d.jornal_estimates,'[]')) v
     where d.user_id=new.user_id and d.report_date<new.report_date
        and v#>>'{activity_key,2}'=g.activity_key->>2 and v#>>'{activity_key,3}'=g.activity_key->>3
        and v->>'basis' in ('manual','tarifa vigente','valoración anterior') and jsonb_typeof(v->'price')='number'
     union all
-    select e.work_id,e.entry_date,(e.valuation#>>'{snapshot,price}')::numeric,'Valoración'
+    select e.work_id,e.entry_date,(e.valuation#>>'{snapshot,price}')::numeric,'Valoración',2,'[]'::jsonb
     from public.elite_work_economic_entries e
     where e.user_id=new.user_id and e.kind='accrual' and e.entry_date<new.report_date
        and e.valuation#>>'{input,activity_key,2}'=g.activity_key->>2 and e.valuation#>>'{input,activity_key,3}'=g.activity_key->>3
@@ -127,20 +130,37 @@ begin
        and not exists(select 1 from public.elite_work_economic_entries e2 where e2.user_id=e.user_id and e2.work_id=e.work_id
         and e2.kind='accrual' and e2.entry_date<new.report_date and e2.valuation#>>'{input,previous_id}'=e.id::text)
     union all
-    select a.work_id,(t->>'valid_from')::date,(t->>'price')::numeric,'Tarifa'
+    select a.work_id,(t->>'valid_from')::date,(t->>'price')::numeric,'Tarifa',0,'[]'::jsonb
     from public.elite_work_contractors a cross join lateral jsonb_array_elements(coalesce(a.economic_terms,'[]')) t
     where a.user_id=new.user_id and a.contractor_id::text=g.activity_key->>2 and a.concept_id::text=g.activity_key->>3
        and t->>'mode'='unit' and t->>'unit'='jornal' and jsonb_typeof(t->'price')='number' and t->>'valid_from'<=new.report_date::text
+   ), decisions as (
+    select u.*,dense_rank() over(order by day desc,decision_rank desc) pos from used u
+    where work_id=new.work_id and decision_rank>0
+   ), picked as (
+    select min(day) decision_day,case when count(distinct price)=1 then min(price) end price,
+      max(decision_rank) decision_rank from decisions where pos=1
    ), by_price as (
     select distinct on (price) work_id,day,price,source from used where price between 0 and 10000000000
     order by price,case when work_id=new.work_id then 0 else 1 end,day desc,work_id,source
    ), bounded as (
     select * from by_price order by (work_id=new.work_id) desc,day desc,price limit 25
    )
-   select coalesce(jsonb_agg(jsonb_build_object('price',price,'work_id',work_id,'date',day,'source',source)
-      order by (work_id=new.work_id) desc,day desc,price),'[]') into choices from bounded;
+   select (select coalesce(jsonb_agg(jsonb_build_object('price',b.price,'work_id',b.work_id,'date',b.day,'source',b.source)
+      order by (b.work_id=new.work_id) desc,b.day desc,b.price),'[]') from bounded b),
+    picked.price,
+    exists(select 1 from used u where u.work_id=new.work_id and u.source='Tarifa'
+      and u.price is distinct from picked.price and
+       ((picked.decision_rank=2 and u.day>picked.decision_day)
+        or (picked.decision_rank=1 and (u.day>=picked.decision_day or u.price=candidate)
+         and not exists(select 1 from decisions d cross join lateral jsonb_array_elements(d.known) k
+                        where d.pos=1 and k->'price'=to_jsonb(u.price) and k->>'work_id'=new.work_id::text
+                          and k->>'date'>=u.day::text))))
+    into choices,decision_price,new_choice from picked;
    if jsonb_array_length(choices)=0 then continue;end if;
-   if jsonb_array_length(choices)>1 or prior_rate is null or bad_count>0 or (rate_count>0 and candidate is null) then
+   if decision_price is not null and not new_choice and bad_count=0 then
+    candidate:=decision_price;basis:='valoración anterior';
+   elsif jsonb_array_length(choices)>1 or prior_rate is null or bad_count>0 or (rate_count>0 and candidate is null) then
     candidate:=null;basis:='pendiente';
    elsif rate_count>0 then basis:='tarifa vigente';
    elsif different_rates=1 then candidate:=prior_rate;basis:='valoración anterior';
