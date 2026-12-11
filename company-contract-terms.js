@@ -96,7 +96,7 @@ function plannedActivityCost(assignments,workId,activity){
  }
  return seen.size?total/100:null;
 }
-function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
+function open(assignment,{guard=()=>true,onBack=null,splitReady=false,newUnitPrice=false}={}){
  const owner=session?.user?.id,epoch=sessionEpoch,work=NATIVE_WORKS.find(w=>w.id===assignment.work_id);
  if(!owner||!session?.access_token||!work||work.user_id!==owner||assignment.user_id!==owner||!guard())return;
  const terms=assignment.economic_terms||[],editable=!work.archived_at&&!assignment.unlinked_at,esc=root.esc||((s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
@@ -118,8 +118,8 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  const history=terms.map((item,i)=>`<li><strong>V${i+1} · ${esc(description(item))}</strong><p class="small">Vigente desde ${esc(workDateLabel(item.valid_from))}${item.reference?' · '+esc(item.reference):''}</p><p>${esc(item.note)}</p>${item.activity_allocations?.length?`<details><summary>Reparto</summary><ul>${item.activity_allocations.map(r=>`<li>${esc(partNames.get(r.activity_id)||'Partida retirada')} · ${esc(money(r.amount))}</li>`).join('')}</ul></details>`:''}</li>`).reverse().join('');
  const canAddResource=!!(assignment.contractor_id&&!assignment.concept_id&&!assignment.activity_id);
  const resourcePanel=canAddResource?`<fieldset id="tcTermsResource"><legend>Recurso de la empresa</legend><label>Nombre del recurso<input id="tcTermsResourceName" maxlength="120"></label><label>Tipo<select id="tcTermsResourceKind"><option value="">Selecciona el tipo</option><option value="labor">Cuadrilla</option><option value="service">Servicio</option><option value="supply">Suministro</option><option value="machine">Equipo</option></select></label><label id="tcTermsResourceUnitLabel">Unidad del recurso<select id="tcTermsResourceUnit"><option value="">Selecciona la unidad</option>${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></fieldset>`:'';
- const importPanel=editable&&root.TCCompanyContractImport?`<details class="tc-terms-import"><summary>Importar contrato</summary><label>Archivo de contrato<input id="tcTermsImportFile" type="file" accept=".pdf,.xlsx,.csv,.tsv"></label><p class="small" role="status" id="tcTermsImportStatus"></p><button class="light" type="button" id="tcTermsImportApply" hidden>Aplicar a la revisión</button></details>`:'';
- const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}${plannedSummary}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm">${importPanel}<label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${resourcePanel}${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
+ const importPanel=editable&&!newUnitPrice&&root.TCCompanyContractImport?`<details class="tc-terms-import"><summary>Importar contrato</summary><label>Archivo de contrato<input id="tcTermsImportFile" type="file" accept=".pdf,.xlsx,.csv,.tsv"></label><p class="small" role="status" id="tcTermsImportStatus"></p><button class="light" type="button" id="tcTermsImportApply" hidden>Aplicar a la revisión</button></details>`:'';
+ const dialog=dialogForm(`<div class="tc-catalog tc-terms"><div class="top"><h2>Contratos y tarifas</h2><button id="closeTask" type="button" class="light" aria-label="Volver a empresas asignadas">Volver</button></div><p>${esc(assignment.name)}${assignment.concept_name?' · '+esc(assignment.concept_name):''}</p><p class="small">${esc(work.name)}${activity?' · '+esc(activity):''}</p><dl class="tc-terms-rates">${last?effective(last,last.mode==='fixed'?'Precio cerrado vigente':'Tarifa vigente','current'):'<div class="tc-terms-rate"><dt>Sin condiciones vigentes</dt></div>'}${next?effective(next,next.mode==='fixed'?'Próximo precio cerrado':'Próxima tarifa','future'):''}${plannedSummary}</dl>${history?`<details class="tc-terms-history"><summary>Revisiones (${terms.length})</summary><ol>${history}</ol></details>`:''}${editable?`<details id="tcTermsEditor"${terms.length&&!newUnitPrice?'':' open'}><summary>${terms.length?'Nueva revisión':'Añadir condiciones'}</summary><form id="tcTermsForm">${importPanel}<label>Modalidad<select id="tcTermsMode"><option value="unit">Tarifa por unidad</option><option value="fixed">Precio cerrado</option></select></label><div class="form-pair"><label>Importe (€)<input id="tcTermsPrice" type="number" min="0" max="10000000000" step="0.0001" required></label><label id="tcTermsUnitLabel">Unidad<select id="tcTermsUnit">${UNITS.map(unit=>`<option value="${unit}">${unit}</option>`).join('')}</select></label></div>${resourcePanel}${allocationPanel}<label>Vigente desde<input id="tcTermsDate" type="date" min="1990-01-01" max="2100-12-31" required value="${today}"></label><label>Referencia del contrato · opcional<input id="tcTermsReference" maxlength="160"></label><label>Motivo / alcance<textarea id="tcTermsNote" maxlength="300" required></textarea></label><button class="dark" id="tcTermsSave">Guardar revisión</button><p class="status err" id="tcTermsError" role="status"></p></form></details>`:''}</div>`);
  const field=id=>dialog.querySelector('#'+id);let saving=false,pending=null;
  const current=()=>dialog.isConnected&&dialog===document.getElementById('taskDialog')&&session?.user?.id===owner&&sessionEpoch===epoch&&!!session?.access_token&&guard();
  const back=()=>{if(current()){if(!saving){if(onBack)onBack();else dialog.remove()}}else dialog.remove()};
@@ -144,7 +144,12 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
   inputs.forEach(input=>input.disabled=!fixed);summary();
  };
  field('tcTermsPrice').oninput=summary;inputs.forEach(input=>input.oninput=summary);
- if(splitReady&&savedAllocations.length&&last?.mode==='fixed'){field('tcTermsMode').value='fixed';field('tcTermsPrice').value=String(last.price);field('tcTermsReference').value=last.reference;}
+ if(!newUnitPrice&&splitReady&&savedAllocations.length&&last?.mode==='fixed'){field('tcTermsMode').value='fixed';field('tcTermsPrice').value=String(last.price);field('tcTermsReference').value=last.reference;}
+ if(newUnitPrice){
+  field('tcTermsMode').value='unit';field('tcTermsMode').disabled=true;
+  field('tcTermsUnit').disabled=true;
+  field('tcTermsPrice').focus();
+ }
  field('tcTermsMode').onchange();
  const importFile=field('tcTermsImportFile');
  if(importFile){
@@ -185,7 +190,7 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
  field('tcTermsForm').onsubmit=async e=>{
   e.preventDefault();if(!current()||saving)return;
   let item,resource=null;
-  try{const raw=field('tcTermsPrice').value.trim();if(!raw)throw Error('Indica el importe.');const fixed=field('tcTermsMode').value==='fixed',rows=fixed?allocations():[];
+  try{if(newUnitPrice&&(field('tcTermsMode').value!=='unit'||field('tcTermsUnit').value!==assignment.concept_unit))throw Error('Conserva la unidad del recurso.');const raw=field('tcTermsPrice').value.trim();if(!raw)throw Error('Indica el importe.');const fixed=field('tcTermsMode').value==='fixed',rows=fixed?allocations():[];
    if(fixed&&savedAllocations.length&&!rows.length)throw Error('Conserva al menos una partida en el reparto.');
    if(rows.some(r=>!parts.some(p=>p.id===r.activity_id)))throw Error('Quita las partidas retiradas del nuevo reparto.');
    if(canAddResource){
@@ -243,7 +248,7 @@ function open(assignment,{guard=()=>true,onBack=null,splitReady=false}={}){
    }
    WORK_CONTRACTORS=WORK_CONTRACTORS.map(row=>row.id===assignment.id?saved:row);
    open(saved,{guard,onBack,splitReady});
-  }catch(error){if(current())field('tcTermsError').textContent=error instanceof TypeError&&pending?'Guardado sin confirmar. Vuelve a guardar para comprobar la revisión.':error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=false);field('tcTermsMode').onchange()}}
+  }catch(error){if(current())field('tcTermsError').textContent=error instanceof TypeError&&pending?'Guardado sin confirmar. Vuelve a guardar para comprobar la revisión.':error.message}finally{saving=false;if(current()){controls.forEach(c=>c.disabled=newUnitPrice&&(c.id==='tcTermsMode'||c.id==='tcTermsUnit'));field('tcTermsMode').onchange()}}
  };
 }
 return {UNITS,validate,forDate,unitPlan,plannedCost,plannedActivityCost,allocationTotals,open};
