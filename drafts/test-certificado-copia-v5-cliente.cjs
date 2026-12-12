@@ -18,7 +18,7 @@ data.tables[table]=[{id,user_id:owner,work_id:work,cutoff:'2026-11-24',recorded_
  const both=await V5.build({userId:owner,read:async()=>twoWorks});
  const file={text:async()=>both.json};
  const preview=await Preview.inspect({file,userId:owner,exportApi:V5});
- assert.deepEqual(preview.works.map(w=>w.sections),[[['Certificaciones de cierre',1]],[['Certificaciones de cierre',1]]]);
+ assert.deepEqual(preview.works.map(w=>w.sections),[[['Certificaciones por fecha',1]],[['Certificaciones por fecha',1]]]);
  const params={file,userId:owner,exportApi:V5,workId:work,expectedHash:preview.sha256};
  const one=JSON.parse((await Preview.buildWorkCopy(params)).json);
  assert.equal(one.restoration_supported,false);assert.equal(one.source_version,5);
