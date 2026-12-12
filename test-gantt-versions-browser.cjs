@@ -4069,7 +4069,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   try{
    await backupPage.getByRole('button',{name:'Ajustes',exact:true}).click();
    await backupPage.evaluate(()=>{
-    // This isolated harness sets only its previous test-session storage key.
+    // This fixture checks the legacy V4 client. V5 has a separate browser suite.
+    window.TC_CERTIFICATION_DRAFT=false;
     localStorage.setItem(TCAuth.storageKey,JSON.stringify(session));
     Object.defineProperty(navigator,'canShare',{configurable:true,value:({files})=>files.length===1&&files[0].type==='application/json'});
     Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.qaSharedBackup={name:files[0].name,content:await files[0].text()}}});
@@ -4679,6 +4680,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    let stored=[base,revision,sheet],writes=0;
    await costBars.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
     const request=route.request(),url=new URL(request.url());
+    if(url.pathname==='/rest/v1/rpc/tc_certification_features')return route.fulfill({json:{certification_checkpoint:1,backup_version:5,certification_write:true}});
+    if(url.pathname==='/rest/v1/rpc/tc_certified_at_cut')return route.fulfill({json:null});
     if(request.method()!=='GET'&&!url.pathname.endsWith('/tc_cost_sheet_context'))writes++;
     if(url.pathname.endsWith('/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:stored.map(r=>({...r,work_id:fixture.work,user_id:fixture.owner}))});
     if(url.pathname.endsWith('/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[fixture.plan]});
