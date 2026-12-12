@@ -14,7 +14,8 @@ const WORK_SECTIONS={
  elite_incidents:'Incidencias',
  elite_work_contractors:'Empresas y recursos asignados',
  elite_work_economic_entries:'Apuntes económicos',
- tc_cost_forecast_snapshots:'Previsiones guardadas'
+ tc_cost_forecast_snapshots:'Previsiones guardadas',
+ tc_certification_checkpoints:'Certificaciones de cierre'
 };
 async function verifiedFile({file,userId,exportApi,guard}){
  guard();
@@ -29,7 +30,7 @@ async function verifiedFile({file,userId,exportApi,guard}){
 }
 async function buildWorkCopy({file,userId,exportApi,workId,expectedHash,guard=()=>{}}){
  const snapshot=await verifiedFile({file,userId,exportApi,guard});
- if(![3,4].includes(snapshot.version)||!expectedHash||snapshot.integrity?.sha256!==expectedHash)
+ if(![3,4,5].includes(snapshot.version)||!expectedHash||snapshot.integrity?.sha256!==expectedHash)
   throw Error('Vuelve a verificar la copia de origen.');
  const work=snapshot.tables.elite_works.filter(row=>row.id===workId);
  if(work.length!==1)throw Error('No se pudo encontrar la obra en la copia.');
@@ -132,7 +133,7 @@ async function inspect({file,userId,exportApi=root.TCExport}){
   exported_at:snapshot.exported_at,sha256:snapshot.integrity?.sha256,table_count:exportApi.sources.length,
   records,counts,warnings,issue_count:issueCount,works:[...perWork.values()].map(({id,name,sections})=>({id,name,sections:[...sections]})),
   references_consistent:issueCount===0,warnings_truncated:issueCount>warnings.length,
-  restoration_supported:snapshot.version===3&&snapshot.restoration_supported===true,
+  restoration_supported:[3,4,5].includes(snapshot.version)&&snapshot.restoration_supported===true,
   message:'Integridad SHA-256 comprobada en este dispositivo. '+(issueCount?'Se detectaron incoherencias entre registros. ':'')+'No se han restaurado ni subido datos.'
  };
 }

@@ -17,7 +17,8 @@ async function inspect({file,userId,read,guard=()=>{},previewApi=root.TCBackupPr
  guard();
  if(candidate.owner_id!==userId)throw Error('La copia es de otra cuenta.');
  const registered=exportApi.sources.map(pair=>pair[0]);
- const modern=(candidate.version===4&&exportApi===root.TCBackupV4)||(candidate.version===3&&exportApi===root.TCBackupV3);
+ const draft=root.TC_CERTIFICATION_DRAFT===true&&!!root.TCBackupV5Draft;
+ const modern=(draft&&candidate.version===5&&exportApi===root.TCBackupV5Draft)||(candidate.version===4&&exportApi===root.TCBackupV4)||(candidate.version===3&&exportApi===root.TCBackupV3);
  const order=modern?registered:TABLE_ORDER;
  if(registered.length!==order.length||new Set(registered).size!==order.length||
     !order.every(table=>registered.includes(table)))throw Error('Versión de exportación no compatible con esta simulación.');
@@ -34,7 +35,7 @@ async function inspect({file,userId,read,guard=()=>{},previewApi=root.TCBackupPr
  }
  // Some structured or economic records are omitted from export v2. A full
  // recovery cannot be claimed while these auxiliary tables may hold data.
- for(const table of ['elite_work_economic_entries','tc_cost_forecast_snapshots','elite_ai_learnings','elite_ai_corrections'].filter(t=>!order.includes(t))){
+ for(const table of ['elite_work_economic_entries','tc_cost_forecast_snapshots','elite_ai_learnings','elite_ai_corrections',...(draft?['tc_certification_checkpoints']:[])].filter(t=>!order.includes(t))){
   guard();const rows=await read(table,'user_id=eq.'+encodeURIComponent(userId)+'&select=user_id&limit=1');
   guard();
   if(!Array.isArray(rows)||rows.some(v=>!v||v.user_id!==userId))throw Error('No se pudo verificar la tabla complementaria '+table+'.');

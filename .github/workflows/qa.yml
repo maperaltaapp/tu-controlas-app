@@ -62,6 +62,13 @@ jobs:
       - name: Verificar aviso de diferencia de coste al corte
         run: node drafts/test-cost-cut-warning-browser.cjs
 
+      - name: Verificar cortes y restauración en el borrador de certificaciones
+        run: |
+          node drafts/test-certificado-acumulado-prototipo.cjs
+          node drafts/test-certificado-copia-v5-cliente.cjs
+          node drafts/test-certificado-copia-v5-prototipo.cjs
+          node drafts/test-certificado-lectura-coherente.cjs
+
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
         uses: actions/upload-artifact@v7
