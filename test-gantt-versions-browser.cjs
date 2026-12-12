@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 95826)
-Total output lines: 4993
-
 /* Real browser + local PostgreSQL only. No account credentials or customer data. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,spawnSync}=require('node:child_process'),{chromium}=require('playwright');
 (async()=>{
@@ -1331,7 +1328,2300 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('#reportWork',daily.work);
   await page.locator('[data-report-id]').waitFor();
   assert.equal(await page.locator('.tc-report-work').count(),0);
-  a…45826 tokens truncated…cator('[data-batch-field="activity_name"]').count(),1);
+  assert.match(await page.locator('[data-report-id] time').innerText(),/^\d{2}\/\d{2}\/\d{2}$/);
+  await page.locator('[data-report-id]').click();
+  await page.locator('#dailyForm').waitFor();
+  assert.equal(await page.locator('#daNote0').inputValue(),'Seguimiento del parte QA');
+  await page.locator('#closeTask').click();
+  await page.selectOption('#reportWork','');
+  await page.locator('.tc-report-work').first().waitFor();
+
+  await page.selectOption('#reportCompany','');
+  await page.setViewportSize({width:1366,height:900});
+  const bulk=await page.evaluate(async importedCompany=>{
+   const first=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A');
+   const second=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B');
+   const busyActivity=planOf(second.id).phases.find(row=>row.contractor_id);
+   const target=planOf(first.id).phases.findIndex(row=>!row.is_group&&!row.contractor_id&&row.start<=busyActivity.end&&row.end>=busyActivity.start);
+   const independent=planOf(first.id).phases.findIndex(row=>!row.is_group&&!row.contractor_id&&(row.end<busyActivity.start||row.start>busyActivity.end));
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:busyActivity.contractor_id,incident_date:planningToday(),description:'Incidencia del equipo simultáneo'})});
+   const activity=planOf(first.id).phases[target].id;
+   openPlanning(first.id);
+   gEdit(activity);
+   return {target,independent,contractor:busyActivity.contractor_id,importedCompany,work:first.id,activity};
+  },companyId);
+  const companyOptions=page.locator('#gaContractor optgroup');
+  assert.equal(await companyOptions.first().getAttribute('label'),'Empresas vinculadas a esta obra');
+  assert.equal(await companyOptions.first().locator('option[value="'+companyId+'"]').count(),1);
+  assert.equal(await companyOptions.last().locator('option[value="'+bulk.contractor+'"]').count(),1);
+  await page.selectOption('#gaContractor',bulk.contractor);
+  await page.locator('.tc-assignment-incidents').getByText('Incidencias detectadas (1)',{exact:true}).waitFor();
+  const newIssue={id:'qa-second-incident',description:'Incidencia añadida mientras el formulario estaba abierto',incident_date:'2026-11-30',status:'pending'};
+  const incidentsURL=url=>url.pathname.endsWith('/rest/v1/elite_incidents')&&url.searchParams.has('contractor_id');
+  await page.route(incidentsURL,async route=>{
+   const response=await route.fetch(),rows=await response.json();
+   await route.fulfill({response,json:[...rows,{...rows[0],...newIssue}]});
+  });
+  try{
+   await page.locator('#gActivityForm button.dark').click();
+   const assignmentReview=page.getByRole('group',{name:'Avisos para esta asignación'});
+   await assignmentReview.getByText('Incidencias detectadas (2)',{exact:true}).waitFor({timeout:5000});
+   await assignmentReview.getByText(newIssue.description,{exact:true}).waitFor();
+   await assignmentReview.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+   assert.equal(await page.locator('#gActivityForm .tc-assignment-incidents').count(),1);
+  }finally{await page.unroute(incidentsURL)}
+  const availability=page.locator('#gaAvailability');
+  assert((await availability.innerText()).includes('Obra de prueba A, Obra de prueba B')||(await availability.innerText()).includes('Obra de prueba B, Obra de prueba A'));
+  assert(await page.locator('#gaReason').isVisible());
+  assert.equal(await page.evaluate(id=>gRows().find(row=>row.id===id).contractor_id,bulk.activity),null);
+  await page.locator('#closeTask').click();
+  await page.evaluate(id=>editPlan(id),bulk.work);
+  await page.selectOption('#phaseContractor'+bulk.target,bulk.contractor);
+  await page.selectOption('#phaseContractor'+bulk.independent,bulk.importedCompany);
+  await page.locator('#planForm button[type=submit]').click();
+  const combined=page.locator('#planAssignmentReview');
+  await combined.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  assert.equal(await combined.getByText('Incidencias detectadas',{exact:true}).count(),1);
+  assert.equal(await combined.getByText('Incidencia del equipo simultáneo',{exact:true}).count(),1);
+  await page.locator('#adjustPlan').click();
+  assert.equal(await page.locator('#phaseContractor'+bulk.target).inputValue(),bulk.contractor);
+  await page.locator('#planForm button[type=submit]').click();
+  await page.fill('#overrideReason','QA: disponibilidad validada antes de asignar');
+  await page.locator('#overridePlan').click();
+  await combined.waitFor({state:'detached'});
+  const savedAssignment=await page.evaluate(async ({work,activity})=>{
+   const [saved]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return saved.phases.find(row=>row.id===activity).company_incident_review;
+  },bulk);
+  assert.equal(savedAssignment.count,1);
+  assert.equal(savedAssignment.company_id,bulk.contractor);
+  await page.waitForFunction(({work,activity})=>planOf(work).phases.find(row=>row.id===activity)?.company_incident_review&&document.querySelector('#gSaveState')?.textContent==='Guardado y actualizado',bulk);
+  const proposal=await page.evaluate(async ({work,activity,contractor})=>{
+   const current=planOf(work).phases.find(row=>row.id===activity);
+   const overlapping=WORK_PLANS.filter(plan=>plan.work_id!==work).flatMap(plan=>plan.phases).find(row=>row.contractor_id===contractor);
+   const calendar=tcCalendarForWork(work);
+   const date=[overlapping.start,overlapping.end].find(day=>day!==current.start&&TCWorkCalendar.working(day,calendar));
+   if(!date)throw Error('Falta fecha laboral QA que mantenga el solapamiento');
+   await gChange(activity,'start',date);
+   return {date,message:G2.message,draft:!!G2.draft,view:tcGanttViewIdentity(),saveState:!!document.querySelector('#gSaveState'),button:!!document.querySelector('#gReviewAvailability')};
+  },bulk);
+  assert.match(proposal.message,/Conflicto de disponibilidad/,JSON.stringify(proposal));
+  assert.equal(proposal.button,true,JSON.stringify(proposal));
+  const proposedDate=proposal.date;
+  await page.evaluate(async ({contractor})=>{
+   await eliteRequest('/rest/v1/elite_incidents',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({contractor_id:contractor,incident_date:planningToday(),description:'Nueva incidencia al reprogramar la misma empresa'})});
+  },bulk);
+  await page.getByRole('button',{name:'Revisar disponibilidad'}).click();
+  const movedReview=page.getByRole('group',{name:'Avisos para esta asignación'});
+  await movedReview.getByText('Conflicto de disponibilidad',{exact:true}).waitFor();
+  await movedReview.getByText('Nueva incidencia al reprogramar la misma empresa',{exact:true}).waitFor();
+  assert.equal(await page.locator('#gaStart').inputValue(),proposedDate);
+  assert.notEqual(await page.evaluate(({work,activity})=>planOf(work).phases.find(row=>row.id===activity).start,bulk),proposedDate);
+  await page.fill('#gaReason','QA: aceptar la nueva fecha propuesta');
+  await page.locator('#gActivityForm button.dark').click();
+  await page.locator('#gActivityForm').waitFor({state:'detached'});
+  const rescheduledAssignment=await page.evaluate(async ({work,activity})=>{
+   const [saved]=await readAll('elite_work_plans','work_id=eq.'+work);
+   return saved.phases.find(row=>row.id===activity);
+  },bulk);
+  assert.equal(rescheduledAssignment.start,proposedDate);
+  assert.equal(rescheduledAssignment.company_incident_review.count,2);
+  assert.notEqual(rescheduledAssignment.company_incident_review.fingerprint,savedAssignment.fingerprint);
+  console.log('PASS assignment reschedule: same provider, updated incidents and new dates confirmed together.');
+  assert.equal(await page.locator('#gReviewAvailability').count(),0);
+  const incidentFixture=await page.evaluate(company=>{
+   const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
+   const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id;
+   const sources=structuredClone(WORK_PLANS),owner=session.user.id;
+   const one={id:'incident-qa-activity-a',name:'Montaje de prueba',start:'2026-11-18',end:'2026-11-18',weight:50,contractor_id:company};
+   const two={...one,id:'incident-qa-activity-b',name:'Hormigón de prueba',start:'2026-11-20',end:'2026-11-20',contractor_id:other};
+   window.incidentQaPlan={...planOf(work),work_id:work,user_id:owner,phases:[one,two]};
+   // The open tab still has yesterday's activity and company; the scoped API has today's.
+   WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==work).concat({...window.incidentQaPlan,phases:[{...one,id:'stale-activity-qa',contractor_id:other}]});
+   window.incidentQaAssignment={id:'incident-qa-extra-assignment',work_id:work,user_id:owner,activity_id:two.id,contractor_id:company,entry_date:'2026-11-20',planned_end:'2026-11-20'};
+   window.incidentQaOriginalRead=readAll;
+   readAll=(table,query,...args)=>{
+    if(table==='elite_work_plans'&&query==='work_id=eq.'+work){
+     if(window.incidentQaReadFailure)return Promise.reject(Error('Plan QA no disponible'));
+     return Promise.resolve([structuredClone(window.incidentQaPlan)]);
+    }
+    const result=window.incidentQaOriginalRead(table,query,...args);
+    return table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?result.then(rows=>[...rows,window.incidentQaAssignment]):result;
+   };
+   return {work,other,sources,first:one.id,second:two.id};
+  },companyId);
+  try{
+   await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+   const waitIncidentPlanning=()=>page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state!=='loading');
+   const selectIncidentDay=async date=>{await page.fill('#incDate',date);await page.locator('#incDate').dispatchEvent('change');await waitIncidentPlanning();};
+   await selectIncidentDay('2026-11-18');
+   assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
+   assert.equal(await page.locator('#incCompany').inputValue(),companyId);
+   await page.fill('#incDescription','Conservar el borrador al cambiar contexto');
+   await selectIncidentDay('2026-11-20');
+   assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.second);
+   assert.equal(await page.locator('#incCompany').inputValue(),'','Do not retain a stale suggestion or choose between two assigned companies');
+   await selectIncidentDay('2026-11-18');
+   assert.equal(await page.locator('#incCompany').inputValue(),companyId);
+   await page.selectOption('#incFormWork',{label:'Sin planificación QA'});
+   assert.equal(await page.locator('#incCompany').inputValue(),'','Clear the suggested company from the previous work');
+   assert.equal(await page.locator('#incDescription').inputValue(),'Conservar el borrador al cambiar contexto');
+   await page.selectOption('#incFormWork',incidentFixture.work);await waitIncidentPlanning();
+   await page.selectOption('#incCompany',incidentFixture.other);
+   await selectIncidentDay('2026-11-19');
+   assert.equal(await page.locator('#incActivity').inputValue(),'');
+   assert.equal(await page.locator('#incCompany').inputValue(),incidentFixture.other,'Never overwrite a manually chosen company');
+   await page.locator('#closeTask').click();
+   const savedSchedule=await page.evaluate(work=>{
+    const calendar=window.incidentQaPlan.working_calendar,shared=SHARED_HOLIDAYS;
+    window.incidentQaPlan.working_calendar={anchor:'2026-11-18',weekdays:[1,2,3,4,5],exceptions:[]};
+    SHARED_HOLIDAYS={revision:99,exceptions:[{date:'2026-11-18',name:'Festivo común QA',working:false}]};
+    return {calendar,shared};
+   },incidentFixture.work);
+   try{
+    await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+    await selectIncidentDay('2026-11-18');
+    assert.equal(await page.locator('#incActivity').inputValue(),'','Do not suggest work during an account-wide closure');
+    assert.equal(await page.locator('#incCompany').inputValue(),'','No company implied by work on a closed day');
+    await page.selectOption('#incActivity',incidentFixture.first);
+    assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first,'A manually documented exception is still possible');
+    await page.locator('#closeTask').click();
+    await page.evaluate(()=>{window.incidentQaPlan.working_calendar.exceptions=[{date:'2026-11-18',name:'Apertura excepcional QA',working:true}]});
+    await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+    await selectIncidentDay('2026-11-18');
+    assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
+    assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Local work exception takes priority');
+    await page.locator('#closeTask').click();
+   }finally{
+    await page.evaluate(({calendar,shared})=>{window.incidentQaPlan.working_calendar=calendar;SHARED_HOLIDAYS=shared},savedSchedule);
+   }
+   console.log('PASS incident suggestions follow account holidays and local work exceptions, with manual choice still available.');
+   await page.evaluate(work=>tcEditIncident(null,work),incidentFixture.work);
+   await selectIncidentDay('2026-11-18');
+   assert.equal(await page.locator('#incActivity').inputValue(),incidentFixture.first);
+   assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Ignore the stale company in the open tab');
+   assert.equal(await page.locator('#incActivity option[value="stale-activity-qa"]').count(),0);
+   await page.fill('#incDescription','Nota que debe seguir en el formulario');
+   await page.evaluate(()=>{window.incidentQaReadFailure=true});
+   await selectIncidentDay('2026-11-19');
+   await page.locator('#incPlanningStatus').filter({hasText:'No se pudo consultar la planificación'}).waitFor();
+   assert.equal(await page.locator('#incActivity').inputValue(),'');
+   assert.equal(await page.locator('#incCompany').inputValue(),'');
+   assert.equal(await page.locator('#incDescription').inputValue(),'Nota que debe seguir en el formulario');
+   await page.selectOption('#incCompany',incidentFixture.other);
+   await page.evaluate(()=>{window.incidentQaReadFailure=false});
+   await selectIncidentDay('2026-11-18');
+   assert.equal(await page.locator('#incCompany').inputValue(),incidentFixture.other,'A new verified suggestion cannot overwrite a manual company');
+   await page.locator('#closeTask').click();
+   console.log('PASS incidents fetch fresh planning and assignments, with no stale suggestion after an unavailable response and no lost draft.');
+
+
+  }finally{
+   await page.evaluate(plans=>{WORK_PLANS=plans;readAll=window.incidentQaOriginalRead;delete window.incidentQaPlan;delete window.incidentQaAssignment;delete window.incidentQaOriginalRead;delete window.incidentQaReadFailure},incidentFixture.sources);
+  }
+  await page.evaluate(()=>tcEditIncident());
+  await page.selectOption('#incFormWork',{label:'Sin planificación QA'});
+  await page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state==='ready');
+  const linkedCompanies=page.locator('#incCompany optgroup').first();
+  assert.equal(await linkedCompanies.getAttribute('label'),'Empresas vinculadas a esta obra');
+  assert.equal(await linkedCompanies.locator('option').innerText(),'Equipo de prueba');
+  assert.equal(await page.locator('#incCompany').inputValue(),'');
+  assert.equal(await page.locator('#incActivity').isVisible(),false);
+  await page.selectOption('#incCompany',{label:'Equipo de prueba'});
+  await page.fill('#incDescription','Incidencia sin planificación QA');
+  await page.locator('#incSave').click();
+  await page.locator('[data-incident]').filter({hasText:'Incidencia sin planificación QA'}).waitFor();
+  const noGanttWork=await page.evaluate(async()=>{
+   const work=NATIVE_WORKS.find(row=>row.name==='Sin planificación QA');
+   await editDailyReport(null,work.id,planningToday());
+   return work.id;
+  });
+  await page.locator('#dailyManual').click();
+  // A single work-level company can be suggested before saving, even without a Gantt.
+  const unplannedAssignments=await page.evaluate(({work,company})=>{
+   const original=structuredClone(WORK_CONTRACTORS);
+   const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id;
+   const candidate={id:'manual-company-valid-qa',user_id:session.user.id,work_id:work,activity_id:null,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
+   window.qaUnplannedRead=readAll;
+   const fresh=[
+    candidate,{...candidate,id:'manual-company-second-concept-qa',concept_id:'qa-concept-same-company'},
+    {...candidate,id:'manual-company-other-qa',contractor_id:other,entry_date:'2026-11-20'},
+    {...candidate,id:'manual-company-historical-qa',contractor_id:other,unlinked_at:'2026-11-18T00:00:00Z'}
+   ];
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.work_id!==work).concat({...candidate,id:'stale-only-qa',contractor_id:other});
+   readAll=(table,query,...args)=>table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)&&query.includes('user_id=eq.'+session.user.id)?Promise.resolve(fresh):window.qaUnplannedRead(table,query,...args);
+   return original;
+  },{work:noGanttWork,company:companyId});
+  try{
+   for(const [date,expected] of [['2026-11-19',companyId],['2026-11-20',''],['2026-11-21','']]){
+    await page.evaluate(({work,date})=>editDailyReport(null,work,date),{work:noGanttWork,date});
+    assert.equal(await page.locator('.tc-daily-activity').count(),0,'A linked company does not invent a work item');
+    await page.locator('#dailyManual').click();
+    assert.equal(await page.locator('#daCompany0').inputValue(),expected);
+    assert.equal(await page.locator('#daQuantity0').count(),0);
+    if(expected){
+     assert.equal(await page.locator('#daConcept0 option').first().getAttribute('value'),'');
+     assert.equal(await page.locator('#daConcept0').inputValue(),'');
+     await page.locator('#daCompany0').selectOption('');
+     assert.equal(await page.locator('#daCompany0').inputValue(),'','Do not reinstate a suggestion explicitly cleared');
+    }
+    await page.locator('#closeTask').click();
+   }
+   await page.evaluate(async work=>{
+    const existing=readAll;
+    readAll=async (table,query,...args)=>{
+     if(table==='elite_work_contractors'&&query.includes('work_id=eq.'+work))throw Error('Asignaciones no disponibles QA');
+     return existing(table,query,...args);
+    };
+    await editDailyReport(null,work,'2026-11-19');
+   },noGanttWork);
+   await page.locator('#dailyManual').click();
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','A failed read cannot auto-select the stale company');
+   assert.equal(await page.locator('#daCompany0 option[value="__expand_companies__"]').count(),1,'Manual registry choice remains available after assignment read failure');
+   await page.selectOption('#daCompany0','__expand_companies__');
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','Opening the registry never auto-selects responsibility');
+   assert.equal(await page.locator('#daCompany0 option').filter({hasText:/Aridos QA/}).count(),1,'Manual choice is still available');
+   await page.locator('#closeTask').click();
+   await page.evaluate(({work,company})=>{
+    const previous=readAll;
+    readAll=(table,query,...args)=>table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?new Promise(resolve=>{
+     window.releasePartBookings=()=>resolve([{id:'late-company-qa',user_id:session.user.id,work_id:work,contractor_id:company,activity_id:null}]);
+    }):previous(table,query,...args);
+    window.pendingPartOpen=editDailyReport(null,work,'2026-11-19');
+   },{work:noGanttWork,company:companyId});
+   try{
+    await page.locator('#dailyManual').waitFor({timeout:5000});
+    await page.locator('#dailyManual').click();
+    await page.locator('#daName0').fill('Trabajo mientras responde la red QA');
+    await page.locator('#daNote0').fill('No reemplazar mi borrador QA');
+   }finally{await page.evaluate(async()=>{window.releasePartBookings?.();await window.pendingPartOpen;delete window.pendingPartOpen;delete window.releasePartBookings})}
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','A late suggestion must not overwrite manual entry');
+   assert.equal(await page.locator('#daName0').inputValue(),'Trabajo mientras responde la red QA');
+   assert.equal(await page.locator('#daNote0').inputValue(),'No reemplazar mi borrador QA');
+   await page.locator('#closeTask').click();
+  }finally{await page.evaluate(saved=>{WORK_CONTRACTORS=saved;readAll=window.qaUnplannedRead;delete window.qaUnplannedRead},unplannedAssignments)}
+  console.log('PASS unplanned daily reports: suggest only one active company, count it once across resources, no quantity or automatic work, owner can clear.');
+  // The same known supplier remains selectable but is only highlighted within its booking dates.
+  const bookingId='dated-booking-for-qa';
+  await page.evaluate(({work,company,bookingId})=>{
+   const row={id:bookingId,work_id:work,user_id:session.user.id,contractor_id:company,entry_date:'2026-11-18',planned_end:'2026-11-20'};
+   WORK_CONTRACTORS.push(row);
+   window.beforeBookingRead=readAll;readAll=(table,query,...args)=>{
+    const rows=window.beforeBookingRead(table,query,...args);
+    return table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)?rows.then(list=>[...list,row]):rows;
+   };
+  },
+   {work:noGanttWork,company:companyId,bookingId});
+  const groupOf=(select,id=companyId)=>page.locator(select+' option[value="'+id+'"]').evaluate(el=>el.parentElement.label);
+  const preferred='Empresas vinculadas a esta obra',other='Otras empresas del registro';
+  try{
+   for(const [date,group] of [['2026-11-20',preferred],['2026-11-21',other]]){
+    await page.evaluate(({work,date})=>editDailyReport(null,work,date),{work:noGanttWork,date});
+    await page.locator('#dailyManual').click();
+    if(group===other){assert.equal(await page.locator('#daCompany0 option[value="'+companyId+'"]').count(),0,'Outside the period, reveal the registry explicitly');await page.selectOption('#daCompany0','__expand_companies__');}
+    assert.equal(await groupOf('#daCompany0'),group,'Report suggestions respect the end of the booking');
+    await chooseReportCompany(page,'#daCompany0',companyId);
+    assert.equal(await page.locator('#daCompany0').inputValue(),companyId,'Other directory companies remain selectable');
+   }
+   await page.evaluate(work=>tcEditIncident(null,work),noGanttWork);
+   await page.fill('#incDate','2026-11-20');await page.locator('#incDate').dispatchEvent('change');
+   await page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state==='ready');
+   assert.equal(await groupOf('#incCompany'),preferred);
+   await page.selectOption('#incCompany',companyId);
+   await page.fill('#incDate','2026-11-21');await page.locator('#incDate').dispatchEvent('change');
+   await page.waitForFunction(()=>document.querySelector('#incPlanningStatus')?.dataset.state==='ready');
+   assert.equal(await groupOf('#incCompany'),other);
+   assert.equal(await page.locator('#incCompany').inputValue(),companyId,'Changing date must not discard a chosen company');
+  }finally{
+   await page.evaluate(id=>{WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>row.id!==id);readAll=window.beforeBookingRead;delete window.beforeBookingRead},bookingId);
+  }
+  const suggestedPart=await page.evaluate(company=>{
+   const work=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id;
+   const other=CONTRACTORS.find(row=>row.id!==company&&!row.archived_at).id,chosen=CONTRACTORS.find(row=>row.id===company);
+   const id='parte-company-context-qa',preferred=chosen.catalog.find(row=>row.name==='Bomba estacionaria QA').id,extra='qa-extra-concept';
+   window.originalPartSources={read:readAll,companies:CONTRACTORS,assignments:WORK_CONTRACTORS};
+   CONTRACTORS=CONTRACTORS.map(row=>row.id===company?{...row,catalog:[...row.catalog,{id:extra,name:'A general QA',unit:'h',active:true}]}:row);
+   const workPlan={work_id:work,phases:[{id,name:'Montaje según asignaciones QA',start:'2026-10-18',end:'2026-10-19',weight:100,contractor_id:null,observations:[]}]};
+   const owner=session.user.id;
+   const recent=[
+    {work_id:work,activity_id:id,contractor_id:company,concept_id:preferred,entry_date:'2026-10-18',planned_end:'2026-10-19'},
+    {work_id:work,activity_id:id,contractor_id:other,entry_date:'2026-10-19',planned_end:'2026-10-19'},
+    {work_id:work,activity_id:null,contractor_id:company,concept_id:extra,entry_date:'2026-10-18',planned_end:'2026-10-19'}
+   ].map((row,i)=>({...row,id:'fresh-part-'+i,user_id:owner}));
+   readAll=(table,query,...args)=>table==='elite_work_plans'&&query==='work_id=eq.'+work?Promise.resolve([workPlan]):table==='elite_work_contractors'&&query.includes('work_id=eq.'+work)&&query.includes('user_id=eq.'+owner)?Promise.resolve(recent):window.originalPartSources.read(table,query,...args);
+   return {work,preferred,activity:id};
+  },companyId);
+  try{
+   await page.evaluate(work=>editDailyReport(null,work,'2026-10-18'),suggestedPart.work);
+   assert.equal(await page.locator('#daCompany0').inputValue(),companyId,'Unique current activity company is suggested even without a legacy primary contractor');
+   assert.equal(await page.locator('#daConcept0').inputValue(),'','Do not imply a machine was used');
+   assert.equal(await page.locator('#daConcept0 option').nth(1).getAttribute('value'),suggestedPart.preferred);
+   assert.equal(await page.locator('#daQuantity0').count(),0);
+   await page.evaluate(work=>editDailyReport(null,work,'2026-10-19'),suggestedPart.work);
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','Several companies require the user to choose');
+   assert.equal(await page.locator('#daConcept0').count(),0);
+   await page.locator('#closeTask').click();
+   await page.evaluate(async work=>{
+    const existing=readAll;
+    readAll=async(table,query,...args)=>{
+     const rows=await existing(table,query,...args);
+     if(table!=='elite_work_plans'||query!=='work_id=eq.'+work)return rows;
+     return rows.map(p=>({...p,working_calendar:{anchor:'2026-10-18',weekdays:[1,2,3,4,5],exceptions:[]}}));
+    };
+    await editDailyReport(null,work,'2026-10-18');
+   },suggestedPart.work);
+   assert.equal(await page.locator('.tc-daily-activity').count(),0,'A Sunday without an exception does not prefill execution');
+   await page.getByText('Elegir actividad',{exact:true}).click();
+   assert.equal(await page.locator('#dailyActivity option[value="'+suggestedPart.activity+'"]').evaluate(el=>el.parentElement.label),'Otras actividades');
+   await page.selectOption('#dailyActivity',suggestedPart.activity);
+   await page.locator('#dailyAdd').click();
+   assert.equal(await page.locator('.tc-daily-activity h3').innerText(),'Montaje según asignaciones QA','Exceptional work can still be selected');
+   await page.evaluate(work=>editDailyReport(null,work,'2026-10-19'),suggestedPart.work);
+   assert.equal(await page.locator('.tc-daily-activity').count(),1,'Monday still prefills its only planned activity');
+   await page.locator('#closeTask').click();
+  }finally{await page.evaluate(()=>{
+   readAll=window.originalPartSources.read;CONTRACTORS=window.originalPartSources.companies;WORK_CONTRACTORS=window.originalPartSources.assignments;delete window.originalPartSources;
+  })}
+  await page.evaluate(work=>editDailyReport(null,work,planningToday()),noGanttWork);
+  await page.locator('#dailyManual').click();
+  await page.fill('#daName0','Trabajo manual en lote QA');
+  await page.fill('#daNote0','Observación que no debe perderse');
+  await page.evaluate(()=>{window.originalDraftConfirm=window.confirm;window.confirm=message=>{window.lastDraftConfirm=message;return false}});
+  try{
+   for(const action of [()=>page.locator('#closeTask').click(),()=>page.keyboard.press('Escape'),()=>page.locator('#dailyHistory').click()]){
+    await action();
+    assert.equal(await page.locator('#daNote0').inputValue(),'Observación que no debe perderse');
+    assert.equal(await page.evaluate(()=>window.lastDraftConfirm),'¿Descartar los cambios del parte?');
+   }
+   await page.getByRole('button',{name:'Repetir en otros días'}).click();
+   // Initial availability reload redraws the date fields; interact with the finished batch.
+   await page.locator('[data-batch-date-button][aria-pressed=true]:enabled').waitFor();
+   const batchNote=page.locator('[data-batch-field="observations"]').first();
+   await batchNote.fill('Anotado en el lote');
+   await page.keyboard.press('Escape');
+   assert.equal(await batchNote.inputValue(),'Anotado en el lote');
+   assert.equal(await page.evaluate(()=>window.lastDraftConfirm),'¿Descartar los cambios de las jornadas?');
+   await page.getByRole('button',{name:'Volver al parte'}).click();
+   assert.equal(await batchNote.inputValue(),'Anotado en el lote');
+   await page.evaluate(()=>{window.confirm=()=>true});
+   await page.getByRole('button',{name:'Volver al parte'}).click();
+   assert.equal(await page.locator('#daNote0').inputValue(),'Observación que no debe perderse');
+  }finally{await page.evaluate(()=>{window.confirm=window.originalDraftConfirm;delete window.originalDraftConfirm;delete window.lastDraftConfirm})}
+  await page.fill('#daNote0','');
+  await page.fill('#daWorkers0','3');
+  await page.getByRole('button',{name:'Repetir en otros días'}).click();
+  assert.equal(await page.locator('[data-batch-field=machines]').count(),0,'The multi-day editor must not render a generic machine count');
+  await page.locator('[data-batch-date-button][aria-pressed=false]').first().click();
+  const progressByDay=page.locator('[data-batch-field=progress_pct]');
+  assert.equal(await progressByDay.count(),2);
+  assert.equal(await progressByDay.first().inputValue(),'');
+  await progressByDay.first().fill('15');await progressByDay.last().fill('30');
+  const batchCompany=page.locator('select[data-batch-field=contractor_id]');
+  assert.equal(await batchCompany.count(),2,'Company can be changed independently for each day');
+  assert.deepEqual(await batchCompany.evaluateAll(fields=>fields.map(field=>field.value)),['',''],'Do not copy an unconfirmed company suggestion into a batch');
+  await chooseReportCompanyField(batchCompany.first(),companyId);
+  assert.equal(await batchCompany.last().inputValue(),'');
+  await page.locator('select[data-batch-field=concept_id]').selectOption({label:'Bomba estacionaria QA · h'});
+  await page.locator('[data-batch-field=actual_quantity]').fill('2.5');
+  assert.equal(await progressByDay.first().inputValue(),'15');
+  assert.equal(await progressByDay.last().inputValue(),'30');
+
+  const batchCreateRoute='**/rest/v1/rpc/tc_create_daily_report_batch',batchEditRoute='**/rest/v1/rpc/tc_update_daily_report_batch';
+  let batchCreates=0,batchEdits=0;
+  await page.route(batchCreateRoute,async route=>{
+   batchCreates++;
+   if(batchCreates===1){const response=await route.fetch();assert(response.ok());return route.abort('failed')}
+   return route.continue();
+  });
+  await page.locator('#dailyBatchSave').click();
+  await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
+  assert.equal(await progressByDay.first().inputValue(),'15');
+  assert.equal(await progressByDay.last().inputValue(),'30');
+  let releaseLotHistory,lotHistoryStarted,lotHistoryContinued;
+  const lotHistoryGate=new Promise(resolve=>{releaseLotHistory=resolve});
+  const waitLotHistory=new Promise(resolve=>{lotHistoryStarted=resolve});
+  const continuedLotHistory=new Promise(resolve=>{lotHistoryContinued=resolve});
+  const lotHistoryRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+noGanttWork&&url.searchParams.get('order')==='report_date.desc,id.asc';
+  await page.route(lotHistoryRoute,async route=>{lotHistoryStarted();await lotHistoryGate;try{await route.continue()}finally{lotHistoryContinued()}},{times:1});
+  await page.locator('#dailyBatchSave').click();
+  try{await page.locator('#dailyBatchForm').waitFor({state:'detached',timeout:4500});}
+  catch(error){throw Error('Lote confirmado sin respuesta: '+await page.locator('#dailyBatchError').textContent(),{cause:error})}
+  assert.equal(batchCreates,1,'Confirmed create never sends a second write');
+  const lot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
+  assert.equal(lot.length,2);
+  assert.equal(new Set(lot.map(row=>row.batch_id)).size,1);
+  assert(lot[0].batch_id);
+  assert.deepEqual(lot.map(row=>row.activities[0].progress_pct).sort((a,b)=>a-b),[15,30]);
+  const withMachine=lot.find(row=>row.activities[0].progress_pct===15);
+  assert.equal(withMachine.activities[0].workers,0,'A confirmed resource does not copy the hidden worker count.');
+  assert.equal(lot.find(row=>row.id!==withMachine.id).activities[0].workers,3,'Manual worker count remains for the day without a company resource.');
+  assert.equal(withMachine.activities[0].contractor_id,companyId);
+  assert.equal(withMachine.activities[0].concept_name,'Bomba estacionaria QA');
+  assert.equal(withMachine.activities[0].actual_quantity,2.5);
+  assert.equal(lot.find(row=>row.id!==withMachine.id).activities[0].contractor_id,undefined);
+
+  try{
+   await waitLotHistory;
+   await page.evaluate(reportId=>editDailyReport(reportId),lot[0].id);
+   await page.locator('#dailyForm').waitFor({timeout:3000});
+   assert.equal(await page.locator('#daPercent0').inputValue(),String(lot[0].activities[0].progress_pct));
+  }finally{releaseLotHistory();await continuedLotHistory;await page.unroute(batchCreateRoute);}
+  await page.locator('#reportResults').waitFor({state:'attached'});
+  await page.getByRole('button',{name:'Editar jornadas del lote',exact:true}).click();
+  await page.locator('[data-batch-date-button][aria-pressed=false]').click();
+  const workersByDay=page.locator('[data-batch-field=workers]');
+  assert.equal(await workersByDay.count(),1);
+  await chooseReportCompanyField(batchCompany.first(),anotherCompany.id);
+  assert.equal(await page.locator('[data-batch-field=actual_quantity]').count(),0,'Changing the company clears only the incompatible resource and quantity');
+  assert.equal(await workersByDay.count(),2,'Manual workers become available for the company without catalogue resources.');
+  await workersByDay.first().fill('4');
+  await workersByDay.last().fill('5');
+  assert.equal(await workersByDay.first().inputValue(),'4');
+  assert.equal(await workersByDay.last().inputValue(),'5');
+
+  await page.route(batchEditRoute,async route=>{
+   batchEdits++;
+   if(batchEdits===1)return route.abort('failed');
+   if(batchEdits===2){const response=await route.fetch();assert(response.ok());return route.abort('failed')}
+   return route.continue();
+  });
+  const saveBatchEdit=page.getByRole('button',{name:'Guardar jornadas elegidas',exact:true});
+  await saveBatchEdit.click();
+  await page.locator('#dailyBatchError').filter({hasText:/\S/}).waitFor();
+  const beforeRetry=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work),noGanttWork);
+  assert.equal(beforeRetry.find(row=>row.id===withMachine.id).activities[0].workers,0);
+  assert.equal(beforeRetry.find(row=>row.id!==withMachine.id).activities[0].workers,3);
+  assert.equal(await workersByDay.first().inputValue(),'4');
+  await saveBatchEdit.click();
+  await page.waitForFunction(()=>!document.querySelector('#dailyBatchSave').disabled);
+  assert.equal(batchEdits,2);
+  await workersByDay.first().fill('6');
+  await saveBatchEdit.click();
+  await page.locator('#dailyBatchError').filter({hasText:/no coincide/}).waitFor();
+  assert.equal(batchEdits,2,'A changed draft cannot overwrite a batch already saved');
+  assert.equal(await workersByDay.first().inputValue(),'6');
+  await workersByDay.first().fill('4');
+  await saveBatchEdit.click();
+  await page.locator('#dailyBatchForm').waitFor({state:'detached'});
+  assert.equal(batchEdits,2,'Confirmed edit recovers without a third write');
+  await page.unroute(batchEditRoute);
+  await page.waitForSelector('#reportWork');
+  assert.equal(await page.locator('#reportWork').inputValue(),noGanttWork,'Saving a batch opens the history of the same work');
+  let editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+  assert.equal(editedLot.length,2);
+  assert(editedLot.every(row=>row.batch_id===lot[0].batch_id));
+  assert.deepEqual(editedLot.map(row=>row.activities[0].workers),[4,5]);
+  assert.equal(editedLot[0].activities[0].contractor_id,anotherCompany.id);
+  assert.equal(editedLot[0].activities[0].actual_quantity,undefined);
+  assert.equal(editedLot[1].activities[0].contractor_id,undefined);
+
+  console.log('PASS batch retry: original draft preserved, known create and edit verified without a repeated write, changed draft protected.');
+  const dayReads=[],dayReadRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+noGanttWork;
+  await page.route(dayReadRoute,async route=>{
+   const url=new URL(route.request().url()),response=await route.fetch();
+   dayReads.push([url.searchParams.get('report_date'),url.searchParams.get('batch_id'),(await response.json()).length]);
+   await route.fulfill({response});
+  });
+  try{
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:editedLot[0].report_date});
+   await page.locator('#dailyForm').waitFor();
+   assert.equal(await page.locator('#daWorkers0').inputValue(),'4');
+   await page.locator('#dailyBatch').click();
+   await page.locator('#dailyBatchForm').waitFor();
+   assert.deepEqual(await page.locator('[data-batch-date-button]').evaluateAll(nodes=>nodes.map(el=>el.dataset.batchDateButton)),editedLot.map(row=>row.report_date));
+   assert.deepEqual(dayReads,[['eq.'+editedLot[0].report_date,null,1],[null,'eq.'+editedLot[0].batch_id,2]]);
+   await page.locator('#closeTask').click();await page.locator('#closeTask').click();
+  }finally{await page.unroute(dayReadRoute)}
+  assert.deepEqual(await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork),editedLot);
+  console.log('PASS opening a saved work day retrieves one report and just its own batch, with editing and previous dates intact.');
+
+  let batchAvailable=false;
+  const optionalLot=url=>dayReadRoute(url)&&url.searchParams.get('batch_id')==='eq.'+editedLot[0].batch_id;
+  await page.route(optionalLot,route=>batchAvailable?route.fallback():route.fulfill({status:503,json:{message:'No se pudo leer el lote QA'}}));
+  try{
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:editedLot[0].report_date});
+   await page.locator('#dailyForm').waitFor({timeout:4500});
+   assert.equal(await page.locator('#daWorkers0').inputValue(),'4');
+   assert.equal(await page.locator('#dailyBatch').count(),0,'An incomplete batch cannot be edited');
+   await page.locator('#daWorkers0').fill('7');
+   batchAvailable=true;
+   await page.getByRole('button',{name:'Comprobar lote',exact:true}).click();
+   await page.locator('#dailyBatch').waitFor();
+   assert.equal(await page.locator('#daWorkers0').inputValue(),'7','Batch recovery cannot overwrite a day draft');
+   await page.locator('#daWorkers0').fill('4');
+   await page.locator('#closeTask').click();
+   batchAvailable=false;
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:editedLot[0].report_date});
+   await page.locator('#dailyForm').waitFor();
+   await page.locator('#daWorkers0').fill('8');
+   await page.locator('#dailySave').click();
+   await page.locator('#dailyForm').waitFor({state:'detached'});
+   const afterDayEdit=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+   assert.equal(afterDayEdit[0].batch_id,editedLot[0].batch_id);
+   assert.equal(afterDayEdit[0].activities[0].workers,8);
+   assert.deepEqual(afterDayEdit[1],editedLot[1],'Editing a verified day with an unavailable batch must not change its sibling');
+   editedLot=afterDayEdit;
+   console.log('PASS saved day: optional batch failure keeps the day editable and recovery preserves the draft and sibling day.');
+  }finally{await page.unroute(optionalLot)}
+  const copyDay=new Date(Date.parse(editedLot[0].report_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:noGanttWork,day:copyDay});
+  await page.locator('#dailyCopyLast').click();
+  assert.equal(await page.locator('#daName0').inputValue(),'Trabajo manual en lote QA');
+  assert.equal(await page.locator('#daPercent0').inputValue(),'');
+  assert.equal(await page.locator('#daWorkers0').inputValue(),'0');
+  await page.setViewportSize({width:390,height:844});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:path.join(dir,'reutilizar-parte-390.png'),fullPage:true});
+  const unchangedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
+  assert.deepEqual(unchangedLot,editedLot,'Reusing a report changes only the draft');
+  await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
+  const resourceCalendarFixture=await page.evaluate(()=>{
+   const a=NATIVE_WORKS.find(row=>row.name==='Obra de prueba A').id,b=NATIVE_WORKS.find(row=>row.name==='Obra de prueba B').id;
+   const originals=structuredClone(WORK_PLANS),cal={anchor:'2026-12-01',weekdays:[1,2,3,4,5],exceptions:[{date:'2026-12-07',working:true,name:'Lunes laborable de prueba'}]};
+   const A={...planOf(a),work_id:a,working_calendar:cal};
+   const row={id:'availability-calendar-fixture',name:'Actividad calendario QA',start:'2026-12-04',end:'2026-12-07'};
+   const B={...planOf(b),work_id:b,working_calendar:cal,phases:[row]};
+   // Leave a stale, seven-day calendar in the local state. The saved weekdays come from the scoped read.
+   WORK_PLANS=WORK_PLANS.filter(plan=>plan.work_id!==a&&plan.work_id!==b).concat([A,B].map(plan=>({...plan,working_calendar:{...cal,weekdays:[0,1,2,3,4,5,6]}})));
+   return {work:b,activity:row.id,originals,saved:[A,B]};
+  });
+  const overlapCalendars=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')?.startsWith('in.(')&&url.searchParams.get('select')?.includes('working_calendar,phases');
+  let calendarsUnavailable=false,calendarReads=0;
+  await page.route(overlapCalendars,route=>{
+   calendarReads++;
+   const scope=new URL(route.request().url()).searchParams.get('work_id');
+   assert.deepEqual(new Set(scope.slice(4,-1).split(',')),new Set(resourceCalendarFixture.saved.map(plan=>plan.work_id)));
+   return calendarsUnavailable?route.fulfill({status:503,json:{message:'Sin calendarios QA'}}):route.fulfill({json:resourceCalendarFixture.saved});
+  });
+  const overlapRows=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('contractor_id')==='eq.'+companyId&&url.searchParams.get('select')?.includes('activity_name,concept_id,entry_date,planned_end');
+  await page.route(overlapRows,async route=>{
+   const response=await route.fetch();
+   const rows=await response.json();
+   await route.fulfill({response,json:rows.map(row=>row.id===reviewed.id?{...row,planned_end:'2026-12-07'}:row)});
+  });
+  try{
+   await page.evaluate(({work,activity,company})=>editWorkContractor(null,company,{workId:work,activityId:activity}),{...resourceCalendarFixture,company:companyId});
+   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
+   await page.fill('#controlEntry','2026-12-04');await page.fill('#controlEnd','2026-12-06');
+   await page.locator('#controlEnd').press('Tab');
+   const notice=page.locator('.tc-assignment-incidents');
+   await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+   const calendarDates=notice.locator('[data-tc-overlap-dates][aria-label="Días laborables coincidentes"]');
+   const coincident=calendarDates.locator('time');
+   await coincident.first().waitFor();
+   assert.deepEqual(await coincident.evaluateAll(el=>el.map(e=>e.dateTime)),['2026-12-04']);
+   await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEnd').press('Tab');
+   await calendarDates.locator('time[datetime="2026-12-07"]').waitFor({timeout:5000});
+   assert.deepEqual(await coincident.evaluateAll(el=>el.map(e=>e.dateTime)),['2026-12-04','2026-12-07']);
+   assert.doesNotMatch(await calendarDates.innerText(),/→/,'A closed weekend must not appear inside a continuous warning');
+   await page.fill('#controlEnd','2026-12-06');await page.locator('#controlEnd').press('Tab');
+   await page.fill('#controlEntry','2026-12-05');await page.locator('#controlEntry').press('Tab');
+   await page.waitForFunction(()=>!document.querySelector('.tc-assignment-incidents')?.textContent.includes('Posible conflicto de disponibilidad'));
+   assert.equal(await notice.getByText(/^Incidencias detectadas/).count(),1,'Incidents remain visible when the only overlap is on closed days');
+   assert(calendarReads>0);
+   calendarsUnavailable=true;
+   await page.fill('#controlEnd','2026-12-05');await page.locator('#controlEnd').press('Tab');
+   await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+   assert.equal(await notice.locator('[aria-label="Coincidencia por fechas"] time').getAttribute('datetime'),'2026-12-05');
+   await page.locator('#closeTask').click();
+   console.log('PASS assignment availability uses current scoped calendars, not stale cache, and falls back conservatively if unavailable.');
+  }finally{await page.unroute(overlapRows);await page.unroute(overlapCalendars);await page.evaluate(plans=>{WORK_PLANS=plans},resourceCalendarFixture.originals)}
+  // A work newly synced from another device can be missing from the in-memory list.
+  const sourceWork=await page.evaluate(()=>NATIVE_WORKS.find(row=>row.name==='Obra de prueba A'));
+  const scopedWorks=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('select')==='id,user_id,name,archived_at';
+  const originalWorkRows=await page.evaluate(id=>{const previous=NATIVE_WORKS;NATIVE_WORKS=NATIVE_WORKS.filter(w=>w.id!==id);return previous},sourceWork.id);
+  let workStatus='active',scopedChecks=0;
+  await page.route(scopedWorks,route=>{
+   scopedChecks++;
+   const query=new URL(route.request().url()).searchParams;
+   assert.equal(query.get('id'),'in.('+sourceWork.id+')');
+   assert.equal(query.get('user_id'),'eq.'+sourceWork.user_id);
+   if(workStatus==='unavailable')return route.fulfill({status:503,json:{message:'No se pudieron leer obras QA'}});
+   return route.fulfill({json:[{id:sourceWork.id,user_id:sourceWork.user_id,name:sourceWork.name,archived_at:workStatus==='archived'?'2026-12-09T11:00:00Z':null}]});
+  });
+  const checkOtherWork=async (mode,shown,oneDay=false)=>{
+   workStatus=mode;
+   await page.evaluate(id=>editWorkContractor(null,id),companyId);
+   await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
+   await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
+   await page.fill('#controlEntry','2026-12-05');if(!oneDay)await page.fill('#controlEnd','2026-12-07');await page.locator('#controlEntry').press('Tab');
+   const notice=page.locator('.tc-assignment-incidents');
+   if(shown)await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+   else{
+    await notice.getByText(/^Incidencias detectadas/).waitFor();
+    assert.equal(await notice.getByText('Posible conflicto de disponibilidad',{exact:true}).count(),0);
+   }
+   if(mode==='active')assert.match(await notice.innerText(),/Obra de prueba A/);
+   if(oneDay){
+    assert.equal(await page.locator('#controlEnd').inputValue(),'','Do not invent an end date in the form');
+    assert.deepEqual(await notice.locator('[data-tc-overlap-dates] time').evaluateAll(nodes=>nodes.map(node=>node.dateTime)),['2026-12-05']);
+   }
+   if(mode==='unavailable')assert.match(await notice.innerText(),/Otra obra/);
+   await page.locator('#closeTask').click();
+  };
+  try{
+   await checkOtherWork('active',true);
+   await checkOtherWork('active',true,true);
+   await checkOtherWork('archived',false);
+   await checkOtherWork('unavailable',true);
+   assert(scopedChecks>=3);
+  }finally{await page.unroute(scopedWorks);await page.evaluate(works=>{NATIVE_WORKS=works},originalWorkRows)}
+  console.log('PASS assignment availability checks exact current work status, including works absent from cache; failures retain a possible overlap.');
+  await page.evaluate(id=>editWorkContractor(null,id),companyId);
+  await page.selectOption('#controlRowWork',{label:'Sin planificación QA'});
+  await page.selectOption('#controlConcept',{label:'Bomba estacionaria QA'});
+  await page.fill('#controlEntry','2026-12-05');
+  await page.fill('#controlEnd','2026-12-07');
+  await page.fill('#controlQuantity','2.5');
+  await page.locator('#controlEnd').press('Tab');
+  const sameNotice=page.locator('.tc-assignment-incidents');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  assert((await sameNotice.innerText()).includes('Obra de prueba A'));
+  assert((await sameNotice.innerText()).includes('Incidencias detectadas'));
+  const otherBooking=await page.evaluate(async id=>{
+   const access='/rest/v1/elite_work_contractors?id=eq.'+encodeURIComponent(id);
+   const before=(await readAll('elite_work_contractors','id=eq.'+encodeURIComponent(id)))[0];
+   const [after]=await eliteRequest(access+'&updated_at=eq.'+encodeURIComponent(before.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({notes:'Nota ajena al periodo QA'})});
+   return {before,after};
+  },linkedResource.id);
+  assert.notEqual(otherBooking.after.updated_at,otherBooking.before.updated_at);
+  const assignmentWriteURL=url=>/\/(elite_work_contractors|rpc\/tc_save_assignment_reviewed)$/.test(url.pathname);
+  const assignmentInput=request=>{const sent=request.postDataJSON();return sent?.record_input??sent;};
+  if(process.env.TC_QA_RESERVATION_REVIEW==='1'){
+   const createScope=assignmentWriteURL;
+   let unseenFallback=0;
+   await page.route(createScope,async route=>{
+    const incoming=route.request(),pathname=new URL(incoming.url()).pathname;
+    if(incoming.method()!=='POST')return route.continue();
+    if(pathname.endsWith('/rpc/tc_save_assignment_reviewed'))return route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find function public.tc_save_assignment_reviewed in schema cache'}});
+    unseenFallback++;return route.continue();
+   });
+   await page.locator('#controlSave').click();
+   await page.locator('#controlFormError').getByText(/Could not find function/).waitFor();
+   assert.equal(unseenFallback,0,'If rollback removes the write RPC, do not send a legacy write');
+   await page.unroute(createScope);
+   let draftRequest,changed=false;
+   await page.route(createScope,async route=>{
+    const incoming=route.request();
+    if(incoming.method()!=='POST'||changed)return route.continue();
+    draftRequest=assignmentInput(incoming);changed=true;
+    assert.match(draftRequest.incident_review.context_v1,/^[a-f0-9]{64}$/);
+    await page.evaluate(async ({company})=>{
+     await eliteRequest('/rest/v1/elite_incidents',{method:'POST',body:JSON.stringify({contractor_id:company,
+      incident_date:planningToday(),description:'Incidencia después de revisar la reserva QA'})});
+    },{company:companyId});
+    return route.continue();
+   });
+   await page.locator('#controlSave').click();
+   await page.locator('#controlFormError').getByText(/disponibilidad o las incidencias cambiaron/).waitFor();
+   assert(changed);assert.equal(await page.locator('#controlQuantity').inputValue(),'2.5');
+   assert.deepEqual(await page.evaluate(async id=>readAll('elite_work_contractors','id=eq.'+id),draftRequest.id),[]);
+   await page.unroute(createScope);
+   await page.locator('#controlSave').click();
+   await sameNotice.getByText('Incidencia después de revisar la reserva QA',{exact:true}).waitFor();
+   assert.equal(await page.locator('#controlRowForm').count(),1);
+   console.log('PASS assignment review: late incident stops the write on the server and retains the exact draft.');
+  }
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached',timeout:4500});
+  console.log('PASS assignment availability: a note-only edit on the other booking does not ask for a second confirmation.');
+  const acceptedOverlap=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work)?.incident_review,{company:companyId,work:noGanttWork});
+  assert.equal(acceptedOverlap.availability_count,1);
+  assert.equal(acceptedOverlap.context_v1,undefined,'The transport token is never part of stored history');
+  // A resource's inline Checklist date must not bypass the shared availability review.
+  const assignmentBeforeDate=await page.evaluate(async ({company,work})=>(await readAll('elite_work_contractors','contractor_id=eq.'+company)).find(row=>row.work_id===work),{company:companyId,work:noGanttWork});
+  await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
+  await page.setViewportSize({width:390,height:900});
+  const resourceRow=page.locator('.tc-sheet-table tbody tr').filter({hasText:'Bomba estacionaria QA'});
+  const inlineEntry=resourceRow.locator('input[type=date]').first();
+  const storedAssignment=()=>page.evaluate(async id=>(await readAll('elite_work_contractors','id=eq.'+id))[0],assignmentBeforeDate.id);
+  const editInline=async()=>{await inlineEntry.fill('2026-12-04');await inlineEntry.dispatchEvent('change');};
+  await editInline();
+  try{await page.locator('#controlRowForm').waitFor({timeout:3500})}
+  catch(error){throw Error('Checklist omitió revisar la nueva fecha: '+(await storedAssignment()).entry_date,{cause:error})}
+  assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-04');
+  assert.equal(await page.locator('#controlEnd').inputValue(),'2026-12-07');
+  assert.equal(await page.locator('#controlQuantity').inputValue(),'2.5');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  assert.equal((await storedAssignment()).entry_date,'2026-12-05','No assignment write before explicit save');
+  await page.locator('#closeTask').click();
+  assert.equal(await inlineEntry.inputValue(),'2026-12-05');
+  const deviceEdit=await page.evaluate(({id,updated_at})=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(updated_at),{method:'PATCH',body:JSON.stringify({notes:'Nota guardada desde otro dispositivo QA'})}),assignmentBeforeDate);
+  assert.equal(deviceEdit.length,1);
+  await editInline();
+  await page.locator('#controlNotes').waitFor();
+  assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-04','The intended inline date remains in the draft');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Nota guardada desde otro dispositivo QA','Unrelated current fields are not replaced with stale inline data');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  await page.locator('#controlSave').click();
+  await page.locator('#controlRowForm').waitFor({state:'detached'});
+  await page.waitForFunction(id=>document.querySelector('[data-sheet-delete="'+id+'"]')?.closest('tr')?.querySelector('input[type=date]')?.value==='2026-12-04',assignmentBeforeDate.id,{timeout:5000});
+  const movedAssignment=await storedAssignment();
+  assert.equal(movedAssignment.id,assignmentBeforeDate.id);
+  assert.equal(movedAssignment.incident_review.availability_count,1);
+  assert.equal(Number(movedAssignment.planned_quantity),2.5);
+  assert.equal(movedAssignment.planned_end,assignmentBeforeDate.planned_end);
+  assert.equal(movedAssignment.notes,'Nota guardada desde otro dispositivo QA');
+  assert.equal(await resourceRow.count(),1);
+  await page.evaluate(()=>{const original=window.prompt;window.prompt=()=> 'Observaciones QA';try{tcSheetAddColumn()}finally{window.prompt=original}});
+  const observation=resourceRow.getByRole('textbox',{name:/Observaciones QA/});
+  await observation.waitFor();
+  const draftRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('id')==='eq.'+movedAssignment.id;
+  let failedDraftWrites=0;
+  await page.route(draftRoute,route=>{
+   if(route.request().method()==='PATCH'&&route.request().postDataJSON().cell_values&&++failedDraftWrites===1)return route.fulfill({status:503,json:{message:'Sin conexión QA'}});
+   return route.continue();
+  });
+  try{
+   await observation.fill('Borrador de proveedor QA');await observation.press('Tab');
+   await page.locator('#sheetRetryCell').waitFor();
+   assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
+   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+   assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
+   const before=await storedAssignment();assert.equal(before.notes,movedAssignment.notes);
+   const otherDevice=await page.evaluate(({id,updated_at})=>eliteRequest('/rest/v1/elite_work_contractors?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(updated_at),{method:'PATCH',body:JSON.stringify({notes:'Otra revisión QA'})}),before);
+   assert.equal(otherDevice.length,1);
+   await page.locator('#sheetRetryCell').click();
+   await page.locator('#sheetSaveStatus').filter({hasText:/Copia el borrador/}).waitFor();
+   assert.equal(await observation.inputValue(),'Borrador de proveedor QA');
+   assert(await observation.evaluate(el=>el.readOnly));
+   assert.equal(await page.locator('#sheetRetryCell').count(),0);
+   const after=await storedAssignment();
+   assert.equal(after.notes,'Otra revisión QA');assert.deepEqual(after.cell_values,before.cell_values);
+   assert.equal(failedDraftWrites,2);
+  }finally{await page.unroute(draftRoute)}
+  console.log('PASS provider Checklist keeps the text draft on connection loss and stale revision, without overwriting the other device.');
+  await page.setViewportSize({width:1366,height:900});
+  await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
+  await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
+
+  await page.evaluate(()=>{window.companyRead=readAll;readAll=async(table,query)=>{if(table==='elite_work_contractors')throw Error('Sin conexión QA');return companyRead(table,query)}});
+  await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await page.getByRole('button',{name:'Reintentar',exact:true}).waitFor();
+  assert(await page.locator('#ecCompanyNew').isDisabled());
+  await page.evaluate(()=>{readAll=companyRead;delete window.companyRead});
+  await page.getByRole('button',{name:'Reintentar',exact:true}).click();
+
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
+  assert((await page.locator('#ecCompanyList').innerText()).includes('Cantidad prevista: 2,5'));
+  assert((await page.locator('#ecCompanyList').innerText()).includes('Periodo previsto: 04/12/2026 – 07/12/2026'));
+  assert.equal(await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).count(),1);
+  await page.setViewportSize({width:390,height:900});
+  assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Assigned companies must fit the mobile dialog');
+  await page.screenshot({path:path.join(dir,'empresas-asignadas-390.png')});
+  await page.setViewportSize({width:1366,height:900});
+
+  const editFromControl=page.locator('#ecCompanyList').getByRole('button').filter({hasText:'Bomba estacionaria QA'});
+  const exactEditorRead=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('id')==='eq.'+movedAssignment.id&&url.searchParams.has('user_id');
+  const failExactEditorRead=route=>route.fulfill({status:503,json:{message:'Sin lectura QA'}});
+  await page.route(exactEditorRead,failExactEditorRead);
+  await editFromControl.click();
+  await page.locator('[data-assignment-editor-status]').filter({hasText:'No se pudo consultar la asignación'}).waitFor();
+  assert.equal(await page.locator('#controlRowForm').count(),0,'Do not edit cached data after an unavailable read');
+  await page.unroute(exactEditorRead,failExactEditorRead);
+  await editFromControl.click();
+  await page.locator('#controlRowForm').waitFor();
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Otra revisión QA');
+  assert.equal(await page.locator('#controlActivity').isVisible(),false);
+  await page.selectOption('#controlConcept','');
+  await sameNotice.getByText(/^Incidencias detectadas/).waitFor({timeout:4000});
+  assert.equal(await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).count(),0);
+  assert.equal((await storedAssignment()).concept_id,movedAssignment.concept_id,'Removing the concept is only a draft until saved');
+  await page.locator('#controlSave').click();
+  const sameAssignment=page.locator('[data-ec-assignment="'+movedAssignment.id+'"]');
+  await sameAssignment.getByText('Asignación general a obra',{exact:true}).waitFor();
+  const noConcept=await storedAssignment();
+  assert.equal(noConcept.id,movedAssignment.id);
+  assert.equal(noConcept.contractor_id,movedAssignment.contractor_id);
+  assert.equal(noConcept.concept_id,null);
+  assert.equal(noConcept.planned_quantity,null);
+  assert.equal(noConcept.planned_end,null);
+  assert(noConcept.incident_review.count>0);
+  assert.notEqual(noConcept.incident_review.fingerprint,movedAssignment.incident_review.fingerprint);
+  assert.equal(noConcept.incident_review.availability_count,undefined,'An assignment without a concept does not reserve a resource');
+
+  await page.locator('#closeTask').click();
+  await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
+  const sameChecklist=page.locator('[data-sheet-delete="'+movedAssignment.id+'"]').locator('xpath=ancestor::tr');
+  await sameChecklist.locator('.control-name').click();
+  await page.selectOption('#controlConcept',movedAssignment.concept_id);
+  await page.fill('#controlEnd',String(movedAssignment.planned_end).slice(0,10));
+  await page.fill('#controlQuantity',String(movedAssignment.planned_quantity));
+  await page.locator('#controlQuantity').press('Tab');
+  await sameNotice.getByText('Posible conflicto de disponibilidad',{exact:true}).waitFor();
+  await page.locator('#controlSave').click();
+  await sameChecklist.getByText('Bomba estacionaria QA',{exact:false}).waitFor();
+  assert.equal((await storedAssignment()).concept_id,movedAssignment.concept_id);
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);
+  await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await sameAssignment.click();
+  await page.fill('#controlNotes','Anotado desde Control de Avance');
+  await page.locator('#controlSave').click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
+  const fromProgress=await page.evaluate(async ({work,company})=>(await readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company))[0],{work:noGanttWork,company:companyId});
+  assert.equal(fromProgress.notes,'Anotado desde Control de Avance');
+  assert.equal(fromProgress.id,movedAssignment.id);
+  await page.locator('#closeTask').click();
+  await page.evaluate(id=>openChecklist('providers',id),noGanttWork);
+  assert.equal(await inlineEntry.inputValue(),'2026-12-04');
+  await resourceRow.locator('.control-name').click();
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Anotado desde Control de Avance');
+  await page.locator('#closeTask').click();
+  await page.evaluate(id=>tcOpenEconomy(id),noGanttWork);
+  await page.getByRole('button',{name:'Ingresar datos',exact:true}).click();
+  await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  console.log('PASS assignment dates: Checklist reviews overlaps before writing; cancellation preserved; same row in both tools.');
+  const termButton=()=>page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true});
+  const termsEndpoint=/\/rest\/v1\/elite_work_contractors\?/;
+  let termReads=0,termWrites=0;
+  const termsRoute=async route=>{
+   const request=route.request(),query=new URL(request.url()).searchParams;
+   if(request.method()==='PATCH'){termWrites++;return route.fallback()}
+   if(request.method()!=='GET'||query.get('id')!=='eq.'+fromProgress.id)return route.fallback();
+   assert.equal(query.get('work_id'),'eq.'+noGanttWork);
+   assert.equal(query.get('user_id'),'eq.'+fromProgress.user_id);
+   if(++termReads===1)return route.fulfill({status:503,json:{message:'Interrupción QA'}});
+   return route.fulfill({status:200,json:[{...fromProgress,unlinked_at:'2026-12-05T00:00:00Z',economic_terms:[{id:'revision-qa',mode:'unit',unit:'h',price:73.15,valid_from:'2026-12-04',note:'Revisión posterior QA',reference:''}]}]});
+  };
+  await page.route(termsEndpoint,termsRoute);
+  await termButton().click();
+  await page.getByText('No se pudieron cargar las condiciones vigentes.',{exact:false}).waitFor();
+  assert.equal(await page.locator('#tcTermsForm').count(),0,'An unavailable response must not open a stale editor');
+  await termButton().click();
+  await page.getByText('Revisiones (1)',{exact:true}).waitFor();
+  assert.match(await page.locator('[data-terms-rate=current]').innerText(),/73,15/);
+  assert.equal(await page.locator('#tcTermsForm').count(),0,'A recently retired assignment opens as history');
+  assert.equal(termReads,2);assert.equal(termWrites,0);
+  await page.unroute(termsEndpoint,termsRoute);
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await termButton().waitFor();
+  console.log('PASS contract terms retry: fresh exact assignment and owner/work scope, history if retired, no stale editor or write.');
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
+  await page.getByText('Importar contrato',{exact:true}).click();
+  await page.locator('#tcTermsImportFile').setInputFiles({name:'contrato-qa.csv',mimeType:'text/csv',buffer:Buffer.from(
+   'Empresa;Recurso;Modalidad;Unidad;Importe;Vigente desde;Referencia;Alcance\nAridos QA;Bomba estacionaria QA;Tarifa por unidad;h;40,125;01/11/2026;Contrato QA;Condiciones originales'
+  )});
+  await page.getByRole('button',{name:'Aplicar a la revisión'}).waitFor();
+  assert.equal(await page.locator('#tcTermsPrice').inputValue(),'');
+  await page.getByRole('button',{name:'Aplicar a la revisión'}).click();
+  assert.equal(await page.locator('#tcTermsPrice').inputValue(),'40.125');
+  assert.equal(await page.locator('#tcTermsDate').inputValue(),'2026-11-01');
+  assert.equal((await storedAssignment()).economic_terms??null,null,'Applying the import only fills the review; no tariff is saved.');
+  await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (1)',{exact:true}).waitFor();
+  assert.equal(await page.locator('#tcTermsForm').isVisible(),false);
+  assert.equal(await page.locator('[data-terms-rate=current] time').getAttribute('datetime'),'2026-11-01');
+  await page.getByText('Nueva revisión',{exact:true}).click();
+  await page.selectOption('#tcTermsMode','fixed');
+  await page.fill('#tcTermsPrice','1000');
+  await page.fill('#tcTermsDate','2026-12-01');
+  await page.fill('#tcTermsNote','Acuerdo de precio cerrado QA');
+  await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (2)',{exact:true}).waitFor();
+  await page.getByText('Revisiones (2)',{exact:true}).click();
+  assert((await page.locator('#taskDialog').innerText()).includes('40,125'));
+  assert((await page.locator('#taskDialog').innerText()).includes('Precio cerrado'));
+  await page.setViewportSize({width:390,height:900});
+  assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.screenshot({path:path.join(dir,'contrato-tarifas-390.png')});
+  await page.setViewportSize({width:1366,height:900});
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).waitFor();
+  const termRows=await page.evaluate(async id=>readAll('elite_work_contractors','id=eq.'+id),fromProgress.id);
+  assert.equal(termRows[0].economic_terms.length,2);
+  assert.equal(termRows[0].economic_terms[0].price,40.125);
+  assert.equal(termRows[0].economic_terms[1].mode,'fixed');
+  // Price actual quantities on a work without Gantt, using a dated unit revision.
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
+  await page.getByText('Nueva revisión',{exact:true}).click();
+  await page.fill('#tcTermsPrice','40.125');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Tarifa para partes QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (3)',{exact:true}).waitFor();
+  const plannedCostCard=page.locator('[data-terms-planned]');
+  const plannedFixture=await storedAssignment();
+  assert.equal(await page.evaluate(data=>TCCompanyTerms.plannedCost(data),plannedFixture),100.31,JSON.stringify(plannedFixture));
+  assert.match(await plannedCostCard.innerText({timeout:5000}),/Coste previsto del recurso[\s\S]*100,31/);
+  assert.equal(await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).length,noGanttWork),0,'Planned quantity and tariff alone cannot create a cost entry');
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  const costReport=editedLot.at(-1);
+  await page.evaluate(id=>editDailyReport(id),costReport.id);
+  await chooseReportCompany(page,'#daCompany0',companyId);await page.selectOption('#daConcept0',{label:'Bomba estacionaria QA · h'});assert.equal(await page.getByLabel('Cantidad ejecutada (h)',{exact:true}).count(),1);assert.equal(await page.getByLabel('Importe (€)',{exact:true}).count(),0);await page.fill('#daQuantity0','2.5');await page.locator('#dailySave').click();await page.locator('#dailyForm').waitFor({state:'detached'});
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecReportCosts').click();
+  await page.getByRole('button',{name:'Valorar',exact:true}).first().click();
+  assert((await page.locator('#costValueTotal').innerText()).includes('100,31'));
+  await page.selectOption('#costValueCovered','false');await page.locator('#costValueSave').click();
+  await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
+  const valued=await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)),noGanttWork);
+  assert.equal(valued.filter(row=>row._derived).length,1);assert.equal(Number(valued.find(row=>row._derived).amount),100.31);
+  await page.setViewportSize({width:390,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));await page.screenshot({path:path.join(dir,'costes-partes-390.png')});await page.setViewportSize({width:1366,height:900});
+  await page.getByRole('button',{name:'Anular valoración',exact:true}).click();await page.fill('#costValueNote','Anulación de ensayo');await page.locator('#costValueSave').click();
+  await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
+  assert.equal(await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r._derived).length,noGanttWork),0);
+  await page.locator('#closeTask').click();await page.getByRole('button',{name:'Empresas asignadas',exact:true}).click();
+  await page.locator('#ecCompanyNew').waitFor();
+
+
+  await page.locator('#ecCompanyNew').click();
+  await page.fill('#controlNotes','Borrador de asignación QA');
+  await page.fill('#controlEntry','2026-12-18');
+  await page.locator('#controlNewCompany').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Borrador de asignación QA');
+  await page.locator('#controlNewCompany').click();
+  await page.fill('#contractorName','Proveedor contextual QA');
+  await page.getByRole('button',{name:'Guardar contacto',exact:true}).click();
+  await page.locator('#controlProvider').waitFor();
+  assert.equal(await page.locator('#controlProvider option:checked').innerText(),'Proveedor contextual QA');
+  assert.equal(await page.locator('#controlRowWork').inputValue(),noGanttWork);
+  assert.equal(await page.locator('#controlEntry').inputValue(),'2026-12-18');
+  assert.equal(await page.locator('#controlNotes').inputValue(),'Borrador de asignación QA');
+  const contextualCompany=await page.locator('#controlProvider').inputValue();
+  const contextualAssignments=()=>page.evaluate(async ({work,company})=>readAll('elite_work_contractors','work_id=eq.'+work+'&contractor_id=eq.'+company),{work:noGanttWork,company:contextualCompany});
+  assert.equal((await contextualAssignments()).length,0);
+  await page.locator('#controlSave').click();
+  await page.locator('#ecCompanyList').getByRole('heading',{name:'Proveedor contextual QA',exact:true}).waitFor();
+  const contextualRows=await contextualAssignments();
+  assert.equal(contextualRows.length,1);
+  assert.equal(contextualRows[0].notes,'Borrador de asignación QA');
+  const contextualRow=contextualRows[0];
+  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
+  await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','123');await page.fill('#tcTermsNote','Contrato conservado tras retirar');await page.locator('#tcTermsSave').click();
+  await page.getByText('Revisiones (1)',{exact:true}).waitFor();await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+
+  const crossOwner=await page.evaluate(async row=>{
+   const response=await fetch('/rest/v1/rpc/tc_unlink_work_assignment',{method:'POST',headers:{Authorization:'Bearer qa-b','Content-Type':'application/json'},body:JSON.stringify({target_assignment:row.id,target_work:row.work_id,expected_updated_at:row.updated_at})});
+   return response.json();
+  },contextualRow);
+  assert.equal(crossOwner,null);
+  await page.locator('#ecCompanyList section').filter({hasText:'Proveedor contextual QA'}).locator('[data-ec-assignment]').click();
+  const removeRoute=url=>url.pathname.endsWith('/rest/v1/rpc/tc_unlink_work_assignment');
+  const withdrawalRead=url=>url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('id')==='eq.'+contextualRow.id&&url.searchParams.has('user_id');
+  let removeWrites=0,withdrawalReads=0;
+  await page.route(withdrawalRead,route=>{
+   if(route.request().method()==='GET'&&++withdrawalReads===1)return route.fulfill({status:503,json:{message:'No llegó la comprobación QA'}});
+   return route.continue();
+  });
+  await page.route(removeRoute,async route=>{
+   const request=route.request().postDataJSON();
+   assert.equal(request.target_assignment,contextualRow.id);
+   assert.equal(request.target_work,contextualRow.work_id);
+   const response=await route.fetch();removeWrites++;
+   assert.equal(await response.json(),contextualRow.id,'The actual withdrawal should commit in the fixture');
+   await route.fulfill({status:503,json:{message:'No llegó la respuesta QA'}});
+  });
+  try{
+   const withdraw=page.getByRole('button',{name:'Retirar asignación',exact:true});
+   await withdraw.click();
+   await page.locator('#controlFormError').filter({hasText:'No se pudo comprobar si se retiró la asignación'}).waitFor({timeout:4500});
+   assert((await contextualAssignments())[0].unlinked_at,'Only the response was lost');
+   await withdraw.click();
+   await page.locator('#controlRowForm').waitFor({state:'detached',timeout:4500});
+  }finally{await page.unroute(removeRoute);await page.unroute(withdrawalRead)}
+  assert.equal(removeWrites,1);assert.equal(withdrawalReads,2);
+  console.log('PASS assignment withdrawal: two lost responses, read before repeating, one write, retained history.');
+  const withdrawn=page.locator('#ecCompanyList details');
+  await withdrawn.locator('summary').click();
+  await withdrawn.getByText('Proveedor contextual QA',{exact:false}).waitFor();
+  assert.equal(await page.locator('#ecCompanyList').getByRole('heading',{name:'Proveedor contextual QA',exact:true}).count(),0);
+  assert.equal(await page.locator('#ecCompanyList').getByRole('heading',{name:'Aridos QA',exact:true}).count(),1);
+  const keptRows=await contextualAssignments();
+  assert.equal(keptRows.length,1);
+  assert.equal(keptRows[0].notes,contextualRow.notes);
+  assert(keptRows[0].unlinked_at);
+  assert.equal(keptRows[0].economic_terms[0].price,123);
+  await page.locator('#ecCompanyList details').getByRole('button',{name:'Historial de precios',exact:true}).click();
+  assert.equal(await page.locator('#tcTermsForm').count(),0,'Retired assignments expose economic history as read only');
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+
+  assert.equal(await page.evaluate(id=>WORK_CONTRACTORS.some(row=>row.id===id),contextualRow.id),false);
+  await page.locator('#closeTask').click();
+  await page.evaluate(row=>{
+   OWN_TASKS.push({id:'historic-control-stage',control_id:row.id,control_step:'documents',work_id:row.work_id,title:'Documentación · Proveedor contextual QA',description:'Etapa conservada'});
+   openTaskForm('historic-control-stage');
+  },contextualRow);
+  assert.equal(await page.locator('#controlStageForm h2').innerText(),'Documentación · Proveedor contextual QA');
+  assert.equal(await page.locator('#controlStageNotes').inputValue(),'Etapa conservada');
+  await page.locator('#closeTask').click();
+
+  const stagePage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
+  try{
+   await stagePage.goto('http://127.0.0.1:'+port);
+   await stagePage.waitForFunction(()=>window.qaState&&qaState().plans>0);
+   await stagePage.evaluate(async ({work,id})=>{await openChecklist('providers',work);editControlStage(id,'documents')},{work:noGanttWork,id:movedAssignment.id});
+   await stagePage.selectOption('#controlState','doing');await stagePage.fill('#ownDue','2031-12-10T12:00');
+   await stagePage.fill('#controlStageNotes','Documentación de prueba QA');
+   await stagePage.locator('#reminderSummary').click();await stagePage.selectOption('#ownReminder','60');
+   await stagePage.fill('#ownReminderAt2','2031-12-09T12:00');
+   let stageWrites=0,stageReads=0,written;
+   const refreshRequests=[];
+   const afterStage=url=>written&&url.pathname.endsWith('/rest/v1/elite_work_contractors')&&url.searchParams.get('unlinked_at')==='is.null';
+   await stagePage.route(afterStage,route=>{
+    refreshRequests.push(['assignments',new URL(route.request().url()).searchParams.get('work_id')]);
+    return route.continue();
+   });
+   await stagePage.route(url=>url.pathname.endsWith('/rest/v1/elite_tasks'),async route=>{
+    const request=route.request(),method=request.method(),query=new URL(request.url()).searchParams;
+    if(method==='POST'&&request.postDataJSON().control_id===movedAssignment.id){
+     stageWrites++;const response=await route.fetch();assert(response.ok(),await response.text());written=(await response.json())[0];
+     return route.fulfill({status:503,json:{message:'No llegó el guardado QA'}});
+    }
+    if(method==='GET'&&written&&query.get('id')==='eq.'+written.id&&query.has('control_step')){
+     assert.equal(query.get('work_id'),'eq.'+noGanttWork);assert.equal(query.get('control_id'),'eq.'+movedAssignment.id);
+     if(++stageReads===1)return route.fulfill({status:503,json:{message:'No llegó la lectura QA'}});
+    }
+    if(method==='GET'&&written&&!query.has('id')&&query.get('order')==='position.asc,created_at.asc,id.asc')refreshRequests.push(['tasks',query.get('work_id')]);
+    return route.continue();
+   });
+   await stagePage.locator('#controlSave').click();
+   await stagePage.locator('#controlFormError').filter({hasText:'No se pudo confirmar la etapa'}).waitFor();
+   assert.equal(await stagePage.locator('#controlStageNotes').inputValue(),'Documentación de prueba QA');
+   await stagePage.locator('#controlSave').click();
+   await stagePage.locator('#controlStageForm').waitFor({state:'detached'});
+   await stagePage.locator('#sync').filter({hasText:'Etapa y recordatorios guardados.'}).waitFor({state:'attached'});
+   assert.deepEqual(refreshRequests.sort(),[['assignments','eq.'+noGanttWork],['tasks','eq.'+noGanttWork]]);
+   assert.equal(stageWrites,1);assert.equal(stageReads,2);
+   const stages=await stagePage.evaluate(id=>readAll('elite_tasks','id=eq.'+id),written.id);
+   assert.equal(stages.length,1);assert.equal(stages[0].status,'doing');assert.equal(stages[0].remind_minutes,60);
+   assert.equal(new Date(stages[0].due_at).toISOString(),'2031-12-10T11:00:00.000Z');
+   assert.deepEqual(stages[0].extra_remind_at.map(value=>new Date(value).toISOString()),['2031-12-09T11:00:00.000Z']);
+   const assignedRow=stagePage.locator('.tc-sheet-table tbody tr').filter({has:stagePage.locator('[data-sheet-delete="'+movedAssignment.id+'"]')});
+   const stageCell=assignedRow.getByRole('button',{name:/Documentación.*En gestión/});
+   assert.match(await stageCell.innerText(),/🔔 2/);
+   assert.equal(await assignedRow.getByRole('button',{name:/Mail.*Pendiente/}).count(),1);
+   await stageCell.click();
+   assert.equal(await stagePage.locator('#controlStageNotes').inputValue(),'Documentación de prueba QA');
+   await stagePage.locator('#closeTask').click();
+   console.log('PASS assignment stage: two lost responses, draft retained, single task with exact due date and reminders.');
+
+   const removable=await stagePage.evaluate(async work=>{
+    const company=crypto.randomUUID(),id=crypto.randomUUID(),name='Proveedor para retirar desde Checklist QA';
+    const insert=(table,data)=>eliteRequest('/rest/v1/'+table,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});
+    await insert('elite_contractors',{id:company,name,kind:'supplier',capacity:1});
+    await insert('elite_work_contractors',{id,work_id:work,name,kind:'supplier',contractor_id:company,notes:'Historial QA conservado'});
+    await tcSheetRefresh();
+    return id;
+   },noGanttWork);
+   refreshRequests.length=0;let removeCalls=0;
+   await stagePage.route(url=>url.pathname.endsWith('/rest/v1/rpc/tc_unlink_work_assignment'),route=>{removeCalls++;return route.continue()});
+   stagePage.once('dialog',dialog=>dialog.accept());
+   const remove=stagePage.locator('[data-sheet-delete="'+removable+'"]');await remove.click();
+   await remove.waitFor({state:'detached'});
+   assert.equal(removeCalls,1);
+   assert.deepEqual(refreshRequests.sort(),[['assignments','eq.'+noGanttWork],['tasks','eq.'+noGanttWork]]);
+   assert.equal(await stagePage.locator('[data-sheet-delete="'+movedAssignment.id+'"]').count(),1);
+   const retained=await stagePage.evaluate(id=>readAll('elite_work_contractors','id=eq.'+id),removable);
+   assert.equal(retained.length,1);assert(retained[0].unlinked_at);assert.equal(retained[0].notes,'Historial QA conservado');
+   console.log('PASS withdrawing a supplier from Checklist reloads only the active work and preserves the historical assignment.');
+  }finally{await stagePage.close()}
+
+
+
+
+
+
+
+
+
+  const editedWork=await page.evaluate(async()=>{
+   const work=NATIVE_WORKS.find(w=>w.id===G2.work);
+   await patchWorkFields(work,{description:'Notas históricas QA',stages:['Etapa conservada'],chat_url:'https://chatgpt.com/c/qa-anterior',workspace_layout:{...(work.workspace_layout||{}),work_details:{...(work.workspace_layout?.work_details||{}),address:'Calle de prueba 1, Museros',documents:[{name:'Planos QA',url:'https://drive.google.com/file/d/example/view'}]}}});
+   return work.id;
+  });
+  await page.evaluate(id=>tcOpenEconomy(id),editedWork);
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecWorkEdit').click();
+  await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workPriceRetry').isVisible(),false);
+  await page.locator('#workName').fill('Obra editada desde ingreso QA');
+  for(const field of ['workAddress','workDocumentURL','workDocumentAdd','workStages','workChat','workDescription'])assert.equal(await page.locator('#'+field).count(),0,'Removed editor section: '+field);
+  assert.equal(await page.locator('#workSale').inputValue(),'118000');
+  assert(await page.locator('#workSale').evaluate(el=>el.readOnly),'Imported sale is preserved');
+  await page.locator('#workNumber').fill('02608');await page.locator('#workLocation').fill('Museros, Valencia');
+  await page.locator('#workStart').fill('2026-12-17');await page.locator('#workEnd').fill('2027-01-09');
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.locator('#workForm').evaluate(form=>form.scrollWidth<=form.clientWidth+1),'Compact work form fits at '+width);
+   await page.screenshot({path:path.join(dir,'editar-obra-'+width+'.png')});
+  }
+  await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
+  await page.locator('#portfolioQuery').fill('02608');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('#portfolioQuery').fill('museros');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.setViewportSize({width:390,height:900});
+  for(const query of ['17/12/26','09/01/27','9/1/27','9/1/2027','2027-1-9','17/12/2026','2027-01-09','museros 17/12/26','museros 9/1/27']){
+   await page.locator('#portfolioQuery').fill(query);
+   assert.equal(await page.getByRole('button',{name:'Obra editada desde ingreso QA',exact:true}).count(),1,'Edited work found by '+query);
+  }
+  await page.locator('#portfolioQuery').fill('7/12/26');
+  assert.equal(await page.getByRole('button',{name:'Obra editada desde ingreso QA',exact:true}).count(),0,'7 December must not match a 17 December start');
+  await page.locator('#portfolioQuery').fill('9/1/27');
+  const listedPrice=page.locator('.tc-work-price:visible');
+  await page.waitForFunction(()=>document.querySelector('.tc-work-price [data-price]')?.textContent.includes('118.000'));
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert.match(await listedPrice.innerText(),/^Precio de venta:\s*118\.000\s*€$/u);
+   assert(await listedPrice.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Price stays inside the work cell at '+width);
+  }
+  await page.locator('#portfolioQuery').fill('sin planificación qa');
+  await page.waitForFunction(()=>!document.querySelector('#priceState')?.textContent);
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  assert.equal(await listedPrice.innerText(),'Precio de venta: —','Missing price is not zero');
+  await page.locator('#portfolioQuery').fill('museros 17/12/26');
+  await page.locator('.tc-work-name:visible').click();
+  assert.equal(await page.locator('#ecWork').inputValue(),editedWork,'One click opens the right Control de Avance directly');
+  const portfolioPriceEndpoint=/\/rest\/v1\/elite_work_economic_entries\?/;
+  let portfolioPriceFailures=0;
+  const failPortfolioPrice=async route=>{
+   const query=new URL(route.request().url()).searchParams;
+   if(route.request().method()==='GET'&&query.get('work_id')?.startsWith('in.')&&query.get('select')==='id,work_id,amount'){
+    portfolioPriceFailures++;
+    return route.fulfill({status:503,contentType:'application/json',body:'{"message":"Fallo temporal de precios QA"}'});
+   }
+   return route.fallback();
+  };
+  await page.route(portfolioPriceEndpoint,failPortfolioPrice);
+  await page.locator('.tc-panel-tabs').getByRole('button',{name:'Obras',exact:true}).click();
+  assert.equal(await page.locator('#portfolioQuery').inputValue(),'museros 17/12/26','Returning to Obras preserves the search');
+  assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  await page.locator('#portfolioPriceRetry').waitFor();
+  assert.equal(portfolioPriceFailures,1);
+  assert.equal(await listedPrice.innerText(),'Precio de venta: Pendiente de cargar','A failed read is not a missing or zero price');
+  await page.locator('#portfolioQuery').fill('sin planificación qa');
+  assert.equal(await listedPrice.innerText(),'Precio de venta: Pendiente de cargar','Filtering while offline preserves the true status');
+  await page.unroute(portfolioPriceEndpoint,failPortfolioPrice);
+  await page.locator('#portfolioPriceRetry').click();
+  await page.locator('#portfolioPriceRetry').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#portfolioQuery').inputValue(),'sin planificación qa');
+  assert.equal(await listedPrice.innerText(),'Precio de venta: —','A confirmed missing price is still not zero');
+  await page.locator('#portfolioQuery').fill('museros 17/12/26');
+  assert.match(await listedPrice.innerText(),/^Precio de venta:\s*118\.000\s*€$/u,'Retry restores the actual contract price without leaving Obras');
+  await page.setViewportSize({width:1366,height:900});
+  await page.locator('#portfolioQuery').fill('editada desde ingreso');assert.equal(await page.locator('.tc-work-name:visible').count(),1);
+  const retained=await page.evaluate(async id=>(await readAll('elite_works','id=eq.'+id))[0],editedWork);
+  assert.equal(retained.workspace_layout.work_details.documents[0].name,'Planos QA');
+  assert.equal(retained.workspace_layout.work_details.address,'Calle de prueba 1, Museros');
+  assert.deepEqual(retained.stages,['Etapa conservada']);assert.equal(retained.description,'Notas históricas QA');assert.equal(retained.chat_url,'https://chatgpt.com/c/qa-anterior');
+  await page.locator('.tc-work-name:visible').click();await page.locator('#ecEntryToggle').click();await page.locator('#ecWorkEdit').click();
+  await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workName').inputValue(),'Obra editada desde ingreso QA');assert.equal(await page.locator('#workNumber').inputValue(),'02608');assert.equal(await page.locator('#workLocation').inputValue(),'Museros, Valencia');
+  await page.locator('#closeTask').click();
+  let workSaveResponses=0;
+  const workSaveRoute=/\/rest\/v1\/rpc\/tc_save_work_editor$/;
+  await page.route(workSaveRoute,async route=>{
+   const serverResponse=await route.fetch();
+   assert(serverResponse.ok(),'The isolated database must have committed before dropping the reply');
+   workSaveResponses++;return route.abort('failed');
+  });
+  await page.evaluate(()=>openWorkForm());
+  await page.locator('#workName').fill('Obra de precio manual QA');await page.locator('#workNumber').fill('VENTA-QA');await page.locator('#workSale').fill('50000');
+  await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(()=>NATIVE_WORKS.some(w=>w.name==='Obra de precio manual QA'));
+  const manualWork=await page.evaluate(()=>NATIVE_WORKS.find(w=>w.name==='Obra de precio manual QA').id);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  assert((await page.locator('#ecBody').innerText()).includes('50.000'));
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecWorkEdit').click();await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workSale').inputValue(),'50000');assert(await page.locator('#workSale').isEditable());
+  await page.locator('#workSale').fill('52000');await page.locator('#workSave').click();await page.locator('#workForm').waitFor({state:'detached'});
+  await page.locator('#portfolioQuery').fill('precio manual');
+  await page.waitForFunction(id=>document.querySelector('[data-price="'+id+'"]')?.textContent.includes('52.000'),manualWork);
+  assert.match(await listedPrice.innerText(),/^Precio de venta:\s*52\.000\s*€$/u);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  assert((await page.locator('#ecBody').innerText()).includes('52.000'));
+  const saleHistory=await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada'),manualWork);
+  assert.equal(saleHistory.length,2);assert(saleHistory.some(row=>row.fields.join(' ').includes('50000')&&row.fields.join(' ').includes('52000')));
+  assert.equal(workSaveResponses,2,'Each lost response was recovered by reads instead of repeating the write');
+  await page.unroute(workSaveRoute);
+  assert.equal(await page.evaluate(()=>NATIVE_WORKS.filter(w=>w.name==='Obra de precio manual QA').length),1);
+  const directSale=url=>url.pathname.endsWith('/rest/v1/rpc/tc_set_manual_cost');
+  const saleReadback=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+  let directWrites=0,interruptRead=false;
+  await page.route(directSale,async route=>{
+   const args=route.request().postDataJSON();assert.equal(args.target_kind,'contract');
+   directWrites++;const saved=await route.fetch();assert(saved.ok());
+   interruptRead=true;await route.abort('failed');
+  });
+  await page.route(saleReadback,async route=>{if(interruptRead){interruptRead=false;return route.fulfill({status:503,json:{message:'Interrupción QA'}})}return route.continue()});
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecContractValues').click();
+  const saleCell=page.getByLabel('Precio de venta · obra',{exact:true});
+  await saleCell.fill('52500');await saleCell.press('Tab');
+  await page.locator('#ecCellStatus').getByText(/No se pudo confirmar/).waitFor();
+  assert.equal(await saleCell.inputValue(),'52500');
+  await page.locator('#ecConfirmSale').click();
+  await page.locator('#ecCellStatus').getByText('Importe guardado.',{exact:true}).waitFor();
+  assert.equal(directWrites,1);
+  await page.unroute(directSale);await page.unroute(saleReadback);
+  await page.locator('#ecEntryToggle').click();
+  assert.match(await page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong').innerText(),/52\.500/);
+  console.log('PASS direct contract sale retry: exact ledger readback after two interruptions, one write, confirmed value kept.');
+  const historicSaleFixture=await page.evaluate(work=>({day:planningToday(),owner:session.user.id,noGantt:TCGantt.leaves(planOf(work)?.phases||[]).length===0}),manualWork);
+  assert(historicSaleFixture.noGantt);
+  const oldSaleRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+  let capturedSale=50000;
+  await page.route(oldSaleRoute,route=>route.fulfill({json:[
+   {id:'historic-sale-no-plan',user_id:historicSaleFixture.owner,work_id:manualWork,snapshot_type:'worksheet',as_of:historicSaleFixture.day,created_at:historicSaleFixture.day+'T10:00Z',
+    worksheet_meta:{sale_total:capturedSale,planning:null,totals:{offer:41000,initial:42000,updated:45000},actual_cost:30000,remaining_cost:15000,input:{rows:[{id:'custom:obra-qa',activity_id:null,name:'Obra completa QA',offer:41000,initial:42000,updated:45000}],actual_mode:'manual',manual_actual:30000,includes_indirect:{offer:true,initial:true,updated:true}}}},
+   {id:'historic-sale-k-setting',user_id:historicSaleFixture.owner,work_id:manualWork,snapshot_type:'k_setting',as_of:historicSaleFixture.day,created_at:historicSaleFixture.day+'T11:00Z',k_indirect_pct:10}
+  ]}));
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  const oldSaleMargin=page.locator('.compare-bars').first().locator('b').last();
+  await oldSaleMargin.waitFor();
+  assert.equal((await oldSaleMargin.innerText()).replace(/\s/g,''),'10%','A price edit at the same cut does not rewrite the recorded closing margin');
+  assert.match(await page.locator('.compare-bars').nth(1).locator('b').last().innerText(),/45\.000/,'Already included indirects never acquire a second K');
+  assert.match(await page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong').innerText(),/52\.500/);
+  await page.locator('#ecForecast>summary').click();
+  assert.match(await page.getByText('Venta registrada con la previsión',{exact:true}).locator('..').innerText(),/50\.000,00/);
+  assert.match(await page.locator('#ecForecast').innerText(),/ya incluyen indirectos/);
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();
+  await page.locator('.ec-sheet-history>summary').click();await page.locator('[data-sheet-history-id="historic-sale-no-plan"]>summary').click();
+  const savedWorksheetPrice=page.locator('[data-sheet-history-sale]');
+  await savedWorksheetPrice.waitFor();
+  assert.match(await savedWorksheetPrice.innerText(),/50\.000/);
+  assert.match(await page.locator('[data-sheet-sale]').innerText(),/52\.500/,'The editable worksheet retains the current rather than historical sale');
+  capturedSale=null;
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);await oldSaleMargin.waitFor();
+  assert.equal(await oldSaleMargin.innerText(),'—');
+  assert.match(await page.locator('.compare-bars').nth(1).locator('b').last().innerText(),/45\.000/);
+  await page.unroute(oldSaleRoute);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+  console.log('PASS planless forecast: same-cut sale edit leaves stored sale and margin intact, includes indirects once, exposes the history price, and never invents a margin for a missing saved sale.');
+  if(fs.existsSync(path.join(__dirname,'proposals/beta-f10-corte-factura/candidate.sql'))){
+   const cutoffOwner=await page.evaluate(()=>session.user.id);
+   const scoped={work_id:manualWork,user_id:cutoffOwner,activity_id:null};
+   const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra}}});
+   const ledger=[
+    accrual('prior-cutoff-qa','2026-11-10',120.38,{covered:false,covered_by:null}),
+    accrual('first-cutoff-qa','2026-11-10',120.38,{previous_id:'prior-cutoff-qa'}),
+    accrual('second-cutoff-qa','2026-11-12',49.62,{}),
+    {...scoped,id:'invoice-cutoff-qa',kind:'actual',entry_date:'2026-11-20',amount:300},
+    {...scoped,id:'ongoing-cutoff-qa',kind:'actual',entry_date:'2026-11-21',amount:25}
+   ];
+   const ledgerRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+   const sheetRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+manualWork;
+   let cut='2026-11-19';
+   await page.route(ledgerRoute,route=>route.fulfill({json:ledger}));
+   await page.route(sheetRoute,route=>route.fulfill({json:[{...scoped,id:'sheet-cutoff-qa',snapshot_type:'worksheet',as_of:cut,created_at:'2026-11-30T12:00Z',worksheet_meta:{
+    sale_total:2000,planning:null,totals:{offer:600,initial:800,updated:1000},actual_cost:null,remaining_cost:null,input:{rows:[{id:'custom:cutoff-qa',activity_id:null,name:'Prueba de cierre',offer:600,initial:800,updated:1000}],actual_mode:'records',manual_actual:null,includes_indirect:{offer:false,initial:false,updated:false}}
+   }}]}));
+   await page.evaluate(()=>{
+    const original=TCExecutionCosts.actualTimeline;
+    window.tcRestoreAccrualTimeline=()=>{TCExecutionCosts.actualTimeline=original;delete window.tcRestoreAccrualTimeline;};
+    TCExecutionCosts.actualTimeline=(rows,cut)=>{const actual=original(rows,cut);window.tcCapturedAccrualTimeline=[...actual];return actual;};
+   });
+   for(const [date,value,events] of [
+    ['2026-11-09','Sin datos',[]],
+    ['2026-11-10','120,38',[['2026-11-10',120.38]]],
+    ['2026-11-19','170,00',[['2026-11-10',120.38],['2026-11-12',49.62]]],
+    ['2026-11-20','300,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130]]],
+    ['2026-11-21','325,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130],['2026-11-21',25]]]
+   ]){
+    cut=date;await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+    await page.locator('#ecForecast>summary').click();
+    const actual=page.locator('#ecForecast dt').filter({hasText:'Coste real acumulado'}).locator('..').locator('dd');
+    await actual.filter({hasText:value}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.tcCapturedAccrualTimeline),events);
+    assert.equal(await page.locator('.ec-cost path[data-series="recorded"]').count()>0,events.length>0);
+   }
+   await page.evaluate(()=>{window.tcRestoreAccrualTimeline();delete window.tcCapturedAccrualTimeline;});
+   await page.unroute(ledgerRoute);await page.unroute(sheetRoute);await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+   console.log('PASS BETA-F10 cut in browser: no false zero, 120.38, 170, 300, 325 and exact +130 at invoice date.');
+  }
+
+
+  const beforeLifecycle=await page.evaluate(async id=>{
+   const work=(await readAll('elite_works','id=eq.'+id))[0];
+   return {work,ledger:await readAll('elite_work_economic_entries','work_id=eq.'+id)};
+  },manualWork);
+  await page.locator('#ecEntryToggle').click();
+  const completionRoute=url=>url.pathname.endsWith('/rest/v1/elite_works')&&url.searchParams.get('id')==='eq.'+manualWork;
+  let completionWrites=0,completionReads=0,completionCommitted=false;
+  await page.route(completionRoute,async route=>{
+   if(route.request().method()==='GET'&&completionCommitted&&++completionReads===1)return route.abort('failed');
+   if(route.request().method()!=='PATCH')return route.continue();
+   const response=await route.fetch();assert(response.ok());completionWrites++;completionCommitted=true;
+   return route.abort('failed');
+  });
+  await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#ecWorkLifecycle')&&!document.querySelector('#ecWorkLifecycle').disabled);
+  assert.equal(completionReads,1,'First read after the committed write was lost');
+  const finishedRow=page.locator('[data-work-state="finished"]').getByRole('button',{name:'Obra de precio manual QA',exact:true});
+  await page.getByRole('button',{name:'Finalizar obra',exact:true}).click();
+  await finishedRow.waitFor({state:'visible',timeout:8000});
+  assert.equal(completionWrites,1,'Two interrupted responses must not trigger another write');
+  assert.equal(completionReads,2);
+  await page.unroute(completionRoute);
+
+  assert.equal(await page.getByRole('button',{name:'Archivo de obras',exact:true}).count(),0);
+  assert.equal(await page.locator('[data-work-state="planning"]').getByRole('button',{name:'Obra de precio manual QA',exact:true}).count(),0);
+  assert.equal(await page.evaluate(id=>nativeBoards().some(row=>row.id===id),manualWork),false);
+  assert.match(await page.locator('[data-work-state="finished"]').innerText(),/Obras finalizadas/);
+  await finishedRow.click();
+  await page.locator('#ecEntryToggle').click();
+  assert.equal(await page.locator('#ecWorkEdit').count(),0);
+  await page.getByRole('button',{name:'Reactivar obra',exact:true}).click();
+  await page.locator('[data-work-state="planning"]').getByRole('button',{name:'Obra de precio manual QA',exact:true}).waitFor();
+  const afterLifecycle=await page.evaluate(async id=>({
+   work:(await readAll('elite_works','id=eq.'+id))[0],ledger:await readAll('elite_work_economic_entries','work_id=eq.'+id)
+  }),manualWork);
+  assert.deepEqual(afterLifecycle.work,{...beforeLifecycle.work,updated_at:afterLifecycle.work.updated_at});
+  assert.deepEqual(afterLifecycle.ledger,beforeLifecycle.ledger);
+  const legacyWorkId='21112222-1111-4111-8111-333344445555';
+  const scopedPriceRequest=()=>page.waitForRequest(request=>{
+   const url=new URL(request.url());
+   return request.method()==='GET'&&url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('kind')==='eq.contract'&&url.searchParams.get('work_id')?.startsWith('in.(');
+  });
+  const primaryPrices=scopedPriceRequest();
+  await page.evaluate(({id,legacy})=>{
+   const original=NATIVE_WORKS.find(row=>row.id===id);
+   NATIVE_WORKS.push({...original,id:legacy,name:'Archivo anterior QA',archived_at:'2026-10-25T10:00:00Z'});
+   works();
+  },{id:manualWork,legacy:legacyWorkId});
+  const primaryScope=new URL((await primaryPrices).url()).searchParams.get('work_id');
+  assert(primaryScope.includes(manualWork));
+  assert(!primaryScope.includes(legacyWorkId),'Do not download prices for old archives in the active portfolio');
+  await page.locator('#portfolioQuery').fill('');
+  assert.equal(await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).count(),0);
+  await page.getByRole('button',{name:'Ajustes',exact:true}).click();
+  const archivedPrices=scopedPriceRequest();
+  await page.getByRole('button',{name:'Obras archivadas anteriormente',exact:true}).click();
+  assert.equal(new URL((await archivedPrices).url()).searchParams.get('work_id'),'in.('+legacyWorkId+')','Archived view requests only archived prices');
+  await page.getByRole('button',{name:'Archivo anterior QA',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-work-state="finished"]:visible').count(),0);
+  await page.evaluate(async ({id,legacyId})=>{
+   NATIVE_WORKS=NATIVE_WORKS.filter(row=>row.id!==legacyId);
+   const work=NATIVE_WORKS.find(row=>row.id===id);
+   const [legacy]=await eliteRequest('/rest/v1/elite_works?id=eq.'+id+'&updated_at=eq.'+encodeURIComponent(work.updated_at),{
+    method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({execution_state:''})
+   });
+   NATIVE_WORKS=NATIVE_WORKS.map(row=>row.id===legacy.id?legacy:row);openWorkPortfolio();
+  },{id:manualWork,legacyId:legacyWorkId});
+  await page.locator('#portfolioQuery').fill('VENTA-QA');
+  assert.equal(await page.locator('.tc-work-name').count(),0,'The main list does not invent a status or a catch-all group');
+  const reviewWork=page.getByRole('button',{name:/Revisar obras sin estado/});
+  await reviewWork.click();
+  assert.equal(await page.locator('#portfolioQuery').inputValue(),'VENTA-QA','Search survives entry to the review list');
+  await page.getByRole('button',{name:'Obra de precio manual QA',exact:true}).click();
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecWorkEdit').click();
+  await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workState').inputValue(),'','No state is chosen on the user’s behalf');
+  await page.selectOption('#workState','planning');
+  await page.locator('#workSave').click();
+  await page.locator('#workForm').waitFor({state:'detached'});
+  await page.locator('[data-work-state="planning"]').getByRole('button',{name:'Obra de precio manual QA',exact:true}).waitFor();
+  assert.equal(await reviewWork.count(),0,'The review entry is hidden when no pending works remain');
+  assert.deepEqual(await page.evaluate(id=>readAll('elite_work_economic_entries','work_id=eq.'+id),manualWork),beforeLifecycle.ledger);
+  await page.evaluate(id=>tcOpenEconomy(id),manualWork);
+
+
+
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecContractValues').click();
+  const contractInput=page.locator('[data-cost-kind="contract"]');assert(await contractInput.isEditable());
+  await contractInput.fill('54000');await contractInput.dispatchEvent('change');
+  await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent==='Importe guardado.');
+  await page.locator('#ecEntryBack').click();await page.locator('#ecWorkEdit').click();await page.waitForFunction(()=>!document.querySelector('#workSave').disabled);
+  assert.equal(await page.locator('#workSale').inputValue(),'54000');await page.locator('#closeTask').click();
+  const confirmedSales=await page.evaluate(async id=>(await readAll('elite_history')).filter(row=>row.entity_id===id&&row.action==='Venta registrada'),manualWork);
+  assert.equal(confirmedSales.length,saleHistory.length+2,'One history entry per direct change, including the recovered one');
+  assert.equal(confirmedSales.filter(row=>row.fields.join(' ').includes('52000')&&row.fields.join(' ').includes('52500')).length,1);
+
+  const originalPlans=await page.evaluate(()=>structuredClone(WORK_PLANS));
+  const progressCard=page.locator('.ec-progress');
+  for(const [kind,expected] of [['empty',[]],['planned',['planned']],['single',['recorded']],['real',['recorded']],['zero-neutral',['recorded','cpi']],['zero-neutral-plan',['planned','recorded','cpi']],['both',['planned','recorded']]]){
+   await page.evaluate(async ({id,kind})=>{
+    const row={id:'fixture-physical',name:'Partida QA',weight:100,start:'2026-10-01',end:'2026-12-30',
+     observations:kind==='single'?[{date:'2026-11-18',percent:35}]:['real','both'].includes(kind)?[{date:'2026-10-15',percent:20},{date:'2026-11-18',percent:35}]:[]};
+    if(kind.startsWith('zero-neutral'))row.observations=[{date:'2026-11-04',percent:10},{date:'2026-11-11',percent:20},{date:'2026-11-18',percent:35}];
+    const phases=kind==='empty'?[]:kind.startsWith('zero-neutral')?[row,{...row,id:'fixture-zero',start:'2026-11-28',end:'2026-11-28',weight:0,observations:[]}]:[row];
+    const hasPlan=['planned','both','zero-neutral-plan'].includes(kind);
+    const calendar=kind==='zero-neutral-plan'?{weekdays:[1,2,3,4,5],exceptions:[],anchor:'2026-10-01'}:null;
+    WORK_PLANS=WORK_PLANS.filter(p=>p.work_id!==id).concat({work_id:id,revision:0,phases,
+     baseline:hasPlan?phases.map(p=>({...p,observations:[]})):[],working_calendar:calendar,baseline_at:hasPlan?'2026-10-01':null});
+    const load=tcOpenEconomy(id);
+    const firstCard=document.querySelector('.ec-progress'), firstHeader=document.querySelector('.tc-tool-sticky');
+    if(!firstCard||!document.querySelector('[data-ec-costs-loading]'))throw Error('El avance físico debe verse mientras cargan los costes');
+    await load;
+    if(document.querySelector('.ec-progress')!==firstCard||document.querySelector('.tc-tool-sticky')!==firstHeader)throw Error('El avance visible y su cabecera no deben reconstruirse al cargar costes');
+    if(document.querySelector('[data-ec-costs-loading]'))throw Error('El resumen económico no reemplazó el estado de carga');
+   },{id:noGanttWork,kind});
+   await progressCard.waitFor();
+   assert.deepEqual(await progressCard.locator('[data-series]').evaluateAll(nodes=>nodes.map(el=>el.dataset.series)),expected);
+   assert.equal(await progressCard.locator('svg.ec-chart').count(),expected.length?1:0);
+   assert.equal(await progressCard.getByText('Sin planificación aprobada',{exact:true}).count(),['empty','single','real','zero-neutral'].includes(kind)?1:0);
+   assert.equal(await progressCard.getByText('Sin mediciones',{exact:true}).count(),['empty','planned'].includes(kind)?1:0);
+   if(kind.startsWith('zero-neutral')){
+    await progressCard.locator('dt').getByText('Real medido',{exact:true}).waitFor();
+    assert.equal(await progressCard.getByText('Medición en 1 de 2 partidas',{exact:false}).count(),1);
+    assert.equal(await progressCard.getByText(/Fin estimado al 100 %/).count(),1);
+   }
+   if(['single','real','zero-neutral','zero-neutral-plan','both'].includes(kind))assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'35%');
+   if(kind==='single'){
+    const mark=progressCard.locator('[data-single-measurement]');
+    await page.setViewportSize({width:320,height:900});
+    assert.equal(await mark.evaluate(el=>el.getBoundingClientRect().width),8);
+    assert.equal(await mark.locator('title').textContent(),'2026-11-18 · 35 %');
+    assert.equal(await progressCard.locator('svg circle,path[data-series="recorded"],[data-series="cpi"]').count(),0);
+    await progressCard.screenshot({path:path.join(dir,'avance-una-medicion-320.png')});
+    await page.setViewportSize({width:1366,height:900});
+   }
+   assert(!((await progressCard.innerText()).includes('Para ver las curvas')));
+  }
+  await page.evaluate(id=>{
+   const phases=[{id:'measured',name:'Medida QA',weight:60,start:'2026-10-01',end:'2026-12-30',observations:[{date:'2026-11-18',percent:57}]},
+    {id:'unmeasured',name:'Sin medir QA',weight:40,start:'2026-10-01',end:'2026-12-30',observations:[]}];
+   portfolioQuery='';
+   WORK_PLANS=WORK_PLANS.filter(row=>row.work_id!==id).concat({work_id:id,phases,baseline:[],baseline_at:null});
+   works();
+  },noGanttWork);
+  await page.setViewportSize({width:390,height:900});
+  const partialButton=page.getByRole('button',{name:'Control de Avance de Sin planificación QA: 34,2 % parcial',exact:true});
+  await partialButton.waitFor();
+  await partialButton.click();
+  await progressCard.locator('dt').getByText('Avance confirmado (parcial)',{exact:true}).waitFor();
+  assert.equal((await progressCard.locator('dd').first().innerText()).replace(/\s/g,''),'34,2%');
+  await page.setViewportSize({width:1366,height:900});
+  await page.evaluate(plans=>{WORK_PLANS=plans},originalPlans);
+
+  await page.evaluate(()=>{
+   window.originalOverviewEvm=TCCostMargin.evm;window.overviewEvmCalls=0;
+   TCCostMargin.evm=(...args)=>{window.overviewEvmCalls++;return window.originalOverviewEvm(...args)};
+   return tcOpenEconomy('__prueba__');
+  });
+  await page.locator('.ec-progress').waitFor();
+  assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'57%');
+  await page.getByText('Fin estimado al 100 %: 27/12/2026',{exact:true}).waitFor();
+  assert((await page.locator('.ec-progress path[stroke="#16835d"]').getAttribute('d')).includes('C'),'Actual line follows a continuous fit of measured dates');
+  assert.equal(await page.locator('.ec-progress svg circle').count(),0,'Physical measurements do not show circle markers');
+  assert.equal(await page.locator('.ec-progress svg line[data-cut]').count(),1,'Cutoff is marked separately from chart series');
+  assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).endsWith(' 0'),'Trend reaches 100% on the estimated date');
+  const costsCard=page.locator('.ec-cost');await costsCard.waitFor();
+  assert.equal((await costsCard.locator('[data-cost-key="cpi"] dd').innerText()).replace(/\s/g,''),'113.264€');
+  assert.equal(await costsCard.locator('[data-cost-key="cpi"] time').getAttribute('datetime'),'2026-12-27');
+  assert.equal(await costsCard.locator('[data-cost-key="planned"] time').getAttribute('datetime'),'2026-12-20');
+  assert.equal(await costsCard.locator('[data-cost-key="updated"] time').getAttribute('datetime'),'2026-12-23');
+  for(const name of ['planned','updated','cpi','recorded'])assert.match(await costsCard.locator('path[data-series="'+name+'"]').getAttribute('d'),/^M.+C/);
+  const updatedStart=(await costsCard.locator('path[data-series="updated"]').getAttribute('d')).split(' C')[0];
+  const cpiStart=(await costsCard.locator('path[data-series="cpi"]').getAttribute('d')).split(' C')[0];
+  assert.equal(updatedStart,cpiStart,'Both forecasts branch from the same real cutoff');
+  await page.locator('#ecIndicators>summary').click();
+  await page.locator('#ecIndicators').getByText('SPI · Plazo',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>{TCCostMargin.evm=window.originalOverviewEvm;return window.overviewEvmCalls}),1,'Opening indicator details reuses the already computed cut');
+  await page.locator('#ecIndicators>summary').click();
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await costsCard.evaluate(card=>card.scrollWidth<=card.clientWidth+1),'Cost chart must fit at '+width);
+   const amountsFit=await costsCard.locator('.ec-cost-endpoints').evaluate(list=>{
+    const probe=list.cloneNode(true);list.after(probe);
+    try{
+     const digits=[...probe.querySelectorAll('dd')];
+     digits.forEach((dd,i)=>{
+      dd.textContent=['8.742.000.000 €','9.207.000.000 €','10.533.576.642 €'][i];
+      dd.dataset.longAmount='';
+     });
+     const fits=digits.map(dd=>{
+      const box=dd.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(dd);
+      const lines=[...range.getClientRects()];
+      return lines.length===1&&lines[0].left>=box.left-1&&lines[0].right<=box.right+1;
+     });
+     return {fits,columns:getComputedStyle(probe).gridTemplateColumns.split(' ').length};
+    }finally{probe.remove()}
+   });
+   assert(amountsFit.fits.every(Boolean),'The three closure figures fit without split digits at '+width+'px');
+   assert.equal(amountsFit.columns,width<=420?1:3,'Exception layout does not shrink the exact figures or affect desktop');
+   await costsCard.screenshot({path:path.join(dir,'tres-costes-'+width+'.png')});
+  }
+  for(const width of [320,360,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const figures=await page.locator('.compare-pair').evaluate(pair=>{
+    const [left,right]=[...pair.children].map(c=>c.getBoundingClientRect());
+    const numbers=[...pair.querySelectorAll('.ec-bar-number')].filter(s=>s.getClientRects().length);
+    const fit=numbers.every(s=>{const column=s.closest('.compare-bars>div').getBoundingClientRect(),r=s.getBoundingClientRect();return r.left>=column.left-1&&r.right<=column.right+1;});
+    return {together:Math.abs(left.top-right.top)<=1,fit,labels:[...pair.querySelectorAll('b[aria-label]')].map(e=>e.getAttribute('aria-label'))};
+   });
+   assert(figures.together&&figures.fit,'The two charts and all numbers fit at '+width+'px');
+   assert(figures.labels.some(s=>s.includes('90.000')&&s.endsWith('€')),'The full declared amount remains available');
+  }
+  await page.locator('#ecForecast>summary').click();
+  await page.locator('#ecForecast .ec-forecast-detail').waitFor();
+  assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
+  assert((await page.locator('#ecForecast').innerText()).includes('35.500'));
+  assert((await page.locator('#ecForecast').innerText()).includes('99.000'));
+  assert((await page.locator('#ecForecast').innerText()).includes('24/11/2026'));
+  await page.locator('#ecHistory>summary').click();
+  await page.locator('#ecHistory .ec-forecast-revision>summary').click();
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Forecast detail must fit at '+width);
+  }
+  await page.setViewportSize({width:390,height:900});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.locator('.ec-progress').screenshot({path:path.join(dir,'avance-fisico-tendencia-390.png')});
+  // A past economic cutoff excludes later costs; registration time is independent.
+  const cutoffWork=await page.evaluate(()=>G2.work);
+  await page.evaluate(async work=>{
+   const phases=TCCostMargin.leaves(planOf(work).phases);
+   const entries=[
+    ...phases.map((row,i)=>({work_id:work,kind:'actual',activity_id:row.id,entry_date:'2026-11-20',amount:i?0:40000,source_name:'Corte QA',source_line:row.id})),
+    {work_id:work,kind:'actual',activity_id:phases[0].id,entry_date:'2026-12-01',amount:5000,source_name:'Corte QA',source_line:'posterior'}
+   ];
+   for(const entry of entries)await eliteRequest('/rest/v1/elite_work_economic_entries',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(entry)});
+  },cutoffWork);
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
+  await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  await page.locator('[data-sheet-date]').fill('2026-11-26');
+  await page.evaluate(()=>document.querySelectorAll('[data-sheet-row]').forEach(input=>{input.value='0';input.dispatchEvent(new Event('input',{bubbles:true}))}));
+  await page.locator('[data-sheet-column="offer"]').first().fill('90000');await page.locator('[data-sheet-column="initial"]').first().fill('94000');await page.locator('[data-sheet-column="updated"]').first().fill('105000');
+  assert.equal(await page.locator('[data-sheet-actual]').inputValue(),'40000');
+  assert((await page.locator('[data-sheet-remaining]').innerText()).includes('65.000'));
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   assert(await page.locator('.ec-cost-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Cost worksheet fits at '+width);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Cost worksheet keeps page width at '+width);
+   const headings=await page.locator('.ec-cost-sheet thead th').evaluateAll(cells=>cells.map(cell=>{const box=cell.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(cell);return {text:cell.textContent,font:getComputedStyle(cell.querySelector('.ec-sheet-heading')||cell).fontSize,width:box.width,overflow:Math.max(0,...Array.from(range.getClientRects(),r=>Math.max(box.left-r.left,r.right-box.right)))}}));assert(headings.every(h=>h.overflow<=1),'Worksheet headings fully readable at '+width+': '+JSON.stringify(headings));
+   if(width<=390){
+    const moneyFits=await page.locator('.ec-sheet-table tbody tr').first().evaluate(row=>{
+     const canvas=document.createElement('canvas').getContext('2d');
+     return [...row.querySelectorAll('[data-sheet-row]')].every(input=>{
+      const s=getComputedStyle(input);canvas.font=s.font;
+      const available=input.clientWidth-parseFloat(s.paddingInlineStart)-parseFloat(s.paddingInlineEnd);
+      return canvas.measureText('130000,75').width<=available+1;
+     });
+    });
+    assert(moneyFits,'The full amount with decimals fits in each cost column at '+width+'px');
+   }
+   await page.screenshot({path:path.join(dir,'costes-planilla-'+width+'.png')});
+  }
+  const saveWorksheet='**/rest/v1/rpc/tc_save_cost_sheet';
+  let worksheetWrites=0;
+  await page.route(saveWorksheet,async route=>{
+   worksheetWrites++;const response=await route.fetch();
+   if(!response.ok())return route.fulfill({response});
+   return route.abort('failed');
+  });
+  await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  await page.unroute(saveWorksheet);
+  assert.equal(worksheetWrites,1,'When the worksheet committed, the lost response is confirmed without a retry write');
+  const savedSheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),cutoffWork);
+  assert.equal(savedSheet.as_of,'2026-11-26');assert.equal(savedSheet.worksheet_meta.actual_cost,40000);assert.equal(savedSheet.worksheet_meta.totals.updated,105000);assert.equal(savedSheet.worksheet_meta.remaining_cost,65000);assert(savedSheet.created_at);
+  const checkGanttCut=async date=>{
+   const before=await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork);
+   await page.evaluate(work=>openPlanning(work),cutoffWork);
+   await page.locator('.gv-reference-menu summary').click();
+   await page.getByText('Coste previsto actualizado · '+date,{exact:true}).waitFor({timeout:8000});
+   await page.locator('#gvCloseCompare').click();
+   await page.locator('#gPrintButton').click();
+   await page.locator('#gpForm > button.light').click();
+   const [economicPrint]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);
+   const bytes=fs.readFileSync(await economicPrint.path(),'latin1');
+   assert(bytes.includes('Costes: '+date),'PDF must identify the same economic date as the Gantt');
+   assert(!bytes.includes('Sin costes vinculados'),'A saved worksheet with updated costs is not an absent estimate');
+   assert(bytes.includes('/Count 1'));
+   await page.locator('#closeTask').click();
+   assert.equal(await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork),before);
+  };
+  await checkGanttCut('2026-11-26');
+  const cutRequest='**/rest/v1/tc_cost_forecast_snapshots?*work_id=eq.'+cutoffWork+'*';
+  let cutUnavailable=true,printCutReads=0;
+  await page.route(cutRequest,async route=>{
+   if(route.request().method()!=='GET')return route.continue();
+   printCutReads++;
+   if(cutUnavailable)return route.fulfill({status:503,contentType:'application/json',body:'{"message":"Corte no disponible QA"}'});
+   return route.continue();
+  });
+  await page.evaluate(()=>gPrint());
+  assert.equal(printCutReads,1,'Print must recheck the selected work even while the Gantt stays open');
+  assert.equal(await page.locator('#gpForm').count(),0,'An unavailable economic read never starts a stale PDF');
+  assert.match(await page.locator('.gv-cost-date').textContent(),/Corte económico no verificado/);
+  cutUnavailable=false;
+  await page.evaluate(()=>gPrint());
+  await page.locator('#gpForm').waitFor();
+  assert.equal(printCutReads,2,'A second click retries in the same view');
+  assert.match(await page.locator('.gv-cost-date').textContent(),/2026-11-26/);
+  await page.locator('#closeTask').click();
+  await page.unroute(cutRequest);
+
+  await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+  await page.locator('#ecForecast>summary').click();
+  await page.getByText('Previsión al 26/11/2026 · Fecha de corte económica.',{exact:true}).waitFor();
+  assert((await page.locator('#ecForecast').innerText()).includes('Registrada el'));
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+  await page.evaluate(()=>{window.originalCostConfirm=window.confirm;window.confirm=message=>{window.qaCostDecision=message;return false}});
+  try{
+   const updatedDraft=page.locator('[data-sheet-column="updated"]').first();
+   await updatedDraft.fill('123456');
+   const alternative=await page.locator('#ecWork option').evaluateAll(rows=>rows.find(row=>!row.selected&&row.value!=='__prueba__').value);
+   await page.locator('#ecWork').selectOption(alternative);
+   assert.equal(await page.locator('#ecWork').inputValue(),cutoffWork);
+   assert.equal(await updatedDraft.inputValue(),'123456');
+   assert.match(await page.evaluate(()=>window.qaCostDecision),/cambiar de obra/);
+   await page.locator('#tcWorksTab').click();
+   assert.equal(await updatedDraft.inputValue(),'123456');
+   assert.match(await page.evaluate(()=>window.qaCostDecision),/volver a Obras/);
+   await page.locator('#ecEntryToggle').click();
+   assert.equal(await updatedDraft.inputValue(),'123456');
+   assert.match(await page.evaluate(()=>window.qaCostDecision),/volver al resumen/);
+   const stillSaved=await page.evaluate(work=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+work),cutoffWork);
+   assert.equal(stillSaved.filter(r=>r.snapshot_type==='worksheet').length,1);
+   assert.equal(stillSaved.find(r=>r.snapshot_type==='worksheet').worksheet_meta.totals.updated,105000);
+   await page.evaluate(()=>{window.confirm=()=>true});
+   await page.locator('#tcWorksTab').click();await page.locator('#portfolioQuery').waitFor();
+   await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+   await page.locator('#ecEntryToggle').click();await page.locator('#ecDirects').click();await page.locator('.ec-cost-sheet').waitFor();
+   assert.equal(await page.locator('[data-sheet-column="updated"]').first().inputValue(),'105000','Explicit discard reopens the unchanged saved worksheet');
+  }finally{await page.evaluate(()=>{window.confirm=window.originalCostConfirm;delete window.originalCostConfirm;delete window.qaCostDecision});}
+  console.log('PASS cost worksheet draft survives canceled work and screen navigation; explicit discard does not save.');
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   const rows=['custom:uno','custom:dos'].map(id=>({id,activity_id:null,name:'Hormigón de prueba',offer:null,initial:null,updated:null}));
+   TCCostSheetUI.importDialog({...seed,rows},{live:()=>true,allowNew:true,apply:result=>{window.qaMappedCost=result;}});
+  });
+  const homonymCsv='Partida;Plan inicial\nHormigon de prueba;100\nMontaje añadido;200\nMontaje añadido;300\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'homonimos-qa.csv',mimeType:'text/csv',buffer:Buffer.from(homonymCsv)});
+  await page.locator('[data-import-target="2"]').waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Repeated source or destination names require a choice');
+  assert.equal(await page.locator('[data-import-target="0"]').inputValue(),'');
+  assert.match(await page.locator('[data-import-target="0"] option[value="custom:dos"]').innerText(),/fila 2/);
+  await page.selectOption('[data-import-target="0"]','custom:dos');
+  await page.selectOption('[data-import-target="1"]','__new__');
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Each duplicate line must be resolved');
+  await page.selectOption('[data-import-target="2"]','__new__');
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaMappedCost.rows.map(row=>row.initial)),[null,100,200,300]);
+  await page.evaluate(()=>delete window.qaMappedCost);
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   const rows=[{id:'custom:grua',activity_id:null,name:'Suma de horas de grúa',offer:80,initial:100,updated:110}];
+   TCCostSheetUI.importDialog({...seed,rows},{live:()=>true,allowNew:true,apply:result=>{window.qaSummaryCost=result;}});
+  });
+  const summaryCsv='Partida;Plan inicial\nSuma de horas de grúa;250\nSubtotal cimentación;950\nTotal general;950\nIVA 21%;199,50\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'resumen-costes-qa.csv',mimeType:'text/csv',buffer:Buffer.from(summaryCsv)});
+  await page.locator('[data-import-target="1"]').waitFor({timeout:5000});
+  assert.equal(await page.locator('[data-import-target]').count(),2,'Recognized totals are excluded; named activities stay visible');
+  assert.equal(await page.locator('[data-import-target="0"]').inputValue(),'custom:grua','Exact activity match is safe even if it starts with Suma');
+  assert.equal(await page.locator('[data-import-target="1"]').inputValue(),'');
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Unknown subtotal cannot disappear or become a new line automatically');
+  await page.selectOption('[data-import-target="1"]','__skip__');
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaSummaryCost.rows.map(({name,offer,initial,updated})=>[name,offer,initial,updated])),[['Suma de horas de grúa',80,250,110]]);
+  await page.evaluate(()=>delete window.qaSummaryCost);
+
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaHeaderCost=result;}});
+  });
+  const shiftedHeaders='Partida;Plan inicial;Plan actualizado;Oferta\nConcepto;Coste planificado actualizado;Coste planificado;Oferta\nExcavación;140;100;90\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'cabeceras-qa.csv',mimeType:'text/csv',buffer:Buffer.from(shiftedHeaders)});
+  const headerField=page.locator('[data-import-header]');
+  await headerField.fill('0');await headerField.press('Tab');
+  assert(await page.locator('[data-import-apply]').isDisabled(),'Without headings, columns must be selected manually');
+  await headerField.fill('2');await headerField.press('Tab');
+  assert.equal(await page.locator('[data-import-col="updated"]').inputValue(),'1');
+  assert.equal(await page.locator('[data-import-col="initial"]').inputValue(),'2');
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaHeaderCost.rows.map(({offer,initial,updated})=>[offer,initial,updated])),[[90,100,140]]);
+  await page.evaluate(()=>delete window.qaHeaderCost);
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaExcelCost=result;}});
+  });
+  await page.locator('[data-sheet-file]').setInputFiles(path.join(__dirname,'test-fixtures','costes-formulas-qa.xlsx'));
+  const workbookTabs=page.locator('[data-import-table]');
+  await workbookTabs.waitFor();
+  assert.deepEqual(await workbookTabs.locator('option').allTextContents(),['Calculado','Sin recalcular'],'Hidden and very hidden Excel tabs cannot be offered for imports');
+  assert.equal(await workbookTabs.locator('option:checked').innerText(),'Calculado','Start with the first visible sheet, not the calculation sheet');
+
+  const checkFormula=page.locator('[data-import-confirm-formulas]'),applyExcel=page.locator('[data-import-apply]');
+  await checkFormula.waitFor({timeout:5000});
+  assert.equal(await page.locator('[data-import-preview] td small').count(),3,'Mark only calculated values in the selected import columns; totals and actual costs are omitted');
+  assert(await applyExcel.isDisabled());
+  await checkFormula.check();assert(await applyExcel.isEnabled());
+  await page.selectOption('[data-import-col="updated"]','-1');assert(await applyExcel.isDisabled(),'Remapping needs a fresh review');
+  await page.selectOption('[data-import-col="updated"]','3');
+  await page.selectOption('[data-import-table]',{label:'Sin recalcular'});
+  assert((await page.locator('[data-import-status]').innerText()).includes('C2, D2, C3'));
+  assert(await applyExcel.isDisabled());
+  assert.equal(await page.evaluate(()=>window.qaExcelCost),undefined);
+  await page.selectOption('[data-import-table]',{label:'Calculado'});
+  assert(await applyExcel.isDisabled());
+  await checkFormula.check();
+  await applyExcel.click();
+  assert.deepEqual(await page.evaluate(()=>window.qaExcelCost.rows.map(({offer,initial,updated})=>[offer,initial,updated])),[[90,100,140],[0,0,null]]);
+  await page.evaluate(()=>delete window.qaExcelCost);
+  console.log('PASS Excel formulas: actual XLSX, cached amounts and zero, no unconfirmed or incomplete import, and no totals or unrelated cells.');
+  const pdfAssets=process.env.TC_PDF_QA_ASSETS||path.dirname(require.resolve('pdfjs-dist/build/pdf.min.mjs'));
+  const pdfAssetRoute=url=>url.hostname==='cdnjs.cloudflare.com'&&url.pathname.startsWith('/ajax/libs/pdf.js/4.10.38/');
+  const pdfAssetRequests=[],pdfOtherWrites=[];let pdfConsent=false;
+  const observePdfConsent=d=>{if(d.message().includes('Se cargará PDF.js'))pdfConsent=true;};
+  const observePdfTraffic=req=>{if(req.method()!=='GET')pdfOtherWrites.push(req.url());};
+  page.on('dialog',observePdfConsent);page.on('request',observePdfTraffic);
+  await page.route(pdfAssetRoute,async route=>{
+   const name=new URL(route.request().url()).pathname.split('/').at(-1);
+   assert(['pdf.min.mjs','pdf.worker.min.mjs'].includes(name));
+   assert.equal(route.request().method(),'GET');
+   assert.equal(route.request().postData(),null);
+   pdfAssetRequests.push(name);
+   return route.fulfill({path:path.join(pdfAssets,name),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+  });
+  await page.evaluate(()=>{
+   const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
+   TCCostSheetUI.importDialog(seed,{live:()=>true,allowNew:true,apply:result=>{window.qaPDFCost=result;}});
+  });
+  await page.locator('[data-sheet-file]').setInputFiles(path.join(__dirname,'test-fixtures','costes-tabla-qa.pdf'));
+  await page.locator('[data-import-apply]:not([disabled])').waitFor({timeout:8000});
+  assert.equal(await page.locator('[data-import-target]').count(),3,'One heading, all data rows, no subtotal');
+  assert.equal(await page.evaluate(()=>window.qaPDFCost),undefined);
+  await page.locator('[data-import-apply]').click();
+  assert.deepEqual(await page.evaluate(()=>window.qaPDFCost.rows.map(({name,offer,initial,updated})=>[name,offer,initial,updated])),[
+   ['Excavación',900,1000,1125],['Instalación auxiliar',null,0,125],['Montaje',200,null,275]
+  ]);
+  assert(pdfConsent);assert.deepEqual(pdfAssetRequests.slice().sort(),['pdf.min.mjs','pdf.worker.min.mjs']);assert.deepEqual(pdfOtherWrites,[]);
+  await page.unroute(pdfAssetRoute);page.off('dialog',observePdfConsent);page.off('request',observePdfTraffic);
+  await page.evaluate(()=>delete window.qaPDFCost);
+  console.log('PASS PDF costs: two real pages and pinned PDF.js, right-aligned amounts, implicit blanks preserved, zero, subtotal excluded, consent, no file upload or database writes.');
+
+  const importName=await page.locator('.ec-sheet-table tbody th').first().innerText();
+  const beforeImport=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork);
+  await page.locator('[data-sheet-import]').click();
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-dañados.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Plan inicial\nExcavación;1"25"\n')});
+  await page.getByText(/comillas mal cerradas o fuera de sitio/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A damaged amount must not become an applicable amount');
+  const withoutName='Partida;Oferta;Plan inicial;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;99000\n;;0;1250\nTotal;90000;94000;100250\n';
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-sin-partida.csv',mimeType:'text/csv',buffer:Buffer.from(withoutName)});
+  await page.getByText(/importes sin partida en la fila 3/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A nonempty amount without its activity blocks the full draft import');
+  assert.equal(await page.locator('[data-import-target]').count(),0,'An incomplete preview cannot be applied');
+  const overLimit='Partida;Plan inicial\n'+Array.from({length:275},(_,i)=>'Actuación '+i+';'+i).join('\n');
+  await page.locator('[data-sheet-file]').setInputFiles({name:'costes-extensos.csv',mimeType:'text/csv',buffer:Buffer.from(overLimit)});
+  await page.getByText(/supera 275 filas/).waitFor();
+  assert(await page.locator('[data-import-apply]').isDisabled(),'A partial import must never reach the draft');
+  await page.locator('[data-sheet-file]').setInputFiles({name:'planilla-costes.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Oferta;Plan inicial;Coste real actualizado;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;63500;99000\nTotal;90000;94000;63500;99000\n')});
+  await page.locator('[data-import-apply]:not([disabled])').waitFor();
+  assert.equal(await page.locator('[data-import-col="updated"]').inputValue(),'4','Actual costs next to the forecast do not enter the updated plan');
+  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Worksheet import preview fits at '+width)}
+  await page.locator('[data-import-apply]').click();await page.locator('#taskDialog').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).filter(r=>r.snapshot_type==='worksheet').length,cutoffWork),beforeImport,'Import only changes the draft');
+  await page.selectOption('[data-sheet-mode]','manual');await page.locator('[data-sheet-date]').fill('2026-11-24');await page.locator('[data-sheet-actual]').fill('63500');
+  assert((await page.locator('[data-sheet-remaining]').innerText()).includes('35.500'));
+  await page.locator('[data-sheet-column="updated"]').first().fill('60000');await page.locator('[data-sheet-save]').click();assert((await page.locator('[data-sheet-status]').innerText()).includes('menor'));
+  await page.locator('[data-sheet-column="updated"]').first().fill('99000');await page.locator('[data-sheet-save]').click();await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
+  const sheets=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).filter(r=>r.snapshot_type==='worksheet'),cutoffWork);
+  assert.equal(sheets.length,2);assert.equal(sheets[0].worksheet_meta.actual_cost,63500);assert.equal(sheets[0].worksheet_meta.remaining_cost,35500);assert.equal(sheets[0].worksheet_meta.totals.updated,99000);assert.equal(sheets[1].worksheet_meta.totals.updated,105000,'Earlier revision preserved');
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecForecast>summary').click();await page.waitForFunction(()=>document.querySelector('#ecForecast')?.textContent.includes('63.500'));assert((await page.locator('#ecForecast').innerText()).includes('63.500'));
+  assert.equal((await page.locator('.ec-cost [data-cost-key="updated"] dd').innerText()).replace(/\s/g,''),'99.000€','Keep the closing amount even without a verified timeline');
+  assert.equal(await page.locator('.ec-cost path[data-series="updated"]').count(),0,'Manual aggregate must not fabricate a phased trajectory');
+  const actualLedger=await page.evaluate(async work=>(await readAll('elite_work_economic_entries','work_id=eq.'+work)).filter(r=>r.kind==='actual').reduce((n,r)=>n+Number(r.amount),0),cutoffWork);assert.equal(actualLedger,45000,'Manual checkpoint never duplicates actual ledger expenses');
+  await checkGanttCut('2026-11-24');
+  console.log('PASS Gantt PDF economic cutoff: both saved worksheet revisions match the screen without changing planned dates');
+
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecCompanies').click();
+  await page.locator('#ecCompanyList section').filter({hasText:'Aridos QA'}).getByRole('button',{name:'Historial de precios',exact:true}).click();
+  await page.getByText('Nueva revisión',{exact:true}).click();
+  await page.selectOption('#tcTermsMode','fixed');await page.fill('#tcTermsPrice','1000');await page.fill('#tcTermsDate','2026-12-02');await page.fill('#tcTermsNote','Contrato cerrado aprobado QA');await page.locator('#tcTermsSave').click();await page.getByText('Revisiones (4)',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Volver a empresas asignadas',exact:true}).click();
+  await page.getByRole('button',{name:'Volver al ingreso de datos',exact:true}).click();
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),noGanttWork);await page.locator('#ecReportCosts').click();await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().click();
+  await page.fill('#costFixedPercent','40');await page.fill('#costValueNote','Hito aprobado en acta QA');await page.selectOption('#costValueCovered','false');
+  assert((await page.locator('#costValueTotal').innerText()).includes('400,00'));
+  for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#costValueForm').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Closed-price form fits at '+width)}
+  await page.locator('#costValueSave').click();await page.getByRole('button',{name:'Revisar valoración',exact:true}).first().waitFor();
+  const closedCost=await page.evaluate(async work=>TCExecutionCosts.active(await readAll('elite_work_economic_entries','work_id=eq.'+work)).find(r=>r.valuation?.snapshot.mode==='fixed'),noGanttWork);
+  assert.equal(Number(closedCost.amount),400);assert.equal(closedCost.valuation.input.fixed_percent,40);assert.equal(closedCost.valuation.snapshot.price,1000);
+  await page.locator('#closeTask').click();
+
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);
+  await page.locator('#ecKEdit').click();
+  assert.equal(await page.locator('#ecMarginForm input:visible').count(),1);
+  assert.equal(await page.locator('#ecMarginForm select').count(),0);
+  assert.equal(await page.locator('#ecMarginForm input[type=checkbox]').count(),0);
+  const kRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots');
+  let kWrites=0,kReads=0,kId;
+  await page.route(kRoute,async route=>{
+   const request=route.request(),url=new URL(request.url());
+   if(request.method()==='POST'&&request.postDataJSON().snapshot_type==='k_setting'){
+    kWrites++;
+    if(kWrites===1){const response=await route.fetch();assert(response.ok());kId=(await response.json())[0].id;return route.abort('failed')}
+   }
+   if(request.method()==='GET'&&kId&&url.searchParams.get('id')==='eq.'+kId){
+    assert.equal(url.searchParams.get('work_id'),'eq.'+cutoffWork);assert(url.searchParams.has('user_id'));
+    if(++kReads===1)return route.fulfill({status:503,json:{message:'No llegó la lectura de K QA'}});
+   }
+   return route.continue();
+  });
+  try{
+   await page.fill('#ecMarginK','8');await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginError').filter({hasText:/\S/}).waitFor();
+   assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
+   await page.fill('#ecMarginK','9');await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginError').filter({hasText:'El factor K anterior sí se guardó'}).waitFor();
+   assert.equal(await page.locator('#ecMarginK').inputValue(),'9');assert.equal(kWrites,1);
+   await page.fill('#ecMarginK','8');
+   await page.locator('#ecMarginSave').click();
+   await page.locator('#ecMarginForm').waitFor({state:'detached'});
+   assert.equal(kWrites,1,'A confirmed factor K must not be recorded a second time');
+   assert.equal(kReads,3);
+  }finally{await page.unroute(kRoute)}
+  const savedK=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work+'&order=created_at.desc')).find(row=>row.snapshot_type==='k_setting'),cutoffWork);
+  assert.equal(Number(savedK.k_indirect_pct),8);assert.equal(savedK.as_of,'2026-11-24','K applies to the same economic cut as the current worksheet');
+  await page.locator('#ecEntryToggle').click();
+  await page.locator('#ecIndirects>summary').click();
+  assert.equal(await page.getByText('Referencias e indirectos',{exact:true}).count(),0);
+  await page.setViewportSize({width:1366,height:900});
+  const barLabels=async()=>page.locator('.compare-bars').first().locator('small').allInnerTexts();
+  assert.deepEqual(await barLabels(),['Oferta','Plan inicial','Plan actualizado']);
+  await page.setViewportSize({width:320,height:900});
+  assert.deepEqual(await barLabels(),['Oferta','Plan inicial','Previsto']);
+  assert.equal(await page.locator('.compare-bars').first().locator('.ec-bar-label-short').getAttribute('title'),'Plan actualizado');
+  assert((await page.locator('#ecIndirects').innerText()).includes('106.920'));assert((await page.locator('#ecIndirects').innerText()).includes('11.080'));assert((await page.locator('#ecIndirects').innerText()).includes('9,4'));
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   for(const stage of await page.locator('.ec-indirect-version').all())assert(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Indirect results fit at '+width);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Indirects do not overflow the page at '+width);
+   const wholeWords=await page.locator('.compare-bars small').evaluateAll(labels=>labels.every(label=>{
+    const style=getComputedStyle(label),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;
+    return label.innerText.trim().split(/\s+/).every(word=>context.measureText(word).width<=label.getBoundingClientRect().width+1);
+   }));
+   assert(wholeWords,'Comparison category words fit without overlap at '+width);
+   for(const bars of await page.locator('.compare-bars').all()){
+    const bottoms=await bars.locator('.bar-space').evaluateAll(spaces=>spaces.map(el=>el.getBoundingClientRect().bottom));
+    assert(Math.max(...bottoms)-Math.min(...bottoms)<=1,'Comparison bars share one baseline at '+width);
+   }
+
+
+   await page.locator('#ecIndirects').scrollIntoViewIfNeeded();
+   await page.screenshot({path:path.join(dir,'indirects-'+width+'.png')});
+  }
+  // The actual dashboard may show a numeric difference only with compatible evidence.
+  const scopeWork=await page.evaluate(work=>{
+   const live=planOf(work),old=live.reference_versions,originalPhases=live.phases,phases=TCCostMargin.leaves(live.phases);
+   live.reference_versions=[0,1].map(version=>({id:'scope-test-'+version,kind:'planned',status:'approved',version,scope:'Alcance QA',approved_date:'2026-11-02',phases}));
+   return {old,originalPhases,originalBaselineAt:live.baseline_at,originalCalendar:live.working_calendar,ids:phases.map(p=>p.id)};
+  },cutoffWork);
+  const scopeRoute=url=>url.pathname.endsWith('/rest/v1/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
+  let scenario='same';
+  await page.route(scopeRoute,route=>{
+   const make=(v,initial,updated,scope,indirect)=>({
+    id:'scope-test-sheet-'+v,snapshot_type:'worksheet',as_of:'2026-11-26',created_at:'2026-11-26T1'+v+':00Z',
+    worksheet_meta:{input:{rows:scopeWork.ids.map((id,i)=>({activity_id:id,initial:i?0:initial,updated:i?0:updated})),actual_mode:'manual',includes_indirect:{initial:false,updated:indirect}},
+     actual_cost:40000,remaining_cost:updated-40000,totals:{offer:340000,initial,updated},
+     planning:{reference_id:'scope-test-'+v,reference_version:v,reference_scope:scope}}
+   });
+   if(scenario==='bridge'||scenario==='bridge-missing'){
+    const exact=(v,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of:'2026-11-02',total_cost:total,cost_includes_indirect:false,
+     activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
+    return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),exact(0,95000),...(scenario==='bridge'?[exact(1,113000)]:[])]});
+   }
+   if(scenario==='historic-k'){
+    const estimate=(id,date)=>({id,snapshot_type:'forecast',as_of:date,created_at:date+'T12:00Z',cost_includes_indirect:false,forecast_revenue:120000,total_cost:100000,actual_cost:35000,remaining_cost:65000});
+    const setting=(id,date,created_at,k_indirect_pct)=>({id,snapshot_type:'k_setting',as_of:date,created_at,k_indirect_pct});
+    return route.fulfill({json:[estimate('historic-k-first','2026-11-15'),estimate('historic-k-second','2026-11-18'),
+     setting('historic-k-five','2026-11-10','2026-11-10T12:00Z',5),setting('historic-k-zero','2026-11-16','2026-11-17T12:00Z',0),
+     setting('historic-k-backdated','2026-11-16','2026-11-22T12:00Z',20)]});
+   }
+   if(scenario==='offer-revision'){
+    const offer=(id,as_of,total_cost,forecast_revenue)=>({id,snapshot_type:'offer',as_of,total_cost,forecast_revenue,cost_includes_indirect:false});
+    return route.fulfill({json:[make(1,95000,115000,'Ampliación QA',false),offer('offer-scope-0','2026-11-02',85000,100000),
+     offer('offer-scope-1','2026-11-19',102000,120000),offer('offer-scope-2','2026-12-01',105000,175000)]});
+   }
+   if(scenario==='saved-sale'||scenario==='saved-sale-missing'){
+    const saved=make(1,95000,115000,'Ampliación QA',false);
+    saved.worksheet_meta.sale_total=scenario==='saved-sale'?120000:null;
+    return route.fulfill({json:[saved]});
+   }
+   if(['historical','historical-records','v0missing'].includes(scenario)){
+    const baseline=(v,as_of,total)=>({id:'cut-baseline-'+v,snapshot_type:'baseline',as_of,total_cost:total,
+     activity_costs:scopeWork.ids.map((activity_id,i)=>({activity_id,amount:i?0:total}))});
+    if(scenario==='v0missing')return route.fulfill({json:[make(1,200000,220000,'Ampliación QA',false),baseline(1,'2026-11-02',200000)]});
+    const closing=make(0,100000,120000,'Alcance QA',false);
+    if(scenario==='historical-records')closing.worksheet_meta.input.actual_mode='records';
+    return route.fulfill({json:[closing,baseline(0,'2026-11-02',100000),baseline(1,'2026-12-01',200000)]});
+   }
+   return route.fulfill({json:[make(0,350000,350000,'Alcance QA',false),make(1,350000,365000,scenario==='scope'?'Ampliación QA':'Alcance QA',scenario==='basis')]});
+  });
+  const compareAt=async(width,label)=>{
+   await page.setViewportSize({width,height:900});await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+   await page.getByText(label).waitFor();
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Closing comparison fits at '+width);
+  };
+  try{
+
+   scenario='historic-k';
+   await page.evaluate(id=>tcOpenEconomy(id),cutoffWork);
+   await page.locator('#ecForecast>summary').click();
+   await page.locator('#ecForecast').getByText(/Indirectos añadidos · K 20 %/).waitFor();
+   await page.locator('#ecHistory>summary').click();
+   const historicFirst=page.locator('#ecHistory .ec-forecast-revision').filter({hasText:'15/11/2026'}),historicSecond=page.locator('#ecHistory .ec-forecast-revision').filter({hasText:'18/11/2026'});
+   await historicFirst.locator('summary').click();await historicSecond.locator('summary').click();
+   assert.match(await historicFirst.innerText(),/Indirectos añadidos · K 5 %/);
+   assert.match(await historicFirst.innerText(),/105\.000,00/);
+   assert.match(await historicSecond.innerText(),/Indirectos añadidos · K 0 %/);
+   assert.doesNotMatch(await page.locator('#ecHistory .ec-forecast-revision').first().innerText(),/K 20 %/);
+   assert.equal(await page.locator('#ecHistory svg circle').count(),2);
+   console.log('PASS historical K: history uses K 5 and K 0 from their own registrations; a later backdated K 20 affects only the current summary.');
+   scenario='same';
+   for(const width of [320,390,1366])await compareAt(width,/\+15\.000,00.*frente al plan inicial/);
+   scenario='basis';
+   await compareAt(390,'Indirectos no comparables entre el plan inicial y el actualizado.');
+   assert.equal(await page.getByText(/\+15\.000,00.*frente al plan inicial/).count(),0);
+   scenario='scope';
+   await page.evaluate(work=>{planOf(work).reference_versions[1].scope='Ampliación QA'},cutoffWork);
+   await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
+   assert.equal(await page.getByText(/\+15\.000,00.*frente al plan inicial/).count(),0);
+   assert.equal(await page.locator('.compare-bars').count(),2,'Both charts remain visible when scopes differ');
+   scenario='bridge';
+   await page.evaluate(work=>{planOf(work).reference_versions.forEach((v,i)=>{v.economic_id='cut-baseline-'+i})},cutoffWork);
+   await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
+   await page.locator('#ecForecast>summary').click();
+   const bridge=page.locator('[data-ec-revision-comparison]');
+   assert.match(await bridge.getByText('Cambio del plan aprobado · V0 → V1',{exact:true}).locator('..').innerText(),/\+18\.000,00/);
+   assert.match(await bridge.getByText('Desviación prevista frente a V1',{exact:true}).locator('..').innerText(),/\+2000,00|\+2\.000,00/);
+   scenario='bridge-missing';
+   await compareAt(390,/Alcance distinto del plan inicial: la diferencia no equivale por sí sola a un sobrecoste/);
+   await page.locator('#ecForecast>summary').click();
+   assert.equal(await bridge.count(),0,'Without the approved revised costs, neither difference is invented');
+   scenario='offer-revision';
+   await page.evaluate(work=>{
+    const versions=planOf(work).reference_versions;
+    for(const version of [0,1,2])versions.push({id:'contract-scope-'+version,kind:'contractual',status:'approved',version,
+     scope:version===0?'Alcance QA':'Ampliación QA',approved_date:['2026-11-02','2026-11-19','2026-12-01'][version],economic_id:'offer-scope-'+version,phases:versions[0].phases});
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const offerCosts=page.locator('.compare-bars').nth(1).locator('b').first();
+   const offerMargin=page.locator('.compare-bars').first().locator('b').first();
+   assert.match(await offerCosts.innerText(),/102\.000/);
+   assert.equal((await offerMargin.innerText()).replace(/\s/g,''),'15%');
+   await page.locator('#ecIndirects>summary').click();
+   await page.locator('#ecIndirects').getByText(/Contractual V1 · Aprobada ·.*19\/11\/2026/).waitFor();
+   await page.evaluate(work=>{planOf(work).reference_versions.find(v=>v.id==='contract-scope-1').economic_id=null},cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await offerCosts.innerText(),'—');
+   assert.equal(await offerMargin.innerText(),'—');
+   await page.locator('#ecIndirects>summary').click();
+   await page.locator('#ecIndirects').getByText('Sin oferta vinculada',{exact:true}).waitFor();
+   await page.evaluate(work=>{const p=planOf(work);p.reference_versions=p.reference_versions.filter(v=>v.kind!=='contractual')},cutoffWork);
+   const liveSale=page.locator('.ec-metric').filter({hasText:'Precio de venta'}).locator('strong');
+   const originalSale=await liveSale.innerText();
+   scenario='saved-sale';
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const forecastMargin=page.locator('.compare-bars').first().locator('b').last();
+   assert.equal((await forecastMargin.innerText()).replace(/\s/g,''),'4,2%');
+   assert.equal(await liveSale.innerText(),originalSale,'Do not replace the independently recorded selling price');
+   await page.locator('#ecForecast>summary').click();
+   assert.match(await page.getByText('Venta registrada con la previsión',{exact:true}).locator('..').innerText(),/120\.000,00/);
+   scenario='saved-sale-missing';
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await forecastMargin.innerText(),'—','A missing saved sale does not become the current sale');
+   await page.locator('#ecForecast>summary').click();
+   assert.match(await page.getByText('Venta registrada con la previsión',{exact:true}).locator('..').innerText(),/Sin datos/);
+   scenario='historical';
+   await page.evaluate(work=>{
+    const live=planOf(work),observations=[{date:'2026-11-18',percent:50},{date:'2026-12-04',percent:80}];
+    live.phases=live.phases.map(p=>({...p,observations}));
+    const original=TCCostMargin.leaves(live.phases).map(p=>({...p,start:'2026-11-02',end:'2026-11-20'}));
+    live.reference_versions[0]={...live.reference_versions[0],economic_id:'cut-baseline-0',phases:original};
+    live.reference_versions[1]={...live.reference_versions[1],economic_id:'cut-baseline-1',approved_date:'2026-12-01',phases:original};
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const metric=label=>page.locator('.brief-values .ec-metric').filter({hasText:label}).locator('strong');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,5','Historical close uses the planning reference approved by the cutoff');
+   assert.equal(await metric('Coste · CPI').innerText(),'1,25','Later reference and measurements do not recalculate closed CPI');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','Physical progress still shows today');
+   await page.locator('#ecIndicators>summary').click();
+   const approvedCost=page.locator('#ecIndicators .ec-metric').filter({hasText:'Coste planificado de referencia (BAC)'}).locator('strong');
+   await approvedCost.waitFor();
+   assert.match(await approvedCost.innerText(),/^100\.000\s*€$/u);
+   await page.evaluate(work=>{
+    const live=planOf(work),v0=live.reference_versions[0],calendar={anchor:'2026-11-23',exceptions:[],weekdays:[2,4]};
+    live.working_calendar=calendar;
+    v0.calendar={...calendar,weekdays:[1,2,3,4,5],exceptions:[{date:'2026-11-25',name:'Festivo aprobado QA',working:false}]};
+    v0.phases=v0.phases.map((p,i)=>({...p,start:i?'2026-11-28':'2026-11-23',end:i?'2026-11-28':'2026-11-27'}));
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const plannedAtCut=page.locator('.ec-cost .ec-lead-values div').filter({hasText:'Plan inicial al corte'}).locator('dd');
+   assert.match(await plannedAtCut.innerText(),/^75\.000\s*€$/u,'Initial curve uses the approved calendar, including its nonworking day');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67','SPI uses the calendar saved with the approved reference');
+   assert.equal(await metric('Coste · CPI').innerText(),'1,25','The work calendar does not change incurred costs');
+   scenario='historical-records';
+   assert(scopeWork.ids.length>1,'Fixture needs at least two activities');
+   const pmiPostingRoute=url=>url.pathname.endsWith('/rest/v1/elite_work_economic_entries')&&url.searchParams.get('work_id')==='eq.'+cutoffWork;
+   let includeZeros=false;
+   await page.route(pmiPostingRoute,async route=>{
+    const response=await route.fetch();const all=await response.json();
+    assert(all.some(row=>row.kind==='actual'&&Number(row.amount)===0),'Fixture must include known zero entries');
+    return route.fulfill({json:all.filter(row=>row.kind!=='actual'||includeZeros||row.activity_id===scopeWork.ids[0])});
+   });
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await metric('Coste · CPI').innerText(),'No calculable','A worksheet from records does not turn partial incurred costs into complete CPI');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67','Incomplete actual cost does not change the schedule index');
+   assert.match(await page.locator('.ec-cost .ec-lead-values div').first().locator('dd').innerText(),/^40\.000\s*€$/u,'Keep displaying the amount that was actually recorded');
+   includeZeros=true;
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await metric('Coste · CPI').innerText(),'1,25','Explicit zero costs provide genuine coverage');
+   await page.unroute(pmiPostingRoute);
+   await page.route(pmiPostingRoute,async route=>{
+    const response=await route.fetch(),all=await response.json();
+    const [existing]=all.filter(row=>row.kind==='actual'&&Number(row.amount)>0);
+    const entries=all.filter(row=>row.kind!=='actual'||row.activity_id===scopeWork.ids[0]);
+    return route.fulfill({json:entries.concat(
+     {...existing,id:'qa-actual-invalid-date',entry_date:'2026-02-30',amount:9000},
+     {...existing,id:'qa-actual-invalid-blank',activity_id:scopeWork.ids[1],amount:null},
+     {...existing,id:'qa-actual-future',entry_date:'2026-11-27',amount:7000}
+    )});
+   });
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.match(await page.locator('.ec-cost .ec-lead-values div').first().locator('dd').innerText(),/^40\.000\s*€$/u,'Invalid and later postings do not enter the real cost curve');
+   assert.equal(await metric('Coste · CPI').innerText(),'No calculable','A missing amount never provides zero-cost coverage');
+   assert.equal(await metric('Plazo · SPI').innerText(),'0,67');
+   await page.unroute(pmiPostingRoute);
+   console.log('PASS cost curve and PMI: invalid ledger date, absent amount and posting after cutoff are not counted.');
+   scenario='v0missing';
+   await page.evaluate(work=>{const [v0,v1]=planOf(work).reference_versions;v0.economic_id=null;v1.approved_date='2026-11-24'},cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   assert.equal(await plannedAtCut.innerText(),'Sin datos','The curve cannot use a later version cost even if its activity IDs match V0');
+   assert.equal(await page.locator('.ec-cost path[data-series="planned"]').count(),0);
+   assert.match(await page.locator('.ec-cost .ec-lead-values div').first().locator('dd').innerText(),/^40\.000\s*€$/u,'Missing V0 does not suppress confirmed actual cost');
+   scenario='historical';
+   await page.evaluate(work=>{const [v0,v1]=planOf(work).reference_versions;v0.economic_id='cut-baseline-0';v1.approved_date='2026-12-01'},cutoffWork);
+
+   await page.evaluate(work=>{
+    const live=planOf(work);
+    live.reference_versions[0].approved_date='2026-11-27';
+    live.baseline_at='2026-11-26T23:30:00Z';
+   },cutoffWork);
+   await compareAt(390,'Corte económico: 26/11/2026');
+   const costPanel=page.locator('.ec-cost');
+   assert.equal(await costPanel.locator('[data-cost-end="planned"]').count(),0,'The closing chart must not use a V0 approved after the cutoff');
+   assert.equal(await costPanel.locator('[data-cost-key="planned"] dd').innerText(),'Sin datos');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','A historical financial cutoff does not hide current measured progress');
+
+
+  }finally{
+   await page.unroute(scopeRoute);
+   await page.evaluate(({work,old,originalPhases,originalBaselineAt,originalCalendar})=>{const live=planOf(work);live.reference_versions=old;live.phases=originalPhases;live.baseline_at=originalBaselineAt;live.working_calendar=originalCalendar},{work:cutoffWork,old:scopeWork.old,originalPhases:scopeWork.originalPhases,originalBaselineAt:scopeWork.originalBaselineAt,originalCalendar:scopeWork.originalCalendar});
+  }
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecKEdit').click();
+  assert.equal(await page.locator('#ecMarginK').inputValue(),'8');
+  await page.fill('#ecMarginK','');await page.locator('#ecMarginSave').click();await page.locator('#ecMarginForm').waitFor({state:'detached'});
+  await page.locator('#ecEntryToggle').click();await page.locator('#ecIndirects>summary').click();
+  assert((await page.locator('#ecIndirects').innerText()).includes('Sin factor K'));
+
+  await page.evaluate(id=>tcOpenEconomy(id,'entry'),cutoffWork);await page.locator('#ecWeightsEdit').click();await page.locator('#ecWeightsForm').waitFor();
+  assert.doesNotMatch(await page.locator('#ecWeightsForm').innerText(),/\bpesos?\b/i);
+  assert.match(await page.locator('#ecWeightsForm').innerText(),/Ponderación de partidas/);
+  assert.match(await page.locator('#ecWeightsForm [data-w-index]').first().getAttribute('aria-label'),/^Ponderación de /);
+
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:900});
+   const fit=await page.locator('#ecWeightsForm').evaluate(form=>{
+    const scroller=form.querySelector('.ec-table-scroll'),table=scroller.querySelector('table'),columns=[...table.querySelectorAll('thead th')],right=columns.at(-1).getBoundingClientRect().right;
+    const heading=columns.at(-1).querySelector('span')||columns.at(-1),style=getComputedStyle(heading),canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=style.font;const widest=Math.max(...heading.textContent.trim().split(/\s+/).map(word=>context.measureText(word).width));
+    return {columns:columns.length,table:table.getBoundingClientRect().width,available:scroller.clientWidth,lastRight:right,edge:scroller.getBoundingClientRect().right,input:form.querySelector('[data-w-index]').getBoundingClientRect().width,headingWidth:heading.getBoundingClientRect().width,widest,headingFont:style.font};
+   });
+   assert.equal(fit.columns,2,'Approved weight table contains only activity and percentage');assert.deepEqual(await page.locator('#ecWeightsForm thead th').allTextContents(),['Partida','Ponderación (%)']);assert(fit.table<=fit.available+2,'Weight table must fit at '+width);assert(fit.lastRight<=fit.edge+2,'Weight percentage is clipped at '+width);assert(fit.input>=44,'Weight input must remain usable at '+width);assert(fit.widest<=fit.headingWidth+1,'Weight heading words remain whole at '+width+': '+JSON.stringify(fit));
+   await page.screenshot({path:path.join(dir,'ponderacion-'+width+'.png')});
+  }
+  await page.setViewportSize({width:390,height:340});await page.locator('#ecWeightsForm [data-w-index]').first().focus();
+  assert(await page.locator('#taskDialog').evaluate(el=>el.getBoundingClientRect().height<=innerHeight-20),'Dialog stays inside reduced viewport');
+  const staleViewport=await page.locator('#taskDialog').evaluate(el=>{
+   const style=document.documentElement.style,previous=style.getPropertyValue('--tc-dialog-height');
+   style.setProperty('--tc-dialog-height','900px');
+   const result={height:el.getBoundingClientRect().height,limit:innerHeight-20};
+   if(previous)style.setProperty('--tc-dialog-height',previous);else style.removeProperty('--tc-dialog-height');
+   return result;
+  });
+  assert(staleViewport.height<=staleViewport.limit,'Dialog is bounded even when the visual-viewport event has not arrived');
+  await page.setViewportSize({width:390,height:800});
+  // An overlay keyboard resizes only the visual viewport, not the layout viewport.
+  const emulateKeyboard=(height,offsetTop,event)=>page.evaluate(({height,offsetTop,event})=>{
+   const viewport=window.visualViewport;
+   Object.defineProperties(viewport,{height:{configurable:true,value:height},offsetTop:{configurable:true,value:offsetTop}});
+   viewport.dispatchEvent(new Event(event));
+   const dialog=document.querySelector('#taskDialog'),{top,bottom}=dialog.getBoundingClientRect();
+   const close=document.querySelector('#closeTask').getBoundingClientRect();
+   return {top,bottom,closeTop:close.top,closeBottom:close.bottom,scroll:dialog.scrollHeight>dialog.clientHeight,layout:innerHeight};
+  },{height,offsetTop,event});
+  const keyboard=await emulateKeyboard(290,0,'resize');
+  assert(keyboard.layout===800&&keyboard.top>=11&&keyboard.bottom<=279&&keyboard.scroll,'Dialog must fit and scroll above the overlay keyboard: '+JSON.stringify(keyboard));
+  await page.screenshot({path:path.join(dir,'dialog-keyboard-mobile.png')});
+  const keyboardMoved=await emulateKeyboard(290,64,'scroll');
+  assert(keyboardMoved.top>=75&&keyboardMoved.bottom<=343&&keyboardMoved.closeTop>=75&&keyboardMoved.closeBottom<=343,'Dialog and close remain visible when browser pans to the focused field: '+JSON.stringify(keyboardMoved));
+  await page.locator('#taskDialog').evaluate(el=>{el.scrollTop=el.scrollHeight});
+  const saveButton=await page.locator('#ecWeightsSave').boundingBox();
+  assert(saveButton&&saveButton.y>=64&&saveButton.y+saveButton.height<=354,'Save is reachable while the keyboard is open');
+  await page.evaluate(()=>{
+   const viewport=window.visualViewport;delete viewport.height;delete viewport.offsetTop;
+   viewport.dispatchEvent(new Event('resize'));
+  });
+  assert(await page.locator('html').getAttribute('data-tc-dialog-inset')===null,'Normal alignment resumes after keyboard closes');
+  await page.locator('#closeTask').click();await page.setViewportSize({width:1366,height:900});
+  const metrics=await page.evaluate(()=>window.qaDialogChecks);
+  for(const name of ['gActivityForm','dailyForm','tcTermsForm','ecMarginForm','ecWeightsForm'])assert(metrics.some(m=>m.form===name),'Missing dialog audit for '+name);
+  assert.deepEqual(metrics.filter(m=>m.outside>2||m.overflow>2),[],'Observed dialogs must not overflow the viewport horizontally');
+  console.log('PASS dialogs: '+new Set(metrics.map(m=>m.form)).size+' forms observed, weight columns visible at 320/390/1366 px, reduced viewport and unchanged global header.');
+  await page.evaluate(()=>openPlanningWorks());await page.waitForSelector('#gWorkCalendar');
+  await page.locator('#gWorkCalendar').click();
+  await page.locator('[name=wcWeek][value="0"]').uncheck();
+  await page.locator('[name=wcWeek][value="6"]').uncheck();
+  await page.locator('#wcPreview').click();
+  assert(await page.locator('#wcSave').isEnabled(),await page.locator('#wcError').textContent());
+  if(await page.locator('#wcReason').isVisible())await page.fill('#wcReason','Calendario de prueba');
+  await page.locator('#wcSave').click();
+  await page.waitForSelector('#wcForm',{state:'detached'});
+  // Real pointer input against a Friday bar with a linked successor.
+  const referencesBeforeDrag=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
+  const dragFixture=await page.evaluate(async()=>{
+   const calendar=tcCalendarForWork(G2.work),rows=gHydrate(gRows()),anchor=TCWorkCalendar.next(calendar.anchor,calendar);
+   let fri=null;
+   for(let i=0;i<60;i++){
+    const d=gDay(anchor)+i;
+    if(TCWorkCalendar.working(gDate(d),calendar)&&!TCWorkCalendar.working(gDate(d+1),calendar)&&TCWorkCalendar.working(gDate(d-1),calendar)){fri=gDate(d);break}
+   }
+   if(!fri)throw Error('QA fixture needs a working day before a break');
+   const start=gDate(gDay(fri)-1),id=crypto.randomUUID(),succ=crypto.randomUUID(),after=TCWorkCalendar.next(gDate(gDay(fri)+1),calendar);
+   const item={id,name:'Mover barra QA',start,end:fri,level:1,depends_on:[],weight:0,duration_days:2,activity_status:'pending'};
+   rows.push(item,{...item,id:succ,name:'Sucesora de arrastre QA',start:after,end:after,duration_days:1,depends_on:[id],dependency_links:[{id,type:'FS',lag:0}]});
+   if(!await gCommit(rows,{reschedule:false}))throw Error(G2.message);
+   return {id,succ,start,prior:fri,after,duration:2};
+  });
+  async function dragTo(pageForDrag,id,delta,edge){
+   const bar=pageForDrag.locator('[data-bar="'+id+'"]');
+   await bar.waitFor({state:'visible'});
+   if(!await bar.evaluate(el=>el.closest('.g-grid-row').classList.contains('is-delete-selected')))await bar.click();
+   const target=edge?bar.locator('[data-edge="'+edge+'"]'):bar;
+   await target.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'nearest'}));
+   const {x,y,width,height}=await target.boundingBox(),step=await pageForDrag.locator('.g-sheet').evaluate(el=>Number(el.dataset.px));
+   await pageForDrag.mouse.move(x+width/2,y+height/2);
+   await pageForDrag.mouse.down();
+   await pageForDrag.mouse.move(x+width/2+delta*step,y+height/2,{steps:5});
+   await pageForDrag.mouse.up();
+  }
+  const draggedDates=()=>page.evaluate(({id,succ})=>{
+   const a=gRows().find(r=>r.id===id),b=gRows().find(r=>r.id===succ);
+   return {start:a.start,end:a.end,duration:a.duration_days,successor:b.start,lag:TCWorkCalendar.links(b)[0].lag,message:G2.message};
+  },dragFixture);
+  const waitDate=async(start,end)=>page.waitForFunction(({id,start,end})=>{const row=gRows().find(r=>r.id===id);return row?.start===start&&(!end||row.end===end)&&!G2.busy&&document.querySelector('[data-bar="'+id+'"]')},{id:dragFixture.id,start,end},{timeout:3500});
+  await dragTo(page,dragFixture.id,2);
+  try{await waitDate(dragFixture.after)}catch(error){throw Error('Dropping on first nonworking day: '+JSON.stringify(await draggedDates()),{cause:error})}
+  const moved=await draggedDates();
+  assert.equal(moved.duration,dragFixture.duration);
+  assert.equal(moved.lag,0,'Successor dependency remains intact');
+  assert.equal(moved.successor,await page.evaluate(end=>TCWorkCalendar.next(gDate(gDay(end)+1),tcCalendarForWork(G2.work)),moved.end));
+  await dragTo(page,dragFixture.id,-1);
+  await waitDate(dragFixture.prior);
+  assert.equal((await draggedDates()).duration,2,'Backward drag preserves duration');
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.after);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.start);
+  await dragTo(page,dragFixture.id,1,'end');
+  await waitDate(dragFixture.start,dragFixture.after);
+  await dragTo(page,dragFixture.id,2,'start');
+  await waitDate(dragFixture.after,dragFixture.after);
+  assert.equal((await draggedDates()).duration,1,'Moving the start edge keeps the end fixed');
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.start,dragFixture.after);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await waitDate(dragFixture.start,dragFixture.prior);
+  assert.equal((await draggedDates()).lag,0);
+  assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),referencesBeforeDrag,'Dragging preserves approved references');
+  console.log('PASS Gantt pointer: nonworking day, duration, linked successor and undo');
+  await page.setViewportSize({width:390,height:844});
+  const ganttTouch=await page.context().newCDPSession(page);
+  await ganttTouch.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+  const tapOrDrag=(type,points)=>ganttTouch.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y])=>({x,y}))});
+  const touchPosition=()=>page.locator('[data-bar="'+dragFixture.id+'"]').evaluate(el=>{
+   el.scrollIntoView({block:'center',inline:'center'});
+   const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);
+   return {x,y,step:Number(document.querySelector('.g-sheet').dataset.px),hit:hit?.closest('[data-bar]')===el&&!hit.closest('[data-edge]')};
+  });
+  await page.keyboard.press('Escape');
+  const toSelect=await touchPosition();
+  assert(toSelect.hit,'Touch can hit the center of a short bar: '+JSON.stringify(toSelect));
+  await tapOrDrag('touchStart',[[toSelect.x,toSelect.y]]);await tapOrDrag('touchEnd',[]);
+  await page.waitForFunction(id=>G2.selected===id,dragFixture.id,{timeout:3500});
+  const toMove=await touchPosition();assert(toMove.hit);
+  await tapOrDrag('touchStart',[[toMove.x,toMove.y]]);
+  for(let n=1;n<=5;n++)await tapOrDrag('touchMove',[[toMove.x+n*toMove.step*2/5,toMove.y]]);
+  await tapOrDrag('touchEnd',[]);await waitDate(dragFixture.after);
+  assert.equal((await draggedDates()).duration,2,'Mobile touch on the center moves rather than resizing');
+  assert.equal((await draggedDates()).lag,0);
+  await ganttTouch.detach();
+  console.log('PASS Gantt touch at 390 px: tap and move from the center of a short bar, without resizing');
+
+  // Four nonconsecutive days, including Sunday, with an existing report in the same week.
+  const fourDayWorkName='Cuatro jornadas no consecutivas QA';
+  await page.evaluate(()=>openWorkForm());
+  await page.locator('#workName').fill(fourDayWorkName);
+  await page.locator('#workSave').click();
+  await page.locator('#workForm').waitFor({state:'detached'});
+  await page.waitForFunction(name=>NATIVE_WORKS.some(row=>row.name===name),fourDayWorkName);
+  const fourDayWork=await page.evaluate(name=>NATIVE_WORKS.find(row=>row.name===name)?.id,fourDayWorkName);
+  assert(fourDayWork);
+  const dates=['2026-10-19','2026-10-21','2026-10-23','2026-10-25'],occupiedDay='2026-10-20';
+  const startFourDayReport=async(day,name)=>{
+   await page.evaluate(({work,day})=>editDailyReport(null,work,day),{work:fourDayWork,day});
+   await page.locator('#dailyManual').click();
+   await page.fill('#daName0',name);
+  };
+  const fourDayReports=()=>page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),fourDayWork);
+  await page.setViewportSize({width:390,height:844});
+  await startFourDayReport(occupiedDay,'Parte anterior QA');
+  await page.fill('#daPercent0','5');
+  await page.fill('#daNote0','Registro anterior intacto');
+  await page.locator('#dailySave').click();
+  await page.locator('#dailyForm').waitFor({state:'detached'});
+  const [beforeFour]=await fourDayReports();assert.equal(beforeFour.report_date,occupiedDay);
+  const dayWindowReads=[],dayWindowRoute=url=>url.pathname.endsWith('/rest/v1/elite_daily_reports')&&url.searchParams.get('work_id')==='eq.'+fourDayWork;
+  let releaseDateWindow;
+  const waitOnDateWindow=new Promise(resolve=>{releaseDateWindow=resolve});
+  await page.route(dayWindowRoute,async route=>{
+   const args=new URL(route.request().url()).searchParams;
+   dayWindowReads.push({days:args.getAll('report_date'),limit:args.get('limit'),select:args.get('select')});
+   if(args.get('select')==='report_date')await waitOnDateWindow;
+   await route.continue();
+  });
+  const fourButton=day=>page.locator('[data-batch-date-button="'+day+'"]');
+  const fourField=(day,key)=>page.locator('[data-batch-index="0"][data-batch-date="'+day+'"][data-batch-field="'+key+'"]');
+  const startingNote=fourField(dates[3],'observations');
+  try{
+   await startFourDayReport(dates[3],'Prueba de cuatro jornadas');
+   await page.locator('#dailyManual').click();
+   await page.fill('#daName1','Replanteo puntual QA');
+   await page.locator('#dailyBatch').click();
+   await page.locator('#dailyBatchError').filter({hasText:'Comprobando días'}).waitFor();
+   assert(await page.locator('#dailyBatchSave').isDisabled());
+   await startingNote.fill('Anotación conservada QA');
+   await startingNote.evaluate(el=>el.setSelectionRange(10,10));
+  }finally{releaseDateWindow()}
+  await fourButton(occupiedDay).filter({hasText:'Ya tiene parte'}).waitFor();
+  assert.deepEqual(await startingNote.evaluate(el=>[document.activeElement===el,el.value,el.selectionStart]),[true,'Anotación conservada QA',10]);
+  await page.keyboard.type('de ');
+  assert.equal(await startingNote.inputValue(),'Anotación de conservada QA','Typing continues in the same editor after availability resolves');
+  await page.unroute(dayWindowRoute);
+  assert.deepEqual(dayWindowReads.map(r=>r.days),[
+   ['eq.'+dates[3]],['lt.'+dates[3]],['gte.'+dates[0],'lte.'+dates[3]]
+  ]);
+  assert.equal(dayWindowReads[1].limit,'1');
+  assert.equal(dayWindowReads[2].select,'report_date');
+  console.log('PASS new daily report loads only its date, one reusable prior report and the batch window dates.');
+  assert(await fourButton(occupiedDay).isDisabled(),'The occupied day cannot enter the new batch');
+  assert.match(await fourButton(occupiedDay).innerText(),/Ya tiene parte/);
+  for(const day of dates.slice(0,3))await fourButton(day).click();
+  assert.deepEqual(await page.locator('[data-batch-date-button][aria-pressed=true]').evaluateAll(buttons=>buttons.map(b=>b.dataset.batchDateButton)),dates);
+  const toggleRow=(day,index)=>page.locator(`[data-batch-toggle-date="${day}"][data-batch-toggle-index="${index}"]`);
+  const exceptionalNote=day=>page.locator(`[data-batch-date="${day}"][data-batch-index="1"][data-batch-field="observations"]`);
+  await exceptionalNote(dates[2]).fill('Solo se ejecutó el viernes');
+  await toggleRow(dates[2],1).click({timeout:5000});
+  assert.equal(await exceptionalNote(dates[2]).count(),0);
+  assert(await toggleRow(dates[2],0).isDisabled(),'A selected day must retain at least one activity');
+  await toggleRow(dates[2],1).click();
+  assert.equal(await exceptionalNote(dates[2]).inputValue(),'Solo se ejecutó el viernes');
+  for(const day of [dates[0],dates[1],dates[3]])await toggleRow(day,1).click();
+  assert.equal(await exceptionalNote(dates[2]).inputValue(),'Solo se ejecutó el viernes');
+  await page.locator(`[data-batch-add-manual="${dates[0]}"]`).click({timeout:5000});
+  const mondayExtra=key=>page.locator(`[data-batch-date="${dates[0]}"][data-batch-index="2"][data-batch-field="${key}"]`);
+  assert(await mondayExtra('activity_name').evaluate(el=>document.activeElement===el));
+  assert.equal(await mondayExtra('progress_pct').inputValue(),'');
+  await mondayExtra('activity_name').fill('  Achique imprevisto QA  ');
+  await mondayExtra('observations').fill('Solo el lunes');
+  await mondayExtra('workers').fill('2');
+  await chooseReportCompanyField(mondayExtra('contractor_id'),anotherCompany.id);
+  assert.equal(await page.locator('[data-batch-field="activity_name"]').count(),1);
   for(const [i,day] of dates.entries()){
    assert.equal(await fourField(day,'progress_pct').inputValue(),'','Do not copy an accumulated measurement to every day');
    await fourField(day,'progress_pct').fill(String((i+1)*10));
