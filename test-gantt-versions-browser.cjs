@@ -4680,6 +4680,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    let stored=[base,revision,sheet],writes=0;
    await costBars.route(url=>url.pathname.startsWith('/rest/v1/'),async route=>{
     const request=route.request(),url=new URL(request.url());
+    if(url.pathname==='/rest/v1/rpc/tc_certification_features')return route.fulfill({json:{certification_checkpoint:1,backup_version:5,certification_write:true}});
+    if(url.pathname==='/rest/v1/rpc/tc_certified_at_cut')return route.fulfill({json:null});
     if(request.method()!=='GET'&&!url.pathname.endsWith('/tc_cost_sheet_context'))writes++;
     if(url.pathname.endsWith('/tc_cost_forecast_snapshots')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:stored.map(r=>({...r,work_id:fixture.work,user_id:fixture.owner}))});
     if(url.pathname.endsWith('/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+fixture.work)return route.fulfill({json:[fixture.plan]});
