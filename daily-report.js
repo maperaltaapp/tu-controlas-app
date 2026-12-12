@@ -729,7 +729,9 @@ saveDailyReport=async function(event){
    if(!leaves(plan).some(p=>p.id===activity.activity_id)&&!original?.activities?.some(p=>p.activity_id===activity.activity_id))
     throw Error('La actividad ya no existe en este Gantt. Actualiza antes de guardar.');
   }
-  for(const a of draft.activities){if(!a.activity_name.trim()||!validProgress(a.progress_pct)||![a.workers,a.machines].every(n=>Number.isInteger(n)&&n>=0&&n<=500))throw Error('Revisa el avance y el número de operarios.');}
+  // Las máquinas dejaron de ser un campo editable. Se conserva el valor legado
+  // para no alterar partes antiguos, pero el parte actual se valida con operarios.
+  for(const a of draft.activities){if(!a.activity_name.trim()||!validProgress(a.progress_pct)||!Number.isInteger(a.workers)||a.workers<0||a.workers>500)throw Error('Revisa el avance y el número de operarios.');}
   if(!active())return;
   const expected=structuredClone(draft),originalStamp=original?.updated_at??null;
   busy=followBusy=true;form.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
