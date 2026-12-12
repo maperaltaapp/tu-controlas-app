@@ -436,3 +436,5 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
   }
   #ownTaskForm .form-pair > label:only-child:has(#ownPriority) { grid-column: 1 / -1; width: 100%; }
 }
+/* Compact state headings retain keyboard-accessible ordering controls. */
+.portfolio-search>.tc-search{flex:1;min-width:0}.portfolio-search>.tc-search input{width:100%;padding-inline-start:34px!important}.tc-phase-order{position:relative;font-weight:400}.tc-phase-order>summary{list-style:none;cursor:pointer;min-width:32px;min-height:32px;display:grid;place-items:center;font-size:20px}.tc-phase-order>summary::-webkit-details-marker{display:none}.tc-phase-order>.tc-phase-actions{position:absolute;inset-inline-end:0;top:100%;z-index:16;background:white;padding:5px;border:1px solid #d5e0e9;border-radius:6px;box-shadow:0 3px 8px #1720331a;white-space:nowrap}.tc-phase-order:not([open])>.tc-phase-actions{display:none}
