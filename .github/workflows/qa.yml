@@ -65,6 +65,9 @@ jobs:
       - name: Verificar calendario y acumulado de recursos
         run: node drafts/test-resource-calendar-browser.cjs
 
+      - name: Verificar empresas de obra en partes individuales y multidía
+        run: node drafts/test-part-company-scope-browser.cjs
+
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
         uses: actions/upload-artifact@v7
