@@ -1,0 +1,31 @@
+/* Disposable native PostgreSQL only. No Supabase connection or credentials. */
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const {Client}=require(path.join(process.env.TC_WORK_RESTORE_QA_NODE_DIR,'pg'));
+const root=path.resolve(__dirname,'..'),A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',W='33333333-3333-4333-8333-333333333333';
+(async()=>{assert.equal(process.env.TC_WORK_RESTORE_PG_SOCKET,'127.0.0.1');const db=new Client({host:'127.0.0.1',port:Number(process.env.TC_WORK_RESTORE_PG_PORT),user:process.env.USER,database:'tu_controlas_restore_ci'});await db.connect();try{
+ const bridge={query:(...args)=>db.query(...args),exec:(...args)=>db.query(...args)};
+ const source=fs.readFileSync(path.join(root,'qa-gantt-server.cjs'),'utf8').split('const tables=new Set')[0];
+ const context={require:name=>name==='@electric-sql/pglite'?{PGlite:class{constructor(){return bridge}}}:require(name),__dirname:root,process:{env:{}},console};vm.createContext(context);vm.runInContext(source+'\nglobalThis.fixtureSetup=setup;',context);await context.fixtureSetup();
+ const V4=require(path.join(root,'client-backup-v4.js'));
+ for(const [name] of V4.sources)if(!(await db.query('select to_regclass($1) present',['public.'+name])).rows[0].present)await db.query('create table public.'+name+'(id uuid primary key default gen_random_uuid(),user_id uuid references auth.users(id) on delete cascade);alter table public.'+name+' enable row level security;grant select,insert,update,delete on public.'+name+' to authenticated;create policy owner_only on public.'+name+' for all to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid())');
+ await db.query('create table if not exists elite_private.tc_restore_context_v3(txid bigint not null,backend_pid integer not null,user_id uuid not null,created_at timestamptz not null default now(),primary key(txid,backend_pid,user_id));revoke all on elite_private.tc_restore_context_v3 from public,anon,authenticated');
+ const catalog=JSON.parse(fs.readFileSync(process.env.TC_CERT_QA_CATALOG,'utf8'));
+ for(const file of ['client-snapshot-v3.sql','client-snapshot-v4.sql','restore-empty-owner-v4-scoped.sql'])await db.query(fs.readFileSync(path.join(root,file),'utf8'));
+ for(const fn of catalog)await db.query(fn.function_sql);
+ const candidate=require('./build-certificado-migration-candidate.cjs');
+ const guard=JSON.parse(fs.readFileSync(process.env.TC_CERT_QA_REPORT_GUARD,'utf8'));await db.query(guard.function_sql);await db.query(candidate({baselineGuard:true}));
+ await db.query('begin');await db.query('set local role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,true)",[A]);
+ await db.query("select set_config('elite.daily_report_sync','on',true)");
+ await db.query("insert into elite_daily_reports(id,user_id,work_id,report_date,format_version,activities) values(gen_random_uuid(),$1,$2,'2026-12-01',2,$3)",[A,W,JSON.stringify([{activity_id:null,activity_name:'Trabajo con recurso',progress_pct:null,workers:2,machines:0}])]);
+ await db.query('select tc_record_certification_checkpoint($1,$2,$3,$4,$5)',[W,'2026-12-01',42000,'aaaa1111-1111-4111-8111-111111111111',0]);
+ const archive=(await db.query('select tc_export_owner_v5() value')).rows[0].value;await db.query('commit');
+ assert.equal(archive.counts.tc_certification_checkpoints,1);assert(archive.tables.elite_daily_reports.some(r=>r.format_version===2));
+ await db.query('truncate '+V4.sources.map(([n])=>'public.'+n).join(',')+',public.tc_certification_checkpoints cascade');
+ await db.query("insert into elite_works(id,user_id,name,execution_state) values('99999999-9999-4999-8999-999999999999',$1,'Obra ajena','execution')",[B]);
+ await db.query('begin');await db.query('set local role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,true)",[A]);
+ const result=(await db.query('select tc_restore_empty_owner_v5($1) value',[JSON.stringify(archive)])).rows[0].value;await db.query('commit');assert.equal(result.version,5);
+ const restored=(await db.query('select amount from tc_certification_checkpoints where user_id=$1',[A])).rows;assert.equal(Number(restored[0].amount),42000);
+ assert.equal(Number((await db.query('select count(*) n from elite_works where user_id=$1',[B])).rows[0].n),1);
+ assert.equal(Number((await db.query('select count(*) n from elite_daily_reports where user_id=$1 and format_version=2',[A])).rows[0].n),archive.tables.elite_daily_reports.filter(r=>r.format_version===2).length);
+ console.log('PASS native full core schema: V5 restores a modern report and certification together, other owner unchanged.');
+ }finally{await db.end()}})().catch(e=>{console.error(e);process.exitCode=1});

@@ -62,11 +62,26 @@ jobs:
       - name: Verificar aviso de diferencia de coste al corte
         run: node drafts/test-cost-cut-warning-browser.cjs
 
+      - name: Verificar cortes y restauración en el borrador de certificaciones
+        run: |
+          node drafts/test-certificado-acumulado-prototipo.cjs
+          node drafts/test-certificado-copia-v5-cliente.cjs
+          node drafts/test-certificado-copia-v5-prototipo.cjs
+          node drafts/test-certificado-lectura-coherente.cjs
+          node drafts/test-certificado-browser.cjs
       - name: Verificar calendario y acumulado de recursos
         run: node drafts/test-resource-calendar-browser.cjs
 
       - name: Verificar empresas de obra en partes individuales y multidía
         run: node drafts/test-part-company-scope-browser.cjs
+
+      - name: Verificar recuperación individual V4/V5 aislada
+        run: |
+          node drafts/test-work-restore-flow.cjs
+          node drafts/test-work-restore-native-transport.cjs
+          node drafts/test-work-restore-references.cjs
+          node drafts/test-work-restore-preview-browser.cjs
+
 
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
