@@ -4114,7 +4114,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    backupPage.on('request',duringVerification);
    await choose('Verificar copia');await status('Huella SHA-256 correcta');
    const scope=backupPage.getByRole('combobox',{name:'Ver obra en la copia'});
-   const preview=backupPage.locator('#tcBackupWorks [role=status]');
+   const preview=backupPage.locator('#tcBackupWorks > p[role=status]').first();
    await scope.selectOption({label:'Cimentación de prueba âé'});
    assert.equal(await preview.innerText(),'Partes: 1. No se ha restaurado ningún dato.');
    const individual=backupPage.waitForEvent('download');
