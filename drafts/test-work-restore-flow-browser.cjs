@@ -1,7 +1,8 @@
 /* Chromium exercises the confirmation and disconnected-write recovery, with no external transport. */
 'use strict';
-const assert=require('node:assert/strict'),http=require('node:http'),path=require('node:path');
+const assert=require('node:assert/strict'),http=require('node:http'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const {chromium}=require('playwright'),V4=require('../client-backup-v4.js');
+const executablePath=process.env.CHROME_BIN||['google-chrome','chromium','chromium-browser'].find(cmd=>spawnSync(cmd,['--version'],{encoding:'utf8'}).status===0);assert(executablePath,'Chromium is required');
 const A='11111111-1111-4111-8111-111111111111',W='22222222-2222-4222-8222-222222222222',X='33333333-3333-4333-8333-333333333333';
 (async()=>{
  const works=[{id:W,user_id:A,name:'Obra que se recupera'},{id:X,user_id:A,name:'Otra obra'}];
@@ -14,7 +15,7 @@ const A='11111111-1111-4111-8111-111111111111',W='22222222-2222-4222-8222-222222
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  let browser;
  try{
-  browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+  browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   const page=await browser.newPage({viewport:{width:390,height:800}});
   await page.goto('http://127.0.0.1:'+server.address().port);
   for(const name of ['../client-backup-v4.js','../client-backup-preview.js','restore-one-work-check.cjs','work-restore-flow-lab.js','work-restore-preview-lab.js'])
