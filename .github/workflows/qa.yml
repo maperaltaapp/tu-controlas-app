@@ -68,6 +68,7 @@ jobs:
           node drafts/test-certificado-copia-v5-cliente.cjs
           node drafts/test-certificado-copia-v5-prototipo.cjs
           node drafts/test-certificado-lectura-coherente.cjs
+          node drafts/test-certificado-browser.cjs
 
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
