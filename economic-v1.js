@@ -886,7 +886,11 @@ function showPage(view,page,focus=false){
  const cutLabel=view.host.querySelector('.ec-cutoff');if(cutLabel)cutLabel.hidden=entry;
  toggle.className=entry?'light':'dark';
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
- if(entry)body.innerHTML=entryPage(data,!!view.pendingSale);else{renderSummary(body,data);void refreshCertification(view);}
+ if(entry)body.innerHTML=entryPage(data,!!view.pendingSale);else {
+ renderSummary(body,data);void refreshCertification(view);
+ if(!data.demo)root.TCResourceCalendar?.mount(body,{work:view.id,date:data.date,valid:()=>validView(view)&&view.page!=='entry',read:()=>readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(view.id)+'&report_date=lte.'+data.date+'&order=report_date.asc,id.asc')});
+ }
+
  if(focus){const title=body.querySelector('h2');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}}
  if(entry){
   if($('ecCompanies'))$('ecCompanies').onclick=()=>openWorkCompanies(view);
