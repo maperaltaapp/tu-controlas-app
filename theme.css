@@ -419,3 +419,20 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
   #app .portfolio-search .dark { padding-inline: 8px; }
   #app #portfolioQuery { padding-inline: 8px; font-size: 13px; }
 }
+
+/* Match the existing settings action list and use the full unpaired field. */
+@media screen {
+  #app #content .panel:has(> .tc-settings-actions) > button.light {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 10px 2px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--paper);
+    text-align: start;
+  }
+  #ownTaskForm .form-pair > label:only-child:has(#ownPriority) { grid-column: 1 / -1; width: 100%; }
+}
