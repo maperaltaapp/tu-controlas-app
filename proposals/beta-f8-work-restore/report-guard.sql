@@ -6,7 +6,7 @@ do $revision$
 begin
  if (select md5(prosrc) from pg_catalog.pg_proc where oid=
      pg_catalog.to_regprocedure('elite_private.daily_activity_guard()')) is distinct from
-     'd09aac8571947143ec0ebd2b1ba5a0b5' then
+     '549ee3058de6cb0b0b562c7d37ceaa72' then
   raise exception 'La versión instalada del control de partes no coincide.';
  end if;
  if pg_catalog.to_regclass('elite_private.tc_restore_context_v3') is null then
