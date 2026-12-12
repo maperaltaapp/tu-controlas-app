@@ -145,13 +145,16 @@ function newEntry(activity){
  // A suggested company does not imply a resource was used or a quantity was executed.
  return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:null,observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned,...(unplanned?{[suggestedUnplannedCompany]:true}:{})}:{})};
 }
+const expandedCompanyRows=Symbol('expandedCompanyRows'),expandCompaniesOption="__expand_companies__";
 function companyOptions(activity,date){
  const context=partBookings===undefined?null:{plan:partBookings===null?null:plan,assignments:reportBookings()};
- const active=(root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,date,context)||[]).filter(([,companies])=>companies.length);
- if(!active.length&&!activity.contractor_id)return '';
+ const groups=root.tcWorkCompanyGroups?.(draft.work_id,activity.contractor_id,date,context)||[];
+ const expanded=activity[expandedCompanyRows]===true;
+ const other=groups.slice(1).some(([,companies])=>companies.some(company=>company.id!==activity.contractor_id));
+ const active=groups.map(([label,companies],index)=>[label,companies.filter(company=>expanded||index===0||company.id===activity.contractor_id)]).filter(([,companies])=>companies.length);
  const selected=activity.contractor_id;
  const known=active.some(([,companies])=>companies.some(company=>company.id===selected));
- return `<option value="">Sin empresa indicada</option>${active.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.id===selected&&activity.contractor_name?activity.contractor_name:company.name)}</option>`).join('')}</optgroup>`).join('')}${selected&&!known?`<option value="${esc(selected)}" selected>${esc(activity.contractor_name||'Empresa histórica')}</option>`:''}`;
+ return `<option value="">Sin empresa indicada</option>${active.map(([label,companies])=>`<optgroup label="${label}">${companies.map(company=>`<option value="${esc(company.id)}" ${company.id===selected?'selected':''}>${esc(company.id===selected&&activity.contractor_name?activity.contractor_name:company.name)}</option>`).join('')}</optgroup>`).join('')}${other&&!expanded?`<option value="${expandCompaniesOption}">Asignar otra empresa del registro…</option>`:''}${selected&&!known?`<option value="${esc(selected)}" selected>${esc(activity.contractor_name||'Empresa histórica')}</option>`:''}`;
 }
 function canLinkCompany(activity){
  const id=activity.contractor_id,work=draft.work_id,owner=session?.user?.id;
@@ -471,6 +474,7 @@ function openDailyBatch(){
   const field=event.target;
   if(!current()||busy||!field.matches('select[data-batch-field]'))return;
   const {batchDate,batchIndex,batchField}=field.dataset;
+  if(batchField==='contractor_id'&&field.value===expandCompaniesOption){const row=entries.get(batchDate).activities[Number(batchIndex)];field.value=row.contractor_id||'';collectDays();row[expandedCompanyRows]=true;renderDays();return;}
   collectDays();error.textContent='';renderDays();
   form.querySelector('select[data-batch-date="'+batchDate+'"][data-batch-index="'+batchIndex+'"][data-batch-field="'+batchField+'"]')?.focus({preventScroll:true});
  });
@@ -597,6 +601,10 @@ renderFollowEditor=function(){
  form.onsubmit=saveDailyReport;
  for(const field of form.querySelectorAll('select[id^=daCompany],select[id^=daConcept]'))field.onchange=()=>{
   if(!current()||busy)return;
+  if(field.id.startsWith('daCompany')&&field.value===expandCompaniesOption){
+   const row=draft.activities[Number(field.id.slice('daCompany'.length))];
+   field.value=row?.contractor_id||'';collect();if(row)draft.activities[Number(field.id.slice('daCompany'.length))][expandedCompanyRows]=true;renderFollowEditor();$(field.id)?.focus();return;
+  }
   if(field.id.startsWith('daCompany')&&field.value===registryOption){
    const index=Number(field.id.slice('daCompany'.length)),context=draft,work=draft.work_id;
    field.value=draft.activities[index]?.contractor_id||'';
