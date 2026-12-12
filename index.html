@@ -508,6 +508,7 @@ function renderWorkStateGroups(ws,prices=new Map(),reports=new Map(),pendingRepo
  }).join('');
 }
 
+window.TC_CERTIFICATION_DRAFT=true;
 let tcExportBusy=false;
 function tcCertificationDraftEnabled(){return window.TC_CERTIFICATION_DRAFT===true&&!!window.TCCertificationDraft&&!!window.TCBackupV5Draft;}
 function tcBackupApi(version) {
