@@ -75,6 +75,13 @@ jobs:
       - name: Verificar empresas de obra en partes individuales y multidía
         run: node drafts/test-part-company-scope-browser.cjs
 
+      - name: Verificar recuperación individual V4/V5 aislada
+        run: |
+          node drafts/test-work-restore-flow.cjs
+          node drafts/test-work-restore-native-transport.cjs
+          node drafts/test-work-restore-references.cjs
+          node drafts/test-work-restore-preview-browser.cjs
+
 
       - name: Conservar capturas de pruebas con datos ficticios
         if: always()
