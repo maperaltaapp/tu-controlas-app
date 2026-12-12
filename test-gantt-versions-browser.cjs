@@ -241,6 +241,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.setViewportSize({width:1366,height:900});
   await page.evaluate(()=>openPlanningWorks());
   await page.waitForSelector('#gvKind');
+  assert.equal(await page.locator('#gWeights,#phaseWeight0,[data-gv-weight]').count(),0,'Gantt does not expose a duplicate weight editor');
+  assert.doesNotMatch(await page.locator('.g-clean').innerText(),/Ponderación de partidas|Ponderación:/,'Weight editing and source labels stay in Control de Avance');
   const pre=await page.evaluate(()=>gRows().filter(p=>!TCGantt.isGroup(gRows(),p))[1].id),before=await page.evaluate(()=>({rev:planOf(G2.work).revision,count:gRows().length,ids:OWN_TASKS.map(t=>t.id)}));
   await page.click('button[onclick="gNew()"]');await page.fill('#gvName','Actividad insertada QA');await page.selectOption('#gvPre',pre);await page.fill('#gvLag','-1');await page.click('#gvNewActivity button.dark');await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
   const created=await page.evaluate(()=>gRows().find(p=>p.name==='Actividad insertada QA'));assert.equal(created.dependency_links[0].lag,-1);
@@ -253,8 +255,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    leaves.forEach((p,i)=>{p.weight=weights[i];p.weight_source='manual';p.weight_reference=null;});
    if(!await gCommit(rows,{reschedule:false}))throw Error(G2.message);
    const plan=planOf(G2.work);
-   return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision};
+   return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision,count:plan.phases.length};
   });
+  await page.click('button[onclick="gNew()"]');
+  await page.fill('#gvName','Actividad manual QA');
+  await page.click('#gvNewActivity button.dark');
+  await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,beforeMilestone.count);
+  const manualAddition=await page.evaluate(()=>({
+   rows:TCGantt.leaves(gRows()).filter(p=>!p.milestone),
+   newRow:gRows().find(p=>p.name==='Actividad manual QA')
+  }));
+  for(const [id,weight] of Object.entries(beforeMilestone.weights))assert.equal(manualAddition.rows.find(p=>p.id===id)?.weight,weight,'Adding an activity preserves every manual share');
+  assert.equal(manualAddition.newRow.weight,0,'A new activity gets no fabricated manual share');
+  assert.match(await page.evaluate(()=>G2.message),/conservar las ponderaciones manuales/i);
+  await page.getByLabel('Deshacer',{exact:true}).click();
+  await page.waitForFunction(count=>gRows().length===count, beforeMilestone.count);
   await page.click('button[onclick="gNew()"]');
   await page.fill('#gvName','Hito contractual de control QA');
   await page.selectOption('#gvPre',created.id);
