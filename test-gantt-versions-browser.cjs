@@ -1757,7 +1757,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-batch-date-button][aria-pressed=false]').click();
   const workersByDay=page.locator('[data-batch-field=workers]');
   assert.equal(await workersByDay.count(),1);
-  await batchCompany.first().selectOption(anotherCompany.id);
+  await chooseReportCompanyField(batchCompany.first(),anotherCompany.id);
   assert.equal(await page.locator('[data-batch-field=actual_quantity]').count(),0,'Changing the company clears only the incompatible resource and quantity');
   assert.equal(await workersByDay.count(),2,'Manual workers become available for the company without catalogue resources.');
   await workersByDay.first().fill('4');
@@ -3606,7 +3606,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await mondayExtra('activity_name').fill('  Achique imprevisto QA  ');
   await mondayExtra('observations').fill('Solo el lunes');
   await mondayExtra('workers').fill('2');
-  await mondayExtra('contractor_id').selectOption(anotherCompany.id);
+  await chooseReportCompanyField(mondayExtra('contractor_id'),anotherCompany.id);
   assert.equal(await page.locator('[data-batch-field="activity_name"]').count(),1);
   for(const [i,day] of dates.entries()){
    assert.equal(await fourField(day,'progress_pct').inputValue(),'','Do not copy an accumulated measurement to every day');
@@ -3619,7 +3619,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await fourField(day,'concept_id').selectOption({label:'Bomba estacionaria QA · h'});
    await fourField(day,'actual_quantity').fill(quantity);
   }
-  await fourField(dates[1],'contractor_id').selectOption(anotherCompany.id);
+  await chooseReportCompanyField(fourField(dates[1],'contractor_id'),anotherCompany.id);
   const batchLink=company=>page.locator('[data-batch-link-company="'+company+'"]');
   const batchDraftValues=()=>page.locator('#dailyBatchForm').evaluate(form=>({
    dates:[...form.querySelectorAll('[data-batch-date-button][aria-pressed=true]')].map(button=>button.dataset.batchDateButton),
