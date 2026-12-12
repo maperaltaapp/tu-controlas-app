@@ -10,6 +10,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
   const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
+  const chooseReportCompanyField=async(field,value)=>{
+   if(!await field.locator('option').evaluateAll((options,id)=>options.some(option=>option.value===id),value))await field.selectOption('__expand_companies__');
+   return field.selectOption(value);
+  };
   const chooseReportCompany=async (target,selector,value)=>{
    if(!await target.locator(selector+' option').evaluateAll((options,id)=>options.some(option=>option.value===id),value))await target.selectOption(selector,'__expand_companies__');
    return target.selectOption(selector,value);
@@ -1559,6 +1563,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    },noGanttWork);
    await page.locator('#dailyManual').click();
    assert.equal(await page.locator('#daCompany0').inputValue(),'','A failed read cannot auto-select the stale company');
+   assert.equal(await page.locator('#daCompany0 option[value="__expand_companies__"]').count(),1,'Manual registry choice remains available after assignment read failure');
+   await page.selectOption('#daCompany0','__expand_companies__');
+   assert.equal(await page.locator('#daCompany0').inputValue(),'','Opening the registry never auto-selects responsibility');
    assert.equal(await page.locator('#daCompany0 option').filter({hasText:/Aridos QA/}).count(),1,'Manual choice is still available');
    await page.locator('#closeTask').click();
    await page.evaluate(({work,company})=>{
@@ -1698,7 +1705,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const batchCompany=page.locator('select[data-batch-field=contractor_id]');
   assert.equal(await batchCompany.count(),2,'Company can be changed independently for each day');
   assert.deepEqual(await batchCompany.evaluateAll(fields=>fields.map(field=>field.value)),['',''],'Do not copy an unconfirmed company suggestion into a batch');
-  await batchCompany.first().selectOption(companyId);
+  await chooseReportCompanyField(batchCompany.first(),companyId);
   assert.equal(await batchCompany.last().inputValue(),'');
   await page.locator('select[data-batch-field=concept_id]').selectOption({label:'Bomba estacionaria QA · h'});
   await page.locator('[data-batch-field=actual_quantity]').fill('2.5');
@@ -3608,7 +3615,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await fourField(day,'observations').fill('Jornada '+(i+1));
   }
   for(const [day,quantity] of [[dates[0],'2.5'],[dates[3],'1.25']]){
-   await fourField(day,'contractor_id').selectOption(companyId);
+   await chooseReportCompanyField(fourField(day,'contractor_id'),companyId);
    await fourField(day,'concept_id').selectOption({label:'Bomba estacionaria QA · h'});
    await fourField(day,'actual_quantity').fill(quantity);
   }
