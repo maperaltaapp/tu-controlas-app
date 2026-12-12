@@ -370,3 +370,52 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
 .tc-terms-history{border-block:1px solid #dfe6ee}
 .tc-terms #tcTermsEditor>summary{color:#224c72}
 .tc-terms #tcTermsForm{margin-top:5px}
+
+/* BETA-F5 · Keep narrow screens readable without changing the app shell. */
+@media screen and (max-width: 600px) {
+  #app .tc-panel-tabs button { padding-inline: 5px; }
+  #app .tc-work-table tbody td:nth-child(2),
+  #app .tc-work-table tbody td:nth-child(3) {
+    font-size: clamp(12px, 3.35vw, 14px);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #app .tc-work-table th[scope=col]:is(:nth-child(2),:nth-child(3)) { text-align: center; }
+  #app .tc-work-table :is(.tc-work-name,.tc-work-price,.tc-work-location,.tc-work-progress) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  #app .tc-work-progress progress { max-width: 100%; }
+  #app #taskToolbar .home-count {
+    display: grid;
+    grid-template-rows: 2.3em auto;
+    justify-items: center;
+    align-content: center;
+  }
+  #app #taskToolbar .home-count span { text-align: center; line-height: 1.15; }
+  #app .day-more > summary span { display: none; }
+  #app .day-more > summary { text-align: center; }
+  #app .wc-day-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #app .tc-sheet-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  #app .tc-sheet-tools button { width: 100%; min-width: 0; padding-inline: 4px; }
+  #app .tc-filter-bar:has(#sheetSearch) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+  #app .tc-filter-bar #sheetWork { width: 100%; max-width: 100%; }
+  #app .tc-filter-bar :is(input,select) { min-width: 0; text-overflow: ellipsis; }
+}
+@media screen and (max-width: 389px) {
+  #app .tc-nav { grid-template-columns: .86fr .95fr .8fr 1.06fr 1.21fr 1.12fr; }
+  #app .tc-nav button, #app .tc-nav button span { font-size: clamp(11px, 3.2vw, 12px); }
+  #app .tc-work-table col:nth-child(1) { width: 32% !important; }
+  #app .tc-work-table col:is(:nth-child(2),:nth-child(3)) { width: 20% !important; }
+  #app .tc-work-table .tc-work-progress { font-size: 13px; }
+  #app .portfolio-search .dark { padding-inline: 8px; }
+  #app #portfolioQuery { padding-inline: 8px; font-size: 13px; }
+}
