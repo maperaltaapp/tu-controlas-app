@@ -39,6 +39,7 @@ const WA='33333333-3333-4333-8333-333333333333',WB='44444444-4444-4444-8444-4444
    }
   }
 
+  await db.exec(fs.readFileSync('drafts/certificado-original-report-guard.sql','utf8'));
   const candidate=require('./build-certificado-migration-candidate.cjs');
   await assert.rejects(db.exec(candidate({baselineGuard:true}).replace('900b2030c50745d954de07ad5a544973','00000000000000000000000000000000')),/base instalada no coincide/i);
   await db.exec('rollback');

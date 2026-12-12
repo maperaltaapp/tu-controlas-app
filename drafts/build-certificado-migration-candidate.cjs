@@ -1,11 +1,12 @@
 /* Generate an atomic SQL candidate locally. This script never executes SQL. */
 const fs=require('node:fs'),path=require('node:path');
-const steps=['certificado-acumulado-prototipo.sql','certificado-copia-v5-prototipo.sql','certificado-transicion-prototipo.sql','certificado-escritura-prototipo.sql'];
+const steps=['certificado-acumulado-prototipo.sql','certificado-copia-v5-prototipo.sql','certificado-transicion-prototipo.sql','certificado-escritura-prototipo.sql','certificado-report-guard.sql'];
 const guard=`
 do $tc_baseline$
 declare checked record;
 begin
  for checked in select * from (values
+  ('elite_private.daily_activity_guard()','d09aac8571947143ec0ebd2b1ba5a0b5'),
   ('public.tc_export_owner_v3()','f9ca6dd1c8f84d0be0ab4628bd6d531f'),
   ('public.tc_export_owner_v4()','900b2030c50745d954de07ad5a544973'),
   ('public.tc_restore_empty_owner_v4(jsonb)','d00342fa338cb826ddc364426b5ec425'),

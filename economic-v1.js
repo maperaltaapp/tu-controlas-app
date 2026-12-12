@@ -665,7 +665,9 @@ async function refreshCertification(view){
   if(!current())return;
   data.certification={cut,amount:null,error:true};
  }
- renderSummary($('ecBody'),data);
+ const body=$('ecBody'),folds=[...body.querySelectorAll('details.ec-fold')];
+ renderSummary(body,data);
+ for(const fold of folds){if(fold.dataset.resourcePanel!==undefined)body.append(fold);else if(fold.id)body.querySelector('#'+CSS.escape(fold.id))?.replaceWith(fold);}
 }
 function mountCertification(view){
  const host=$('ecCertificationDraft');
