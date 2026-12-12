@@ -410,7 +410,7 @@ html[data-tc-dialog-inset] dialog.task-dialog{position:fixed;inset-block:var(--t
   #app .tc-filter-bar #sheetWork { width: 100%; max-width: 100%; }
   #app .tc-filter-bar :is(input,select) { min-width: 0; text-overflow: ellipsis; }
 }
-@media screen and (max-width: 389px) {
+@media screen and (max-width: 430px) {
   #app .tc-nav { grid-template-columns: .86fr .95fr .8fr 1.06fr 1.21fr 1.12fr; }
   #app .tc-nav button, #app .tc-nav button span { font-size: clamp(11px, 3.2vw, 12px); }
   #app .tc-work-table col:nth-child(1) { width: 32% !important; }
