@@ -93,7 +93,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    };
    await selectFile('Verificar copia','Huella SHA-256 correcta');
    await certPage.getByRole('combobox',{name:'Ver obra en la copia',exact:true}).selectOption({label:'Copia certificación QA'});
-   await certPage.getByText('Certificaciones de cierre: 1. No se ha restaurado ningún dato.',{exact:true}).waitFor();
+   await certPage.getByText('Certificaciones por fecha: 1. No se ha restaurado ningún dato.',{exact:true}).waitFor();
    const workDownload=certPage.waitForEvent('download');
    await certPage.getByRole('button',{name:'Descargar datos de esta obra',exact:true}).click();
    const workFile=await workDownload;
