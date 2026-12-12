@@ -13,8 +13,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const certPage=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
   const errors=[];certPage.on('pageerror',e=>errors.push(e.message));
   try{
-   await certPage.addInitScript(()=>{window.TC_CERTIFICATION_DRAFT=true});
    await certPage.goto('http://127.0.0.1:'+port);
+   assert.equal(await certPage.evaluate(()=>window.TC_CERTIFICATION_DRAFT),true,'The release bundle must activate certification without test injection');
    await certPage.waitForFunction(()=>window.qaState&&qaState().plans>0);
    const fixture=await certPage.evaluate(()=>({work:NATIVE_WORKS.find(row=>!row.archived_at).id,owner:session.user.id}));
    const oldCut='2026-11-24',newCut='2026-12-01',rows=[],lookups=[],writes=[];

@@ -4069,7 +4069,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   try{
    await backupPage.getByRole('button',{name:'Ajustes',exact:true}).click();
    await backupPage.evaluate(()=>{
-    // This isolated harness sets only its previous test-session storage key.
+    // This fixture checks the legacy V4 client. V5 has a separate browser suite.
+    window.TC_CERTIFICATION_DRAFT=false;
     localStorage.setItem(TCAuth.storageKey,JSON.stringify(session));
     Object.defineProperty(navigator,'canShare',{configurable:true,value:({files})=>files.length===1&&files[0].type==='application/json'});
     Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.qaSharedBackup={name:files[0].name,content:await files[0].text()}}});
