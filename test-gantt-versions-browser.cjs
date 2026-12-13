@@ -2771,7 +2771,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await progressCard.waitFor();
    assert.deepEqual(await progressCard.locator('[data-series]').evaluateAll(nodes=>nodes.map(el=>el.dataset.series)),expected);
    assert.equal(await progressCard.locator('svg.ec-chart').count(),expected.length?1:0);
-   assert.equal(await progressCard.getByText('Sin planificación aprobada',{exact:true}).count(),['empty','single','real','zero-neutral'].includes(kind)?1:0);
+   assert.equal(await progressCard.getByText('Sin referencia de planificación aprobada',{exact:true}).count(),['empty','single','real','zero-neutral'].includes(kind)?1:0);
    assert.equal(await progressCard.getByText('Sin mediciones',{exact:true}).count(),['empty','planned'].includes(kind)?1:0);
    if(kind.startsWith('zero-neutral')){
     await progressCard.locator('dt').getByText('Real medido',{exact:true}).waitFor();
