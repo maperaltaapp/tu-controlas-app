@@ -5016,6 +5016,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    console.log('PASS cost worksheet refreshes registered expenses after a concurrent invoice without losing the forecast draft or committing early');
   }finally{await invoicePage.close()}
 
+  await page.evaluate(work=>openPlanning(work),daily.work);
+  await page.waitForSelector('#gvProgressSwitch');
+  await page.click('#gvProgressSwitch');
+  const resourcePanel=page.locator('[data-resource-panel]');
+  await resourcePanel.waitFor();
+  await resourcePanel.locator('summary').click();
+  await page.getByRole('heading',{name:'Acumulado de recursos',exact:true}).waitFor();
+  await page.locator('.rc-day[data-day="'+daily.date+'"]').waitFor();
+  await page.locator('.rc-day[data-day="'+daily.date+'"]').click();
+  await page.locator('.rc-detail').getByText('Bomba estacionaria QA',{exact:false}).waitFor();
+  const resourceCalendarDefault=await page.evaluate(()=>({filter:document.querySelector('[data-activity]').value,resource:document.querySelector('[data-resource]').selectedOptions[0]?.textContent,total:document.querySelector('.rc-totals strong')?.textContent,svg:!!document.querySelector('[data-resource-chart] svg')}));
+  assert.equal(resourceCalendarDefault.filter,'','Resource calendar defaults to all activities');
+  assert.match(resourceCalendarDefault.resource,/Bomba estacionaria QA/);
+  assert.match(resourceCalendarDefault.total,/2,5/);
+  assert(resourceCalendarDefault.svg,'Cumulative chart is visible');
+  await page.selectOption('[data-activity]',daily.activity);
+  await page.evaluate(()=>gRender());
+  await page.locator('[data-resource-panel][open]').waitFor();
+  assert.equal(await page.locator('[data-activity]').inputValue(),daily.activity,'Activity filter and expanded panel survive a progress refresh');
+  await page.locator('[data-resource-panel] summary').click();
+  await page.locator('[data-resource-panel]:not([open])').waitFor();
+  await page.evaluate(()=>gRender());
+  await page.locator('[data-resource-panel]:not([open])').waitFor();
+  console.log('PASS Avances y Subcontratas resource calendar: actual daily quantities, cumulative chart, activity filter and open/closed state.');
+
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
  }finally{if(browser)await browser.close();server.kill()}
 })().catch(error=>{console.error(error);process.exit(1)});
