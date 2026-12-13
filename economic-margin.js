@@ -245,8 +245,8 @@ function evm(plan,entries,date,approved,actualOverride=undefined){
  if(!now.length||lines.length!==now.length||original.length!==now.length)return empty;
  const byId=new Map(lines.map(i=>[i?.activity_id,explicitAmount(i?.amount)])),baseId=new Map(original.map(r=>[r.id,r]));
  if(byId.size!==now.length||now.some(p=>!byId.has(p.id)||!valid(byId.get(p.id))||!baseId.has(p.id)))return empty;
- const bac=now.reduce((n,p)=>n+byId.get(p.id),0);
- if(!positive(bac)||explicitAmount(approved.total_cost)===null||Math.abs(bac-explicitAmount(approved.total_cost))>.01)return empty;
+ const bacCents=now.reduce((n,p)=>n+Math.round(byId.get(p.id)*100),0),bac=bacCents/100;
+ if(!positive(bac)||explicitAmount(approved.total_cost)===null||bacCents!==Math.round(explicitAmount(approved.total_cost)*100))return empty;
  let ac=null;
  if(actualOverride!==undefined)ac=valid(actualOverride)?actualOverride:null;
  else{

@@ -358,3 +358,8 @@ console.log('PASS: economic PV and SPI use the effective work calendar including
  assert.equal(unavailable.ev,500);assert.equal(unavailable.ac,400);
  assert.equal(M.evm(plan,ledger,cut,{...baseline,as_of:'2026-12-01'}).validBaseline,false,'Do not use a later cost reference at an earlier cutoff');
 }
+for(const total_cost of [2999.99,3000.01]){
+ assert.equal(M.evm(p,costs,'2026-11-05',{...approved,total_cost}).validBaseline,false,'A one-cent discrepancy invalidates the breakdown');
+}
+assert.equal(M.evm(p,costs,'2026-11-05',{...approved,total_cost:100.01,activity_costs:[{activity_id:'a',amount:40},{activity_id:'b',amount:60}]}).validBaseline,false);
+assert.equal(M.evm(p,costs,'2026-11-05',{...approved,total_cost:1.01,activity_costs:[{activity_id:'a',amount:.1},{activity_id:'b',amount:.91}]}).bac,1.01);
