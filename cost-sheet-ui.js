@@ -63,7 +63,13 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
    };
    find('[data-sheet-mode]').onchange=event=>{dirty();state.input.actual_mode=event.target.value;state.input.manual_actual=null;syncActual();recalculate()};
    find('[data-sheet-actual]').oninput=event=>{dirty();state.input.manual_actual=event.target.value.trim().replace(',','.');recalculate()};
-   find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){
+   find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,readScope:async()=>{
+    const cut=state.date;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(cut))throw Error('Revisa la fecha de corte.');
+    const reports=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(workId)+'&report_date=lte.'+encodeURIComponent(cut),'id,work_id,user_id,report_date,activities');
+    if(!live()||state.date!==cut||reports.some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('Vuelve a cargar los partes de la obra.');
+    return {date:cut,reports,assignments};
+   },allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){
     const previous=new Map(state.input.rows.map(row=>[row.id,row.initial]));
     for(const row of input.rows)if(String(previous.get(row.id)??'')!==String(row.initial??''))initialSeed.delete(row.id);
     state.input=input;dirty();render();
@@ -209,7 +215,85 @@ function contractDialog(balances,input,{live,apply}){
   }catch(error){dialog.querySelector('[data-contract-error]').textContent=error.message}
  };
 }
-function importDialog(input,{live,allowNew,apply}){
+function reconcileImport(rows,header,formulas,scope){
+ const lib=root.TCEconomicImport, costs=root.TCExecutionCosts,fields={
+  company:['empresa','proveedor','contratista'],resource:['recurso','concepto','servicio'],activity:['partida','actividad','descripcion'],
+  day:['fecha','dia'],start:['desde','fecha inicio'],end:['hasta','fecha fin'],unit:['unidad','ud'],quantity:['cantidad'],price:['tarifa','precio unitario'],
+  actual:['real','coste real','real acumulado','importe real','gasto real'],pending:['pendiente estimado','pendiente'],updated:['plan actualizado','previsto actualizado','prevision actualizada'],
+  type:['tipo','tipo de gasto'],ref:['referencia','referencia factura','numero factura']
+ };
+ if(header<0||!rows[header])throw Error('Selecciona una fila de encabezados.');
+ const headers=rows[header].map(lib.key),cols={};
+ for(const [key,names] of Object.entries(fields)){
+  const matches=headers.flatMap((name,i)=>names.includes(name)?[i]:[]);
+  if(matches.length>1)throw Error('Encabezados ambiguos en '+names[0]+'.');
+  if(matches.length)cols[key]=matches[0];
+ }
+ if(cols.actual===undefined)throw Error('Identifica el importe con el encabezado «Coste real».');
+ const civil=value=>{
+  const normalized=value.replace(/^(\d\d)\/(\d\d)\/(\d{4})$/,'$3-$2-$1');
+  return /^\d{4}-\d\d-\d\d$/.test(normalized)&&Number.isFinite(Date.parse(normalized))&&new Date(normalized).toISOString().slice(0,10)===normalized?normalized:'';
+ };
+ const lines=[],seen=new Map(),index=new Map();
+ const keyFor=(company,resource,activity,unit)=>JSON.stringify([company,resource,activity,unit].map(lib.key));
+ for(const report of scope.reports){
+  if(typeof report.report_date!=='string'||!civil(report.report_date)||report.report_date>scope.date)continue;
+  for(const g of costs.groups(report)){
+   const k=keyFor(g.company,g.concept,g.name,g.unit);
+   if(!index.has(k))index.set(k,[]);
+   index.get(k).push({g,report});
+  }
+ }
+ for(let i=header+1;i<rows.length;i++){
+  const get=k=>String(rows[i][cols[k]]??'').trim();
+  if(!get('actual')&&!formulas[i]?.[cols.actual])continue;
+  const name=get('activity'),company=get('company'),resource=get('resource'),unit=get('unit');
+  if(lib.summaryRow(name)==='summary')continue;
+  const line={label:'Fila '+(i+1)+' · '+[company,resource,name,get('type'),get('ref')].filter(Boolean).join(' · '),info:[]};
+  lines.push(line);
+  if(lines.length>200)throw Error('Divide la conciliación en grupos de hasta 200 filas.');
+  if(Object.values(cols).some(col=>formulas[i]?.[col])){line.info.push('Comprueba las fórmulas en origen.');continue}
+  const actual=lib.number(get('actual')),pending=lib.number(get('pending')),updated=lib.number(get('updated'));
+  const start=civil(get('start')||get('day')),end=civil(get('end')||get('day'));
+  const signature=JSON.stringify(Object.keys(fields).map(get));
+  if(seen.has(signature)){
+   const warning='Posible duplicado en el archivo.';
+   seen.get(signature).info.push(warning);line.info.push(warning);continue;
+  }
+  seen.set(signature,line);
+  if(actual===null||/abono|anticipo|retencion|parcial|extra|pendiente/.test(lib.key(get('type')))){
+   line.info.push('Revisar por separado · '+get('actual'));continue;
+  }
+  line.info.push('Real '+euro(actual));
+  if(pending!==null&&updated!==null){
+   const diff=Math.round(actual*100)+Math.round(pending*100)-Math.round(updated*100);
+   line.info.push(diff?'Real + pendiente menos previsto: '+euro(diff/100):'Real + pendiente coincide con el previsto');
+  }
+  if(!start||!end||start>end||end>scope.date||![company,resource,name,unit].every(v=>lib.key(v))){
+   line.info.push('Revisa empresa, recurso, actividad, unidad y fechas al corte.');continue;
+  }
+  line.info.push(start===end?start:start+' a '+end);
+  const hits=(index.get(keyFor(company,resource,name,unit))||[]).filter(({report})=>report.report_date>=start&&report.report_date<=end);
+  if(!hits.length){line.info.push('Sin parte coincidente');continue}
+  if(new Set(hits.map(({g})=>JSON.stringify(g.key))).size!==1||hits.some(({g})=>g.quantity===null)){
+   line.info.push('Coincidencia ambigua o cantidad incompleta');continue;
+  }
+  const qty=hits.reduce((sum,{g})=>sum+Math.round(g.quantity*1000),0)/1000;
+  const raw=get('quantity').replace(',','.'),price=lib.number(get('price'));
+  line.info.push('Partes: '+qty.toLocaleString('es-ES')+' '+unit);
+  if(/^\d+(?:\.\d{1,3})?$/.test(raw))line.info.push('Diferencia de cantidad: '+(Number(raw)-qty).toLocaleString('es-ES')+' '+unit);
+  const options=hits.map(({g,report})=>costs.preview(report,g,scope.assignments.filter(a=>
+   (!a.entry_date||a.entry_date.slice(0,10)<=report.report_date)&&(!a.planned_end||a.planned_end.slice(0,10)>=report.report_date))));
+  if(options.some(list=>list.length!==1||list[0].term?.mode!=='unit'||!Number.isFinite(list[0].total))){
+   line.info.push('Revisar contrato, unidad o tarifa');continue;
+  }
+  const rates=new Set(options.map(([o])=>o.term.price)),total=options.reduce((sum,[o])=>sum+Math.round(o.total*100),0);
+  if(rates.size===1&&price!==null)line.info.push('Diferencia de tarifa: '+euro(price-[...rates][0]));
+  line.info.push('Según contrato: '+euro(total/100),'Diferencia de importe: '+euro((Math.round(actual*100)-total)/100));
+ }
+ return lines;
+}
+function importDialog(input,{live,allowNew,apply,readScope}){
  const library=root.TCEconomicImport;
  const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><button type="button" class="light" data-import-template>Descargar plantilla CSV</button><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
  const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
@@ -242,8 +326,27 @@ function importDialog(input,{live,allowNew,apply}){
   if(!table||table.error){status.textContent=table?.error||'Elige una hoja disponible.';return;}
   header=source.findIndex((row,i)=>i<12&&row.some(cell=>/(partida|descripcion|actividad|concepto)/.test(library.key(cell))));
   fields.innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label><div data-import-columns></div>';
+  if(readScope){
+   const section=document.createElement('section');section.className='ec-reconcile';
+   section.innerHTML='<button type="button" class="light" data-compare-parts>Comparar costes reales con Partes</button><div role="status" data-compare-results></div>';
+   fields.appendChild(section);
+   const trigger=section.querySelector('button'),output=section.querySelector('div');
+   trigger.onclick=async()=>{
+    if(!active()||trigger.disabled)return;
+    const current=source,at=header;trigger.disabled=true;output.textContent='Consultando partes…';
+    try{
+     const scope=await readScope();
+     if(!active()||!section.isConnected||source!==current||header!==at)return;
+     const lines=reconcileImport(source,header,formulaRows,scope);
+     output.innerHTML='<p>Corte '+esc(scope.date)+' · Solo consulta. Diferencias del archivo respecto a Partes y contratos. No se registran gastos.</p>'+
+      (lines.length?lines.map(line=>'<details><summary>'+esc(line.label)+'</summary>'+line.info.map(v=>'<div>'+esc(v)+'</div>').join('')+'</details>').join(''):'Sin costes reales para comparar.');
+    }catch(error){if(active()&&section.isConnected&&header===at)output.textContent=error.message}
+    finally{trigger.disabled=false}
+   };
+  }
   const headerInput=find('[data-import-header]');
   headerInput.onchange=()=>{
+   const comparison=find('[data-compare-results]');if(comparison)comparison.textContent='';
    header=String(headerInput.value).trim()===''?NaN:Number(headerInput.value)-1;
    renderMapping();
   };
@@ -269,6 +372,9 @@ function importDialog(input,{live,allowNew,apply}){
    return null;
   };
   const roles=cells.map(role),keys=['name','code',...model.columns];
+  if(cells.some(cell=>/^(partida|actividad)$/.test(library.key(cell)))){
+   cells.forEach((cell,i)=>{if(library.key(cell)==='concepto')roles[i]=null});
+  }
   mapping=Object.fromEntries(keys.map(key=>{
    const first=roles.indexOf(key);
    return [key,first===roles.lastIndexOf(key)?first:-1];
@@ -280,6 +386,7 @@ function importDialog(input,{live,allowNew,apply}){
  function buildPreview(){
   if(!active())return;button.disabled=true;preview.innerHTML='';formulaNotice.innerHTML='';candidates=[];
   const assigned=model.columns.filter(k=>mapping[k]>=0),indexes=['name',...(mapping.code>=0?['code']:[]),...assigned].map(k=>mapping[k]);
+  if(readScope&&!assigned.length&&source[header]?.some(cell=>/^(coste real|real|importe real|real acumulado|gasto real)$/.test(library.key(cell)))){status.textContent='Usa Comparar costes reales con Partes para revisar este archivo.';return}
   if(mapping.name<0||!assigned.length){status.textContent='Elige la columna de partida y al menos una columna de costes.';return}
   if(new Set(indexes).size!==indexes.length){status.textContent='Una columna del archivo no puede representar dos datos diferentes.';return}
   if(!Number.isInteger(header)||header< -1||header>=source.length){status.textContent='Revisa la fila de encabezados.';return}
@@ -326,7 +433,7 @@ function importDialog(input,{live,allowNew,apply}){
    row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&!row.review&&sourceNames.get(row.key)===1?'__new__':'';
   }
   const optionsForRows=input.rows.map((row,index)=>({id:row.id,label:row.name+(names.get(library.key(row.name))===null?' · fila '+(index+1):'')}));
-  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+(r.code?'<small> · '+esc(r.code)+'</small>':'')+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+(mapping[k]<0?'—':'<input aria-label="'+esc(labels[k]+' · '+r.name)+'" data-import-edit="'+i+'" data-column="'+k+'" inputmode="decimal" value="'+esc(String(r.values[k]??'').replace('.',','))+'">')+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+(r.code?'<small> · '+esc(r.code)+'</small>':'')+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td data-caption="'+esc(labels[k])+'">' +(mapping[k]<0?'—':'<input aria-label="'+esc(labels[k]+' · '+r.name)+'" data-import-edit="'+i+'" data-column="'+k+'" inputmode="decimal" value="'+esc(String(r.values[k]??'').replace('.',','))+'">')+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   preview.querySelectorAll('[data-import-edit]').forEach(field=>field.oninput=()=>{
    const candidate=candidates[+field.dataset.importEdit],key=field.dataset.column;
    const value=field.value.trim(),amount=value?library.number(value):null;
@@ -366,5 +473,5 @@ function importDialog(input,{live,allowNew,apply}){
  }
  button.onclick=()=>{if(!active()||button.disabled||needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)return;try{const draft=result();apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
 }
-root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog};
+root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog,reconcileImport};
 })(window);

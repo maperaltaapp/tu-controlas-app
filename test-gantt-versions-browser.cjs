@@ -3023,9 +3023,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const rows=['custom:uno','custom:dos'].map(id=>({id,activity_id:null,name:'Hormigón de prueba',offer:null,initial:null,updated:null}));
    TCCostSheetUI.importDialog({...seed,rows},{live:()=>true,allowNew:true,apply:result=>{window.qaMappedCost=result;}});
   });
+  const templateDownload=page.waitForEvent('download',{timeout:8000});
+  await page.locator('[data-import-template]').click();
+  const downloadedTemplate=await templateDownload;
+  assert.equal(downloadedTemplate.suggestedFilename(),'Costes-directos.csv');
+  const templateContent=require('node:fs').readFileSync(await downloadedTemplate.path(),'utf8');
+  assert(templateContent.includes('custom:uno')&&templateContent.includes('custom:dos'));
   const homonymCsv='Partida;Plan inicial\nHormigon de prueba;100\nMontaje añadido;200\nMontaje añadido;300\n';
   await page.locator('[data-sheet-file]').setInputFiles({name:'homonimos-qa.csv',mimeType:'text/csv',buffer:Buffer.from(homonymCsv)});
   await page.locator('[data-import-target="2"]').waitFor();
+  const previousImportViewport=page.viewportSize();
+  for(const width of [320,360,390]){
+   await page.setViewportSize({width,height:720});
+   assert(await page.locator('[data-import-edit="0"][data-column="initial"]').evaluate(el=>{
+    const rect=el.getBoundingClientRect();return rect.width>60&&rect.left>=0&&rect.right<=innerWidth+1;
+   }),'Import value must remain visible at '+width);
+  }
+  await page.setViewportSize(previousImportViewport);
   assert(await page.locator('[data-import-apply]').isDisabled(),'Repeated source or destination names require a choice');
   assert.equal(await page.locator('[data-import-target="0"]').inputValue(),'');
   assert.match(await page.locator('[data-import-target="0"] option[value="custom:dos"]').innerText(),/fila 2/);

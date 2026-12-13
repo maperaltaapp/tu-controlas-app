@@ -18,3 +18,19 @@
 .ec-contract-draft dd{margin:2px 0 0;font-weight:650;overflow-wrap:anywhere}
 
 .ec-sheet-cutoff-warning{margin:8px 0;padding:10px 12px;border-inline-start:3px solid #a95009;background:#fff2dc;color:#663400;font-size:13px;line-height:1.45}
+.ec-reconcile{margin:12px 0;overflow-wrap:anywhere;font-size:14px}
+.ec-reconcile details{border-top:1px solid #d5dfe8;padding:9px 0;font-variant-numeric:tabular-nums}
+.ec-reconcile summary{color:#143651;font-weight:600;cursor:pointer}
+.ec-reconcile details>div{padding:4px 0}
+[data-import-columns]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:8px}
+[data-import-columns] label,[data-import-columns] select,[data-import-preview] input{min-width:0;width:100%;box-sizing:border-box}
+[data-import-preview] input[aria-invalid=true]{outline:2px solid #b33821}
+@media(max-width:540px){
+ [data-import-preview] .ec-sheet-table{min-width:0;width:100%}
+ [data-import-preview] .ec-sheet-table :is(tbody,tr,th,td){display:block;width:100%;box-sizing:border-box;position:static;overflow-wrap:anywhere;text-align:left}
+ [data-import-preview] .ec-sheet-table thead{display:none}
+ [data-import-preview] .ec-sheet-table td{display:grid;grid-template-columns:42% minmax(0,1fr);align-items:center;padding:5px}
+ [data-import-preview] .ec-sheet-table td:before{content:attr(data-caption);color:#354e68}
+ [data-import-preview] .ec-sheet-table td small{grid-column:2}
+ [data-import-preview] .ec-sheet-table input{font-size:16px;text-align:right}
+}

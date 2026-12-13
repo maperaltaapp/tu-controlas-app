@@ -114,6 +114,21 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  }
  commitEdit.onclick();assert.deepEqual(Array.from(corrected.rows,r=>r.initial),[200,22.14]);
  assert.equal(input.rows[1].initial,null);assert.equal(calls.length,callsBefore);
+ {
+  const headers=['Actividad','Empresa','Recurso','Fecha','Unidad','Cantidad','Tarifa','Coste real','Pendiente','Plan actualizado','Tipo'];
+  const row=['Montaje','Grúas','Bomba','24/11/2026','h','3','12','36','4','40',''];
+  const activity={activity_id:'a',activity_name:'Montaje',contractor_id:'c',contractor_name:'Grúas',concept_id:'r',concept_name:'Bomba',concept_unit:'h',actual_quantity:2};
+  const report={work_id:work,user_id:A,report_date:'2026-11-24',activities:[activity]};
+  const assignment={work_id:work,contractor_id:'c',concept_id:'r',economic_terms:[{mode:'unit',unit:'h',valid_from:'2026-11-01',price:10}]};
+  const compare=(rows,reports=[report])=>ctx.TCCostSheetUI.reconcileImport([headers,...rows],0,[],{date:'2026-11-24',reports,assignments:[assignment]});
+  const details=compare([row])[0].info.join(' ');
+  assert.match(details,/coincide con el previsto/);assert.match(details,/cantidad: 1 h/);assert.match(details,/tarifa: 2 €/);assert.match(details,/importe: 16 €/);
+  assert.match(compare([row,row])[1].info.join(' '),/duplicado/);
+  assert.match(compare([[...row.slice(0,-1),'Abono']])[0].info.join(' '),/por separado/);
+  assert.match(compare([row],[{...report,report_date:'2026-11-25'}])[0].info.join(' '),/Sin parte/);
+  assert.match(compare([row],[report,{...report,activities:[{...activity,contractor_id:'other'}]}])[0].info.join(' '),/ambigua/);
+  assert.equal(calls.length,callsBefore);
+ }
  let reordered;
  ctx.TCCostSheetUI.importDialog(base,{live:()=>true,allowNew:true,apply:result=>reordered=result});
  const alternate=document.getElementById('taskDialog'),alternateFile=alternate.querySelector('[data-sheet-file]');
