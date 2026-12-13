@@ -14,6 +14,11 @@ const marginForCurve=require('./economic-margin.js');
  assert(card.includes('excluidas del coste real acumulado'));
  assert.deepEqual([...costs.actualTimeline(ledger,'2026-11-19')],[],'Part estimates render separately and do not enter actual cost before the invoice');
  assert.deepEqual([...costs.actualTimeline(ledger,'2026-11-21')],[['2026-11-20',170]],'Only the posted invoice enters actual cost');
+ const activity={activity_id:'a',contractor_id:'co',concept_id:'c',contractor_name:'Grúas & Co',concept_unit:'h',actual_quantity:3};
+ const key=costs.key(activity),report={id:'r',activities:[activity],report_date:'2026-11-12',jornal_estimates:[{activity_key:key,basis:'tarifario de empresa',unit:'h',quantity:3,price:100,amount:300}]};
+ assert.match(E.partsEstimateCard([],report.report_date,[report]),/Grúas &amp; Co.*300,00/);
+ const confirmed={...ledger[0],entry_date:report.report_date,valuation:{input:{void:false,covered:false,activity_key:key,report_id:'r'},snapshot:{company:'Grúas & Co'}}};
+ assert.deepEqual([...costs.estimatedPartsTimeline([confirmed],report.report_date,[report]).get('Grúas & Co')],[[report.report_date,120.38]]);
  delete globalThis.TCExecutionCosts;
  console.log('PASS Part estimates remain in a separate company chart; actual cost contains only the posted invoice.');
 }

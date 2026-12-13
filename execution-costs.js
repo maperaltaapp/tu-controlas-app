@@ -61,7 +61,7 @@ function actualTimeline(rows,cut){
  }
  return new Map([...cents].sort(([a],[b])=>a.localeCompare(b)).map(([date,n])=>[date,n/100]));
 }
-function estimatedPartsTimeline(rows,cut){
+function estimatedPartsTimeline(rows,cut,reports=[]){
  const centsByCompany=new Map();
  if(!validPostingDay(cut))return centsByCompany;
  const add=(company,date,delta)=>{
@@ -69,6 +69,17 @@ function estimatedPartsTimeline(rows,cut){
   if(!centsByCompany.has(company))centsByCompany.set(company,new Map());
   const series=centsByCompany.get(company);series.set(date,(series.get(date)??0)+delta);
  };
+ // A confirmed valuation takes precedence over the suggestion for that report and resource.
+ const identity=input=>JSON.stringify([input.report_id,input.activity_key]);
+ const valued=new Set(rows.filter(r=>r.kind==='accrual'&&r.entry_date<=cut&&r.valuation?.input).map(r=>identity(r.valuation.input)));
+ for(const report of reports){
+  if(!validPostingDay(report.report_date)||report.report_date>cut)continue;
+  for(const group of groups(report)){
+   if(valued.has(identity({report_id:report.id,activity_key:group.key})))continue;
+   const estimate=savedJornalEstimate(report,group);
+   if(Number.isFinite(estimate?.amount))add(group.company,report.report_date,Math.round(estimate.amount*100));
+  }
+ }
  for(const {row,stop} of scheduledAccruals(rows,cut)){
   if(stop&&stop<=row.entry_date)continue;
   const amountCents=row.amount!==null&&row.amount!==undefined&&String(row.amount).trim()!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0?Math.round(Number(row.amount)*100):null;

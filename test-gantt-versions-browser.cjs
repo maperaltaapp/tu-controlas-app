@@ -2643,6 +2643,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await page.locator('#ecForecast>summary').click();
     const actual=page.locator('#ecForecast dt').filter({hasText:'Coste real acumulado'}).locator('..').locator('dd');
     await actual.filter({hasText:value}).waitFor();
+    for(const selector of ['.ec-progress-cut-date time','.ec-cost-cut-date time','.ec-cutoff time'])assert.equal(await page.locator(selector).getAttribute('datetime'),date);
     assert.deepEqual(await page.evaluate(()=>window.tcCapturedAccrualTimeline),events);
     assert.equal(await page.locator('.ec-cost path[data-series="recorded"]').count()>0,events.length>0);
     const parts=page.locator('.ec-parts-estimates');
@@ -2654,7 +2655,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    }
    await page.evaluate(()=>{window.tcRestoreAccrualTimeline();delete window.tcCapturedAccrualTimeline;});
    await page.unroute(ledgerRoute);await page.unroute(sheetRoute);await page.evaluate(id=>tcOpenEconomy(id),manualWork);
-   console.log('PASS BETA-F10 cut in browser: no false zero, 120.38, 170, 300, 325 and exact +130 at invoice date.');
+   console.log('PASS BETA-F10 cut in browser: only posted expenses, 170 separately estimated, 300 and 325 actual.');
   }
 
 
@@ -3354,7 +3355,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const metric=label=>page.locator('.brief-values .ec-metric').filter({hasText:label}).locator('strong');
    assert.equal(await metric('Plazo · SPI').innerText(),'0,5','Historical close uses the planning reference approved by the cutoff');
    assert.equal(await metric('Coste · CPI').innerText(),'1,25','Later reference and measurements do not recalculate closed CPI');
-   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','Physical progress still shows today');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'50%','Physical progress uses the worksheet date');
    await page.locator('#ecIndicators>summary').click();
    const approvedCost=page.locator('#ecIndicators .ec-metric').filter({hasText:'Coste planificado de referencia (BAC)'}).locator('strong');
    await approvedCost.waitFor();
@@ -3421,7 +3422,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const costPanel=page.locator('.ec-cost');
    assert.equal(await costPanel.locator('[data-cost-end="planned"]').count(),0,'The closing chart must not use a V0 approved after the cutoff');
    assert.equal(await costPanel.locator('[data-cost-key="planned"] dd').innerText(),'Sin datos');
-   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','A historical financial cutoff does not hide current measured progress');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'50%','Later progress stays outside the cut even without V0');
 
 
   }finally{
