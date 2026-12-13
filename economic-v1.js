@@ -230,12 +230,14 @@ function example(){
  return {work:{id:DEMO,name:'Prueba',execution_state:'execution'},plan:{phases,baseline,baseline_at:'2026-11-01T00:00:00Z'},entries,date:'2026-11-24',demo:true};
 }
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const euro=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(n);
+const currency=digits=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:digits,maximumFractionDigits:digits});
+const wholeEuros=currency(0),withCents=currency(2);
+const euro=n=>!Number.isFinite(n)?'Sin datos':(Math.round(Math.abs(n)*100)%100?withCents:wholeEuros).format(n);
 const percent=n=>!Number.isFinite(n)?'Sin datos':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(n)+' %';
 const decimal=n=>!Number.isFinite(n)?'No calculable':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n);
 // Approximate the complete historical series, not each daily rise or pause.
 // This shape is for display only: the source points and every numeric indicator stay exact.
-function approximateSeries(points,kind){
+function approximateSeries(points,kind,cut){
  const values=points.filter(p=>Number.isFinite(p[kind])).map(p=>[day(p.date),p[kind]]);
  if(values.length<3)return values;
  let start=0,end=values.length-1;
@@ -244,6 +246,14 @@ function approximateSeries(points,kind){
   while(start+1<end&&values[start][1]===values[start+1][1])start++;
   while(end-1>start&&values[end][1]===values[end-1][1])end--;
  }
+ // Keep both sides smooth while passing through the same day and value as the worksheet.
+ const cutDay=cut?day(cut):null,anchor=values.findIndex(([date])=>date===cutDay);
+ if(anchor>start&&anchor<end){
+  return fitSegment(values,start,anchor).concat(fitSegment(values,anchor,end).slice(1));
+ }
+ return fitSegment(values,start,end);
+}
+function fitSegment(values,start,end){
  const left=values[start][0],right=values[end][0];
  if(right<=left)return values.slice(start,end+1);
  // Sample in calendar time, then fit a bounded Bernstein curve. For cumulative
@@ -257,6 +267,7 @@ function approximateSeries(points,kind){
   control.push(u+(v-u)*(t-a)/(b-a));
  }
  return Array.from({length:25},(_,i)=>{
+  if(i===0||i===24)return values[i===0?start:end];
   const t=i/24,blend=control.slice();
   for(let n=degree;n>0;n--)for(let j=0;j<n;j++)blend[j]+=(blend[j+1]-blend[j])*t;
   return [left+(right-left)*t,blend[0]];
@@ -408,7 +419,7 @@ function graph(data,amountScale=null){
  const lo=day(points[0].date),hi=day(points.at(-1).date);
  const xDay=n=>Number(((n-lo)/Math.max(1,hi-lo)*100).toFixed(3)),x=date=>xDay(day(date)),y=value=>Number((100-value).toFixed(3));
  const path=(kind,source=points,fit=false)=>{
-  const values=fit?approximateSeries(source,kind):source.filter(p=>Number.isFinite(p[kind])).map(p=>[day(p.date),p[kind]]);
+  const values=fit?approximateSeries(source,kind,data.cut):source.filter(p=>Number.isFinite(p[kind])).map(p=>[day(p.date),p[kind]]);
   const pts=values.map(([n,v])=>[xDay(n),y(v)]);
   if(!pts.length)return '';
   const slopes=pts.slice(1).map(([u,v],i)=>(v-pts[i][1])/(u-pts[i][0]));
