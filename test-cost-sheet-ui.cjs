@@ -99,6 +99,21 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  homonyms.querySelector('[data-import-apply]').onclick();
  assert.deepEqual(Array.from(homonymDraft.rows,row=>[row.offer,row.initial]),[[20,null],[21,100],[null,200],[null,300]]);
  assert.equal(calls.length,callsBefore,'Resolving repetitions changes only the draft.');
+ let corrected;
+ ctx.TCCostSheetUI.importDialog(input,{live:()=>true,allowNew:true,apply:result=>corrected=result});
+ const editor=document.getElementById('taskDialog'),fileEdit=editor.querySelector('[data-sheet-file]');
+ ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows:[['ID partida','Partida','Plan inicial'],['custom:two','Hormigón','100'],['unknown','Hormigón','200']]}];
+ Object.defineProperty(fileEdit,'files',{value:[{name:'plantilla.csv',size:200}]});
+ await fileEdit.onchange({target:fileEdit});
+ const selectEdit=[...editor.querySelectorAll('[data-import-target]')],commitEdit=editor.querySelector('[data-import-apply]');
+ assert.deepEqual(selectEdit.map(x=>x.value),['custom:two','']);assert(commitEdit.disabled);
+ selectEdit[1].value='custom:one';selectEdit[1].onchange();
+ const fieldEdit=editor.querySelector('[data-import-edit="0"][data-column="initial"]');
+ for(const [amount,disabled] of [['incorrecto',true],['',true],['0',false],['22,14',false]]){
+  fieldEdit.value=amount;fieldEdit.oninput();assert.equal(commitEdit.disabled,disabled);
+ }
+ commitEdit.onclick();assert.deepEqual(Array.from(corrected.rows,r=>r.initial),[200,22.14]);
+ assert.equal(input.rows[1].initial,null);assert.equal(calls.length,callsBefore);
  let reordered;
  ctx.TCCostSheetUI.importDialog(base,{live:()=>true,allowNew:true,apply:result=>reordered=result});
  const alternate=document.getElementById('taskDialog'),alternateFile=alternate.querySelector('[data-sheet-file]');
