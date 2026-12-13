@@ -1121,6 +1121,34 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),activityPlan);
   await page.click('#gvProgressSwitch');
   assert.equal(await page.locator('.g-grid-row [data-gv-resources]').count(),0);
+  // An assignment saved in another session can be absent from an old local cache.
+  await page.evaluate(({work,activity,company})=>{
+   WORK_CONTRACTORS=WORK_CONTRACTORS.filter(row=>!(row.work_id===work&&row.activity_id===activity&&row.contractor_id===company));
+  },{work:linkedResource.work_id,activity:selectedActivity,company:anotherCompany.id});
+  let releaseAssignmentRead,assignmentReads=0;
+  const assignmentGate=new Promise(resolve=>{releaseAssignmentRead=resolve});
+  const assignmentRead=async route=>{
+   if(++assignmentReads===1)return route.fulfill({status:503,json:{message:'Sin conexión QA'}});
+   await assignmentGate;return route.fallback();
+  };
+  await page.route(activeResourceReads,assignmentRead);
+  try{
+   await page.click('#gvProgressSwitch');
+   const retry=page.getByRole('button',{name:'Reintentar asignaciones',exact:true});
+   await retry.waitFor({timeout:3000});
+   assert(!(await companyCell.innerText()).includes(anotherCompany.name));
+   await retry.click();
+   await page.locator('[data-gv-activate="'+selectedActivity+'"]').click();
+   const slider=page.locator('[data-gv-progress="'+selectedActivity+'"]');
+   await slider.evaluate(el=>el.dataset.qaOriginal='yes');
+   releaseAssignmentRead();
+   await page.waitForFunction(({id,name})=>document.querySelector('[data-gv-resources="'+id+'"]')?.textContent.includes(name),{id:selectedActivity,name:anotherCompany.name});
+   assert.equal(await slider.getAttribute('data-qa-original'),'yes','Updating companies must not recreate the active range input');
+   assert.equal(assignmentReads,2);
+   await slider.press('Escape');
+   await page.click('#gvProgressSwitch');
+  }finally{releaseAssignmentRead();await page.unroute(activeResourceReads,assignmentRead)}
+  console.log('PASS Avances y Subcontratas: refresh linked companies after a failed read without replacing the open progress slider.');
 
   // Directory rename propagates once; views must keep the new name and revision
   // without waiting for a full reload or editing the assignment again.
