@@ -99,6 +99,43 @@ function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['upda
  homonyms.querySelector('[data-import-apply]').onclick();
  assert.deepEqual(Array.from(homonymDraft.rows,row=>[row.offer,row.initial]),[[20,null],[21,100],[null,200],[null,300]]);
  assert.equal(calls.length,callsBefore,'Resolving repetitions changes only the draft.');
+ {
+  let splitDraft;
+  ctx.TCCostSheetUI.importDialog(input,{live:()=>true,allowNew:true,apply:r=>splitDraft=r});
+  const get=selector=>document.getElementById('taskDialog').querySelector(selector);
+  const file=get('[data-sheet-file]');
+  const rows=[['ID partida','Partida','Plan inicial','Oferta','Plan actualizado'],['custom:one','Lote','100,01','40','0']];
+  ctx.TCEconomicImport.readTables=async()=>[{label:'Costes',rows}];
+  Object.defineProperty(file,'files',{value:[{name:'reparto.csv',size:200}]});
+  const load=()=>file.onchange({target:file});
+  await load();
+  const apply=get('[data-import-apply]');
+  assert(apply.disabled);assert.match(get('[data-replace-notice]').textContent,/20 € → 40 €/);
+  get('[data-split-toggle]').onclick();
+  const second=get('[data-split-target]'),share=get('[data-split-share]');
+  assert(apply.disabled);
+  second.value='custom:one';second.onchange();assert(apply.disabled);
+  second.value='custom:two';second.onchange();
+  assert.match(get('[data-split-total]').textContent,/50,01 € \+ 50 €/);
+  assert.match(get('[data-replace-notice]').textContent,/21 € → 20 €/);
+  for(const v of ['0','100','-5','1,234','']){
+   share.value=v;share.oninput();assert(apply.disabled);assert.equal(get('[data-split-total]').textContent,'');
+  }
+  share.value='33,33';share.oninput();assert(apply.disabled);
+  const review=()=>{const box=get('[data-replace-check]');box.checked=true;box.onchange()};
+  review();assert(!apply.disabled);
+  share.value='50';share.oninput();assert(apply.disabled);
+  apply.onclick();assert.equal(splitDraft,undefined);
+  rows.push(['custom:two','Otro','25','','']);
+  await load();get('[data-split-toggle]').onclick();
+  const next=get('[data-split-target]');next.value='custom:two';next.onchange();
+  assert(apply.disabled);assert.match(get('[data-import-status]').textContent,/duplicados/);
+  rows.pop();await load();get('[data-split-toggle]').onclick();
+  const last=get('[data-split-target]');last.value='custom:two';last.onchange();
+  review();apply.onclick();
+  assert.deepEqual(Array.from(splitDraft.rows,r=>[r.offer,r.initial,r.updated]),[[20,50.01,0],[20,50,0]]);
+  assert.equal(input.rows[1].offer,21);assert.equal(calls.length,callsBefore);
+ }
  let corrected;
  ctx.TCCostSheetUI.importDialog(input,{live:()=>true,allowNew:true,apply:result=>corrected=result});
  const editor=document.getElementById('taskDialog'),fileEdit=editor.querySelector('[data-sheet-file]');

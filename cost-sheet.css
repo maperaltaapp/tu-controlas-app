@@ -34,3 +34,10 @@
  [data-import-preview] .ec-sheet-table td small{grid-column:2}
  [data-import-preview] .ec-sheet-table input{font-size:16px;text-align:right}
 }
+
+[data-import-preview] [data-split-toggle]{display:block;padding:5px 8px;margin-top:5px;min-height:32px}
+[data-split-fields]:not([hidden]){display:grid;gap:6px;max-width:100%;margin-top:5px;font-weight:400;white-space:normal}
+[data-split-fields] :is(label,select,small){min-width:0;width:100%;overflow-wrap:anywhere}
+[data-replace-notice]:not(:empty){border-left:3px solid #ed922a;background:#fff7ec;padding:8px 12px;margin:10px 0;color:#173653;overflow-wrap:anywhere}
+[data-replace-notice] ul{max-height:10rem;overflow:auto;padding-left:1.2rem}
+[data-import-preview] [data-replace-check]{width:1.1rem;height:1.1rem;vertical-align:middle}
