@@ -45,10 +45,10 @@ function scheduledAccruals(rows,cut){
 function activeAt(rows,cut){
  if(!validPostingDay(cut))return [];
  const schedule=scheduledAccruals(rows,cut),covered=new Set(schedule.filter(({invoice,replaced})=>invoice&&invoice.entry_date<=cut&&(!replaced||replaced>cut)).map(({invoice})=>invoice.id));
- return [
-  ...rows.filter(r=>r.kind!=='accrual'&&validPostingDay(r.entry_date)&&r.entry_date<=cut).map(r=>covered.has(r.id)?{...r,_covered:true}:r),
-  ...schedule.filter(({stop})=>!stop||stop>cut).map(({row})=>({...row,kind:'actual',_derived:true}))
- ];
+ // Valuations from daily reports remain estimates. Only posted expense rows
+ // participate in the work's actual cost and PMI calculations.
+ return rows.filter(r=>r.kind!=='accrual'&&validPostingDay(r.entry_date)&&r.entry_date<=cut)
+  .map(r=>covered.has(r.id)?{...r,_covered:true}:r);
 }
 function actualTimeline(rows,cut){
  const cents=new Map();
@@ -59,12 +59,26 @@ function actualTimeline(rows,cut){
   if(row.kind!=='actual'||!validPostingDay(row.entry_date)||row.entry_date>cut)continue;
   const n=amount(row);if(n!==null)add(row.entry_date,n);
  }
- for(const {row,stop} of scheduledAccruals(rows,cut)){
-  const n=amount(row);if(n===null||stop&&stop<=row.entry_date)continue;
-  add(row.entry_date,n);
-  if(stop&&stop<=cut)add(stop,-n);
- }
  return new Map([...cents].sort(([a],[b])=>a.localeCompare(b)).map(([date,n])=>[date,n/100]));
+}
+function estimatedPartsTimeline(rows,cut){
+ const centsByCompany=new Map();
+ if(!validPostingDay(cut))return centsByCompany;
+ const add=(company,date,delta)=>{
+  if(typeof company!=='string'||!company.trim()||!validPostingDay(date))return;
+  if(!centsByCompany.has(company))centsByCompany.set(company,new Map());
+  const series=centsByCompany.get(company);series.set(date,(series.get(date)??0)+delta);
+ };
+ for(const {row,stop} of scheduledAccruals(rows,cut)){
+  const amountCents=row.amount!==null&&row.amount!==undefined&&String(row.amount).trim()!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0?Math.round(Number(row.amount)*100):null;
+  const company=row.valuation?.snapshot?.company;
+  if(amountCents===null||typeof company!=='string'||!company.trim())continue;
+  add(company,row.entry_date,amountCents);
+  if(stop&&stop<=cut&&stop>row.entry_date)add(company,stop,-amountCents);
+ }
+ return new Map([...centsByCompany].sort(([a],[b])=>a.localeCompare(b,'es')).map(([company,series])=>[
+  company,new Map([...series].sort(([a],[b])=>a.localeCompare(b)).map(([date,n])=>[date,n/100]))
+ ]));
 }
 function scaled(value,places){const text=String(value);if(!new RegExp('^\\d+(?:\\.\\d{1,'+places+'})?$').test(text))throw Error('Revisa los decimales de cantidad o tarifa.');const [whole,fraction='']=text.split('.');return BigInt(whole)*10n**BigInt(places)+BigInt(fraction.padEnd(places,'0'))}
 function amount(quantity,price){const q=Number(quantity),p=Number(price);if(!Number.isFinite(q)||!Number.isFinite(p)||q<0||p<0||q>1e11||p>1e10)throw Error('Cantidad o tarifa no válida.');const cents=(scaled(q,3)*scaled(p,4)+50000n)/100000n;if(cents>1000000000000n)throw Error('El importe supera el límite permitido.');return Number(cents)/100}
@@ -288,5 +302,5 @@ async function open(workId,{guard=()=>true,onSaved=()=>{},reportId=null}={}){
  }
  }catch(e){if(live()){host.textContent='No se pudieron cargar los costes. '+e.message;const retry=document.createElement('button');retry.type='button';retry.className='light';retry.textContent='Reintentar';retry.onclick=()=>{if(live())open(workId,{guard,onSaved,reportId})};host.append(retry)}}
 }
-return {key,latest,active,activeAt,actualTimeline,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,jornalEstimate,savedJornalEstimate,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
+return {key,latest,active,activeAt,actualTimeline,estimatedPartsTimeline,amount,fixedAmount,fixedBalance,fixedBasis,fixedActivityRemaining,groups,preview,jornalEstimate,savedJornalEstimate,rateFor,assignmentActiveOn,valuationRows,valuationSources,open};
 });

@@ -2,6 +2,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const E=require('./economic-v1.js'),I=require('./economic-import.js');
 const marginForCurve=require('./economic-margin.js');
 {
+ const costs=require('./execution-costs.js');globalThis.TCExecutionCosts=costs;
+ const invoice='invoice-1',scope={user_id:'owner',work_id:'work'},ledger=[
+  {id:'p1',...scope,kind:'accrual',amount:120.38,entry_date:'2026-11-10',valuation:{input:{void:false,covered:true,covered_by:invoice},snapshot:{company:'Empresa A'}}},
+  {id:'p2',...scope,kind:'accrual',amount:49.62,entry_date:'2026-11-12',valuation:{input:{void:false,covered:true,covered_by:invoice},snapshot:{company:'Empresa A'}}},
+  {id:invoice,...scope,kind:'actual',amount:170,entry_date:'2026-11-20'}
+ ];
+ const card=E.partsEstimateCard(ledger,'2026-11-19');
+ assert(card.includes('Costes estimados de Partes por empresa'));
+ assert(card.includes('Empresa A')&&card.includes('170'));
+ assert(card.includes('excluidas del coste real acumulado'));
+ assert.deepEqual([...costs.actualTimeline(ledger,'2026-11-19')],[],'Part estimates render separately and do not enter actual cost before the invoice');
+ assert.deepEqual([...costs.actualTimeline(ledger,'2026-11-21')],[['2026-11-20',170]],'Only the posted invoice enters actual cost');
+ delete globalThis.TCExecutionCosts;
+ console.log('PASS Part estimates remain in a separate company chart; actual cost contains only the posted invoice.');
+}
+{
  const previous=(f,meta,ac)=>{
   f.ac=ac;f.bac=meta.totals.offer;
   for(const row of f.rows){
