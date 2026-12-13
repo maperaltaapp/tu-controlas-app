@@ -391,10 +391,12 @@ function partsEstimateCard(entries,date,reports=[]){
  const format=value=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0,notation:value>=1000000?'compact':'standard'}).format(value);
  const exact=value=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(value);
  const grid=Array.from({length:5},(_,i)=>{const amount=limit*i/4,at=y(amount);return `<line x1="70" x2="640" y1="${at}" y2="${at}" stroke="#e0e6ed"/><text x="64" y="${at+4}" text-anchor="end">${escape(format(amount))}</text>`}).join('');
- const dateIndexes=[...new Set([0,Math.floor((dates.length-1)/2),dates.length-1])];
- const xLabels=dateIndexes.map(i=>`<text x="${x(dates[i])}" y="218" text-anchor="${i===0?'start':i===dateIndexes.at(-1)?'end':'middle'}">${dates[i].slice(8,10)}/${dates[i].slice(5,7)}</text>`).join('');
+ const middle=Math.floor((dates.length-1)/2),midX=x(dates[middle]);
+ const dateIndexes=dates.length===1?[0]:midX>185&&midX<525?[0,middle,dates.length-1]:[0,dates.length-1];
+ const crossesYear=dates[0].slice(0,4)!==date.slice(0,4);
+ const xLabels=dateIndexes.map(i=>`<text x="${x(dates[i])}" y="218" text-anchor="${i===0?'start':i===dateIndexes.at(-1)?'end':'middle'}">${dates[i].slice(8,10)}/${dates[i].slice(5,7)}${crossesYear?'/'+dates[i].slice(2,4):''}</text>`).join('');
  const lines=[...values].map(([company,points],i)=>{
-  const color=palette[i%palette.length],path=points.map((p,j)=>(j?'L':'M')+x(p.date).toFixed(2)+' '+y(p.value).toFixed(2)).join(' ');
+  const color=palette[i%palette.length],path=points.map((p,j)=>(j?'H':'M')+x(p.date).toFixed(2)+(j?' V':' ')+y(p.value).toFixed(2)).join(' ');
   const total=points.at(-1)?.value??0;
   return (points.length===1?`<circle cx="${x(points[0].date)}" cy="${y(total)}" r="3" fill="${color}"/>`:'')+`<path data-estimate-company="${escape(company)}" d="${path}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"><title>${escape(company)} · ${escape(exact(total))} al corte</title></path>`;
  }).join('');

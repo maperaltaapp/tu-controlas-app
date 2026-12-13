@@ -19,6 +19,15 @@ const marginForCurve=require('./economic-margin.js');
  assert.match(E.partsEstimateCard([],report.report_date,[report]),/Grúas &amp; Co.*300,00/);
  const confirmed={...ledger[0],entry_date:report.report_date,valuation:{input:{void:false,covered:false,activity_key:key,report_id:'r'},snapshot:{company:'Grúas & Co'}}};
  assert.deepEqual([...costs.estimatedPartsTimeline([confirmed],report.report_date,[report]).get('Grúas & Co')],[[report.report_date,120.38]]);
+ const valuation=(id,company,contractor,entry_date,amount)=>({...confirmed,id,entry_date,amount,valuation:{input:{void:false,covered:false,report_id:id,activity_key:['g','a',contractor,'c']},snapshot:{company}}});
+ const cases=[valuation('a','Antes','CO','2026-11-11',10),confirmed,valuation('b','Grúas & Co','other','2026-11-12',20),valuation('c','Futura','co','2027-01-12',100)];
+ const byCompany=costs.estimatedPartsTimeline(cases,'2027-01-01',[report]);
+ assert.deepEqual([...byCompany.keys()],['Grúas & Co','Grúas & Co (2)']);
+ assert.deepEqual([...byCompany.values()].map(m=>[...m.values()]),[[10,120.38],[20]]);
+ const plot=E.partsEstimateCard(cases,'2027-01-01',[report]);
+ assert.match(plot,/11\/11\/26/);assert.match(plot,/01\/01\/27/);
+ assert.doesNotMatch(plot,/12\/11\/26/,'omit overlapping middle date');
+ assert.match(plot,/H[0-9.]+ V[0-9.]+/,'amounts stay constant until the next event');
  delete globalThis.TCExecutionCosts;
  console.log('PASS Part estimates remain in a separate company chart; actual cost contains only the posted invoice.');
 }

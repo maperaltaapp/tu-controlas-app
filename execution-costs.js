@@ -64,10 +64,14 @@ function actualTimeline(rows,cut){
 function estimatedPartsTimeline(rows,cut,reports=[]){
  const centsByCompany=new Map();
  if(!validPostingDay(cut))return centsByCompany;
- const add=(company,date,delta)=>{
+ const add=(company,date,delta,contractor,nameDate=date)=>{
   if(typeof company!=='string'||!company.trim()||!validPostingDay(date))return;
-  if(!centsByCompany.has(company))centsByCompany.set(company,new Map());
-  const series=centsByCompany.get(company);series.set(date,(series.get(date)??0)+delta);
+  // Historical names may change. Never join separate contractors by their display name.
+  const name=company.trim(),id=typeof contractor==='string'&&contractor.trim()?'id:'+contractor.trim().toLowerCase():'legacy:'+name;
+  if(!centsByCompany.has(id))centsByCompany.set(id,{id,name,latest:date,series:new Map()});
+  const group=centsByCompany.get(id);
+  if(nameDate>group.latest){group.name=name;group.latest=nameDate;}
+  group.series.set(date,(group.series.get(date)??0)+delta);
  };
  // A confirmed valuation takes precedence over the suggestion for that report and resource.
  const identity=input=>JSON.stringify([input.report_id,input.activity_key]);
@@ -77,7 +81,7 @@ function estimatedPartsTimeline(rows,cut,reports=[]){
   for(const group of groups(report)){
    if(valued.has(identity({report_id:report.id,activity_key:group.key})))continue;
    const estimate=savedJornalEstimate(report,group);
-   if(Number.isFinite(estimate?.amount))add(group.company,report.report_date,Math.round(estimate.amount*100));
+   if(Number.isFinite(estimate?.amount))add(group.company,report.report_date,Math.round(estimate.amount*100),group.key[2]);
   }
  }
  for(const {row,stop} of scheduledAccruals(rows,cut)){
@@ -85,12 +89,18 @@ function estimatedPartsTimeline(rows,cut,reports=[]){
   const amountCents=row.amount!==null&&row.amount!==undefined&&String(row.amount).trim()!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0?Math.round(Number(row.amount)*100):null;
   const company=row.valuation?.snapshot?.company;
   if(amountCents===null||typeof company!=='string'||!company.trim())continue;
-  add(company,row.entry_date,amountCents);
-  if(stop&&stop<=cut&&stop>row.entry_date)add(company,stop,-amountCents);
+  const contractor=row.valuation.input.activity_key?.[2];
+  add(company,row.entry_date,amountCents,contractor);
+  if(stop&&stop<=cut&&stop>row.entry_date)add(company,stop,-amountCents,contractor,row.entry_date);
  }
- return new Map([...centsByCompany].sort(([a],[b])=>a.localeCompare(b,'es')).map(([company,series])=>[
-  company,new Map([...series].sort(([a],[b])=>a.localeCompare(b)).map(([date,n])=>[date,n/100]))
- ]));
+ const result=new Map(),groupsByName=[...centsByCompany.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')||a.id.localeCompare(b.id));
+ const names=new Set(groupsByName.map(group=>group.name));
+ for(const {name,series} of groupsByName){
+  let label=name,n=1;
+  while(result.has(label)||(n>1&&names.has(label)))label=name+' ('+(++n)+')';
+  result.set(label,new Map([...series].sort(([a],[b])=>a.localeCompare(b)).map(([date,n])=>[date,n/100])));
+ }
+ return result;
 }
 function scaled(value,places){const text=String(value);if(!new RegExp('^\\d+(?:\\.\\d{1,'+places+'})?$').test(text))throw Error('Revisa los decimales de cantidad o tarifa.');const [whole,fraction='']=text.split('.');return BigInt(whole)*10n**BigInt(places)+BigInt(fraction.padEnd(places,'0'))}
 function amount(quantity,price){const q=Number(quantity),p=Number(price);if(!Number.isFinite(q)||!Number.isFinite(p)||q<0||p<0||q>1e11||p>1e10)throw Error('Cantidad o tarifa no válida.');const cents=(scaled(q,3)*scaled(p,4)+50000n)/100000n;if(cents>1000000000000n)throw Error('El importe supera el límite permitido.');return Number(cents)/100}
