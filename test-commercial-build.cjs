@@ -25,6 +25,16 @@ try{
  for(const asset of result.files)assert(fs.existsSync(path.join(output,asset)),'Missing bundled '+asset);
  const html=fs.readFileSync(path.join(output,'index.html'),'utf8');
  assert(html.includes('https://vyswxgbbqyffnduhhrvz.supabase.co'));
+ assert.equal(html.split('href="privacidad.html" target="_blank" rel="noopener noreferrer"').length-1,2);
+ const privacy=fs.readFileSync(path.join(output,'privacidad.html'),'utf8');
+ assert.equal(privacy,fs.readFileSync(path.join(root,'privacidad.html'),'utf8'));
+ assert.doesNotMatch(privacy,/<(?:script|form|iframe|img)\b/i);
+ const draft=new URL(privacy.match(/href="(mailto:[^"]+\?subject=[^"]+)"/)[1].replaceAll('&amp;','&'));
+ assert.equal(draft.pathname,'maperaltaapp@gmail.com');
+ assert.deepEqual([...draft.searchParams.keys()],['subject','body']);
+ assert.match(draft.searchParams.get('subject'),/Solicitud de baja/);
+ assert.match(draft.searchParams.get('body'),/eliminación de los datos/);
+ assert.doesNotMatch(draft.searchParams.get('body'),/@|https?:|token|password/i);
  assert(html.includes(env.TC_COMMERCIAL_PUBLISHABLE_KEY));
  assert(!html.includes('https://abcdefghijklmnopqrst.supabase.co'));
  assert(!html.includes('elite-mail'));

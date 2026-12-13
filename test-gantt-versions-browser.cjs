@@ -10,6 +10,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('QA server timeout: '+serverError)),30000);server.stdout.on('data',d=>{if(d.toString().includes('QA database ready')){clearTimeout(timeout);resolve()}});server.on('exit',code=>{clearTimeout(timeout);reject(Error('QA server '+code+': '+serverError))})});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu',...(process.env.CI?[]:['--no-zygote','--single-process'])],headless:true});
   const page=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async dialog=>{assert(!dialog.message().startsWith('Las dependencias reprogramarán'),'No routine date confirmation');await dialog.accept()});
+  await page.setContent(fs.readFileSync(path.join(__dirname,'privacidad.html'),'utf8'));
+  for(const width of [320,360,390,1366]){
+   await page.setViewportSize({width,height:640});
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Privacidad desborda a '+width);
+   const request=page.getByRole('link',{name:'Preparar solicitud de baja'});
+   assert(await request.isVisible());
+   assert.match(await request.getAttribute('href'),/^mailto:maperaltaapp@gmail\.com\?subject=/);
+  }
+  await page.setViewportSize({width:1366,height:900});
   const chooseReportCompanyField=async(field,value)=>{
    if(!await field.locator('option').evaluateAll((options,id)=>options.some(option=>option.value===id),value))await field.selectOption('__expand_companies__');
    return field.selectOption(value);
