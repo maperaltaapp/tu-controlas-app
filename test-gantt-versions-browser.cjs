@@ -5021,7 +5021,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.click('#gvProgressSwitch');
   const resourcePanel=page.locator('[data-resource-panel]');
   await resourcePanel.waitFor();
-  await resourcePanel.locator('summary').click();
+  await resourcePanel.locator(':scope > summary').click();
   await page.getByRole('heading',{name:'Acumulado de recursos',exact:true}).waitFor();
   await page.locator('.rc-day[data-day="'+daily.date+'"]').waitFor();
   await page.locator('.rc-day[data-day="'+daily.date+'"]').click();
@@ -5035,7 +5035,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(()=>gRender());
   await page.locator('[data-resource-panel][open]').waitFor();
   assert.equal(await page.locator('[data-activity]').inputValue(),daily.activity,'Activity filter and expanded panel survive a progress refresh');
-  await page.locator('[data-resource-panel] summary').click();
+  await page.locator('[data-resource-panel] > summary').click();
   await page.locator('[data-resource-panel]:not([open])').waitFor();
   await page.evaluate(()=>gRender());
   await page.locator('[data-resource-panel]:not([open])').waitFor();
