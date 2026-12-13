@@ -67,6 +67,11 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const guardAfter=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
  assert.equal(guardAfter.acl,guardBefore.acl);assert.equal(guardAfter.security_definer,guardBefore.security_definer);
  console.log('Guard hash after:',guardAfter.digest);
+ const v2Guard=guardAfter;
+ await db.exec(fs.readFileSync('supabase/migrations/20261213100000_cost_sheet_posted_actual_only.sql','utf8'));
+ clientRule='cutoff-v3';
+ const v3Guard=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
+ assert.equal(v3Guard.acl,v2Guard.acl);assert.equal(v3Guard.security_definer,v2Guard.security_definer);console.log('Guard hash v3:',v3Guard.digest);
 
  await db.exec(`set role authenticated;set request.jwt.claim.sub='${A}'`);
  const WC='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -74,13 +79,13 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const posting=async(kind,amount,date,valuation=null)=> (await db.query(
   "insert into elite_work_economic_entries(work_id,activity_id,kind,amount,entry_date,valuation) values($1,'leaf',$2,$3,$4,$5) returning id",
   [WC,kind,amount,date,valuation])).rows[0].id;
- const first=await posting('accrual',120.38,'2026-11-10',{input:{void:false,covered:false}});
+ const invoice=await posting('actual',300,'2026-11-20');
+ const company='Empresa QA',snapshot={company};
+ const first=await posting('accrual',120.38,'2026-11-10',{input:{void:false,covered:true,covered_by:invoice},snapshot});
  const assumptionsFixture={...records,rows:[{id:'general',activity_id:null,name:'Previsión de prueba',offer:600,initial:800,updated:1000}]};
  const frozen=await save(assumptionsFixture,{work:WC,cut:'2026-11-15'});
- assert.equal(frozen.worksheet_meta.actual_cost,120.38);
- const invoice=await posting('actual',300,'2026-11-20');
- await posting('accrual',120.38,'2026-11-10',{input:{void:false,covered:true,covered_by:invoice,previous_id:first}});
- await posting('accrual',49.62,'2026-11-12',{input:{void:false,covered:true,covered_by:invoice}});
+ assert.equal(frozen.worksheet_meta.actual_cost,null,'A frozen records-mode worksheet excludes estimated Part costs under the new rule');
+ await posting('accrual',49.62,'2026-11-12',{input:{void:false,covered:true,covered_by:invoice},snapshot});
  await posting('actual',25,'2026-11-21');
  const rows=(await db.query('select to_jsonb(e) item from elite_work_economic_entries e where work_id=$1 order by entry_date,id',[WC])).rows.map(r=>r.item);
  const C=require('./execution-costs.js'),S=require('./cost-sheet.js'),M=require('./economic-margin.js'),E=require('./economic-v1.js');
@@ -105,7 +110,7 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const manualDuringCutover=await save({...assumptionsFixture,actual_mode:'manual',manual_actual:99},{work:WC,cut:cutoverDay,marker:null});
  assert.equal(manualDuringCutover.worksheet_meta.actual_cost,99,'Manual sheets remain independent of the rule');
  const outcomes=[];
- for(const [cut,wanted] of [['2026-11-09',null],['2026-11-10',120.38],['2026-11-19',170],['2026-11-20',300],['2026-11-21',325]]){
+ for(const [cut,wanted] of [['2026-11-09',null],['2026-11-10',null],['2026-11-19',null],['2026-11-20',300],['2026-11-21',325]]){
   const ledgerAt=C.activeAt(rows,cut);
   const browser=S.calculation(assumptionsFixture,rows,cut),server=(await save(assumptionsFixture,{work:WC,cut})).worksheet_meta;
   const finance=E.finance(plan,ledgerAt,cut),pmi=M.evm(plan,ledgerAt,cut,approved);
@@ -117,8 +122,10 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  const rereadFrozen=(await db.query('select worksheet_meta from tc_cost_forecast_snapshots where id=$1',[frozen.id])).rows[0].worksheet_meta;
  assert.deepEqual(rereadFrozen,frozen.worksheet_meta,'Reconciliation never overwrites a frozen worksheet');
  const mismatches=outcomes.filter(x=>[x.sheet,x.server,x.finance,x.pmi].some(a=>a!==x.wanted)||x.cpi!==x.expectedCpi||x.remaining!==x.expectedRemaining);
- assert.deepEqual(mismatches,[],'Historical cost is retained until linked invoice date; one invoice covers both reports without duplicates');
- assert.deepEqual([...C.actualTimeline(rows,'2026-11-21')],[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130],['2026-11-21',25]]);
+ assert.deepEqual(mismatches,[],'Only posted expenses contribute to the worksheet, cost curve and PMI; estimates remain out until an invoice is posted');
+ assert.deepEqual([...C.actualTimeline(rows,'2026-11-21')],[['2026-11-20',300],['2026-11-21',25]]);
+ const estimateTimeline=C.estimatedPartsTimeline(rows,'2026-11-21');
+ assert.deepEqual([...estimateTimeline.get('Empresa QA')],[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',-170]],'Part estimates stay grouped by their company and disappear when the linked invoice is dated');
  // A work-level valuation may be linked to an invoice assigned to an activity.
  const WQ='cccccccc-1111-4ccc-8ccc-cccccccccccc';
  await fixture("insert into elite_works(id,user_id,name) values($1,$2,'Control de casos de conciliación')",[WQ,A]);
@@ -128,8 +135,8 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  await extra('wrong','accrual',999,'2026-11-11',{input:{void:false,covered:true,covered_by:invoice2}});
  await extra(null,'accrual',444,'2026-11-11',{input:{void:false,covered:true,covered_by:'missing'}});
  const getRows=async()=> (await db.query('select to_jsonb(e) item from elite_work_economic_entries e where work_id=$1 order by entry_date,id',[WQ])).rows.map(r=>r.item);
- assert.equal((await save(assumptionsFixture,{work:WQ,cut:'2026-11-20'})).worksheet_meta.actual_cost,20);
- assert.equal(S.registeredActual(await getRows(),'2026-11-20'),20);
+ assert.equal((await save(assumptionsFixture,{work:WQ,cut:'2026-11-20'})).worksheet_meta.actual_cost,null,'A linked estimate is not registered actual cost');
+ assert.equal(S.registeredActual(await getRows(),'2026-11-20'),null);
  assert.equal(S.registeredActual(await getRows(),'2026-11-26'),50);
  await extra(null,'accrual',0,'2026-11-11',{input:{void:true,covered:false,previous_id:workAccrual}});
  assert.equal((await save(assumptionsFixture,{work:WQ,cut:'2026-11-20'})).worksheet_meta.actual_cost,null);
@@ -137,6 +144,9 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  assert.deepEqual([...C.actualTimeline(await getRows(),'2026-11-26')],[['2026-11-26',50]]);
  await assert.rejects(extra('leaf','actual',-25,'2026-11-27'),/check constraint/i,'Negative credit rows are not supported by the current ledger');
  await db.exec('reset role');
+ await db.exec(fs.readFileSync('proposals/estimated-part-costs/rollback.sql','utf8'));
+ const v2Restored=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
+ assert.deepEqual(v2Restored,v2Guard,'The v3 rollback restores the exact cutoff-v2 function and permissions');
  await db.exec(fs.readFileSync('proposals/beta-f10-corte-factura/rollback.sql','utf8'));
  const restored=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
  assert.deepEqual(restored,guardBefore,'Rollback restores the exact original guard and existing permissions');

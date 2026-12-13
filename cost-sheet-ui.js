@@ -168,7 +168,7 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
      const intent=pending||{operation:state.operation,date:state.date,input};
      state.pending=intent;
      // This marker is transport only; immutable saved worksheets keep the canonical context.
-     const context=intent.input.actual_mode==='records'?{...state.context,tc_accrual_rule:'cutoff-v2'}:state.context;
+     const context=intent.input.actual_mode==='records'?{...state.context,tc_accrual_rule:'cutoff-v3'}:state.context;
      try{await rpc('tc_save_cost_sheet',{operation_id:intent.operation,target_work:workId,cutoff:intent.date,expected_context:context,sheet_input:intent.input});}
      catch(error){
       if(!live())return;
@@ -197,7 +197,7 @@ function historyHTML(records,limit=20){const rows=model.history(records);if(!row
 function bindHistory(host,records,limit=20){const container=host.querySelector('.ec-sheet-history');container.querySelectorAll('[data-sheet-history-id]').forEach(fold=>fold.ontoggle=()=>{if(fold.open){const row=records.find(r=>r.id===fold.dataset.sheetHistoryId);if(row)fold.lastElementChild.innerHTML=historyTable(row);fold.ontoggle=null}});const more=container.querySelector('[data-sheet-history-more]');if(more)more.onclick=()=>{container.innerHTML='<summary>Historial de costes</summary>'+historyHTML(records,limit+20);bindHistory(host,records,limit+20)}}
 
 function contractDialog(balances,input,{live,apply}){
- const dialog=dialogForm(`<form id="tcCostSplitDraft"><div class="top"><h2>Previsión de contratos</h2><button id="closeTask" type="button" class="light">Volver</button></div><div class="ec-contract-draft">${balances.map((row,i)=>`<section><h3>${esc(row.name)}</h3><dl><div><dt>Real registrado</dt><dd>${esc(euro(row.actual))}</dd></div><div><dt>Pendiente de contrato</dt><dd>${row.pending===null?'Por conciliar':esc(euro(row.pending))}</dd></div></dl>${row.pending===null?'':`<label>Otros costes pendientes (€)<input data-contract-extra="${i}" type="text" inputmode="decimal" aria-label="Otros costes pendientes de ${esc(row.name)}"></label>`}</section>`).join('')}</div><p data-contract-error role="status" class="status err"></p><button class="dark" type="submit"${balances.some(r=>r.pending!==null)?'':' disabled'}>Aplicar al borrador</button></form>`);
+ const dialog=dialogForm(`<form id="tcCostSplitDraft"><div class="top"><h2>Previsión de contratos</h2><button id="closeTask" type="button" class="light">Volver</button></div><div class="ec-contract-draft">${balances.map((row,i)=>`<section><h3>${esc(row.name)}</h3><dl><div><dt>Valorado en contrato</dt><dd>${esc(euro(row.actual))}</dd></div><div><dt>Pendiente de contrato</dt><dd>${row.pending===null?'Por conciliar':esc(euro(row.pending))}</dd></div></dl>${row.pending===null?'':`<label>Otros costes pendientes (€)<input data-contract-extra="${i}" type="text" inputmode="decimal" aria-label="Otros costes pendientes de ${esc(row.name)}"></label>`}</section>`).join('')}</div><p data-contract-error role="status" class="status err"></p><button class="dark" type="submit"${balances.some(r=>r.pending!==null)?'':' disabled'}>Aplicar al borrador</button></form>`);
  const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
  dialog.querySelector('#closeTask').onclick=()=>{if(active())closeTaskDialog()};
  dialog.querySelector('form').onsubmit=e=>{

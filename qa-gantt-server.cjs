@@ -16,9 +16,11 @@ if(!(await db.query("select to_regprocedure('public.tc_save_work_editor(uuid,tim
 if(!(await db.query("select to_regprocedure('public.tc_save_cost_sheet(uuid,uuid,date,jsonb,jsonb)') present")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'cost-sheet.sql'),'utf8'));
 if((await db.query("select md5(prosrc) hash from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0].hash==='4b943c41682dd703dcf1dedc36f555b6')await db.exec(fs.readFileSync(path.join(root,'cost-sheet-reference-context.sql'),'utf8'));
 // This server is the disposable fixture, never a deployment. Match its validator to the candidate client.
-const qaAccrualCutoff=path.join(root,'proposals/beta-f10-corte-factura/candidate.sql');
-if(fs.existsSync(qaAccrualCutoff)&&(await db.query("select md5(prosrc) hash from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0].hash!=='93126717fd0d0b6f1e380d8c84e60d3b')
+const qaAccrualCutoff=path.join(root,'supabase/migrations/20261210165942_beta_f10_registered_costs_invoice_cutoff_v2.sql');
+if(fs.existsSync(qaAccrualCutoff)&&(await db.query("select md5(prosrc) hash from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0].hash==='316d380185f4f8c28657c32ad3f413ff')
  await db.exec(fs.readFileSync(qaAccrualCutoff,'utf8'));
+if((await db.query("select md5(prosrc) hash from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0].hash==='93126717fd0d0b6f1e380d8c84e60d3b')
+ await db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261213100000_cost_sheet_posted_actual_only.sql'),'utf8'));
 if(process.env.TC_GANTT_FIXED_SPLIT_LOCAL==='1'){
  if(!(await db.query("select prosrc like '%part_ceiling numeric%' present from pg_proc where oid='elite_private.tc_execution_cost_guard()'::regprocedure")).rows[0].present)await db.exec(fs.readFileSync(path.join(root,'fixed-price-activity-split.sql'),'utf8'));
  const id=uuid(910),concept=uuid(911),assignment=uuid(912);
