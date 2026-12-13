@@ -61,11 +61,18 @@ function worksheetSources(records,on,scope=undefined){
   const meta=row.worksheet_meta;if(scope!==undefined&&String(meta.planning?.reference_scope||'')!==String(scope||''))continue;
   for(const [key,kind] of [['updated','forecast'],['initial','pm_initial'],['offer','offer']]){
    const total=meta.totals?.[key],input=meta.input.rows;
-   const complete=total!==null&&total!==undefined&&Number(total)>0&&Array.isArray(input)&&input.every(r=>confirmedAmount(r[key]))&&!input.some(r=>r.activity_id===null&&Number(r[key])>0);
+   const complete=total!==null&&total!==undefined&&Number(total)>0&&Array.isArray(input)&&input.every(r=>confirmedAmount(r[key]))&&input.reduce((sum,r)=>sum+Math.round(Number(r[key])*100),0)===Math.round(Number(total)*100)&&!input.some(r=>r.activity_id===null&&Number(r[key])>0);
    snapshots.push({...row,snapshot_type:kind,total_cost:total,activity_costs:complete?input.filter(r=>r.activity_id!==null).map(r=>({activity_id:r.activity_id,amount:Number(r[key])})):[],_worksheet:true});
   }
  }
  return snapshots;
+}
+function sourceLabel(snapshot){
+ const labels={forecast:'Plan actualizado',approved:'Planificado',budget:'Oferta',worksheet_forecast:'Plan actualizado',worksheet_planned:'Planificado',worksheet_offer:'Oferta',duration:'Duración laboral',manual:'Ajuste manual'};
+ const label=labels[snapshot.source];
+ if(!label)return 'Sin ponderación automática';
+ const date=snapshot.sourceDate?.split('-').reverse().join('/');
+ return [label,date,snapshot.pending?'Último desglose completo':''].filter(Boolean).join(' · ');
 }
 function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=true){
  const rows=leaves(plan?.phases);if(!rows.length)return {rows:[],weights:[],source:'none',reason:'No hay partidas ejecutables en el Gantt.',costs:[]};
@@ -79,7 +86,7 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
   if(source){
    const costs=source.amounts,weights=allocate(costs),label={forecast:'Plan actualizado',planned:'Plan inicial',offer:'Oferta'}[source.kind];
    if(manualSaved)return {rows,weights:stored,source:'manual',costs,reason:'Ponderación manual guardada. '+label+' disponible para recalcular.'};
-   return {rows,weights,source:'worksheet_'+source.kind,costs,reason:label+' · '+source.date+(source.pending?' · Se conserva la fuente completa anterior.':'')};
+   return {rows,weights,source:'worksheet_'+source.kind,sourceDate:source.date,pending:source.pending,costs,reason:label+' · '+source.date+(source.pending?' · Se conserva la fuente completa anterior.':'')};
   }
  }
  const baselines=(snapshots||[]).filter(s=>s.snapshot_type==='baseline'&&s.as_of<=date).sort((a,b)=>a.as_of.localeCompare(b.as_of)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
@@ -102,7 +109,7 @@ function derive(plan,entries=[],snapshots=[],date='9999-12-31',respectManual=tru
  try {
   const weights=allocate(costs);
   if(manualSaved)return {rows,weights:stored,source:'manual',reason:'Ponderación manual de Gantt.',costs};
-  return {rows,weights,source:completeForecast?'forecast':approved?'approved':'budget',reason:completeForecast?'Ponderación calculada sobre la previsión completa al cierre por actividad.':approved?'Ponderación calculada sobre los costes planificados de referencia.':'Ponderación provisional calculada sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
+  return {rows,weights,sourceDate:approved?.as_of,source:completeForecast?'forecast':approved?'approved':'budget',reason:completeForecast?'Ponderación calculada sobre la previsión completa al cierre por actividad.':approved?'Ponderación calculada sobre los costes planificados de referencia.':'Ponderación provisional calculada sobre costes de oferta por partida, hasta registrar los costes planificados de referencia.',costs};
  }catch(e){return unavailable(e.message,costs);}
 }
 function apply(plan,rows,weights,mode){
@@ -115,5 +122,5 @@ function apply(plan,rows,weights,mode){
  for(const p of copy)if(map.has(p.id)){p.weight=map.get(p.id);p.weight_source=mode;if(mode!=='cost')p.weight_reference=null;}
  return copy;
 }
-return {validAmount,leaves,allocate,equalAdjust,proportionalAdjust,worksheetSources,derive,apply};
+return {validAmount,leaves,allocate,equalAdjust,proportionalAdjust,worksheetSources,sourceLabel,derive,apply};
 });

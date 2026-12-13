@@ -156,3 +156,6 @@
 .rc-detail h4{margin:0 0 12px}
 .rc-detail button{float:right}
 [data-resource-chart] svg{display:block;max-width:560px;margin:auto}
+
+.ec-weight-total{flex-wrap:wrap}
+#ecWeightsMethod{color:#526579;font-size:12px;overflow-wrap:anywhere}
