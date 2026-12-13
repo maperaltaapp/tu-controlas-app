@@ -227,13 +227,13 @@ renderFollowup=function({pending=false}={}){
  };
  function draw(){
   if(pending||!current())return;
-  const words=tcSearchWords(query);
+  const words=journalSearchWords(query);
   if(words.length){
    // Normalize each row only once for this work/company/date selection.
    index??=candidates.map(row=>{
     const resources=reportResources(row,company).map(item=>item.text);
     const date=shortDate(row.report_date);
-    const entry=tcSearchIndex(workById.get(row.work_id)?.name,row.notes,row.progress_note,
+    const entry=tcSearchIndex(workSearchTerms(workById.get(row.work_id)),row.notes,row.progress_note,
      row.report_date,date,date.slice(0,6)+row.report_date.slice(0,4),
      resources,resources.map(label=>label.replace(/(\d),(\d)/g,'$1.$2')),
      reportActivities(row,company).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]));

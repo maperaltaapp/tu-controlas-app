@@ -1,6 +1,10 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const nodes=new Map(),node=key=>{if(!nodes.has(key))nodes.set(key,{hidden:false,innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null},append(){},setAttribute(){},querySelectorAll(){return[]}});return nodes.get(key)};
-const calls=[];let resolveReports;const context=vm.createContext({console,Date,structuredClone,TextEncoder,crypto:{randomUUID:()=> 'new-id'},document:{createElement:()=>node('created'+nodes.size),getElementById:node,querySelector:node,querySelectorAll:()=>[]},session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,selectedSection:'gantts',mode:'gantts',G2:{work:'a'},NATIVE_WORKS:[{id:'a',name:'A'},{id:'b',name:'B'},{id:'archived',archived_at:'yes'}],taskWork:'all',checkWorkId:'b',planningWork:'b',followWork:'b',workDetailId:'b',followDraft:{incidents:[{name:'Anterior',state:'open',severity:'warning'}]},DAILY_REPORTS:[],selectSection(name){context.selectedSection=name},render(){},show(){},sessionViewEnded(){context.sessionEpoch++;context.session=null},collectFollowRows(kind){return kind},renderFollowEditor(){},openTaskForm(id,work){calls.push(['task',id,work])},editDailyReport(id,work){calls.push(['part',id,work])},planningToday:()=> '2026-11-20',statusMessage:(s)=>calls.push(['error',s]),readAll:()=>new Promise(resolve=>resolveReports=resolve),editContractor(){},dialogForm(){}});context.window=context;vm.runInContext(fs.readFileSync('work-actions.js','utf8'),context);const run=s=>vm.runInContext(s,context);
+const calls=[];let resolveReports;const context=vm.createContext({console,Date,structuredClone,TextEncoder,crypto:{randomUUID:()=> 'new-id'},document:{createElement:()=>node('created'+nodes.size),getElementById:node,querySelector:node,querySelectorAll:()=>[]},session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,selectedSection:'gantts',mode:'gantts',G2:{work:'a'},NATIVE_WORKS:[{id:'a',name:'A'},{id:'b',name:'B'},{id:'archived',archived_at:'yes'}],taskWork:'all',checkWorkId:'b',planningWork:'b',followWork:'b',workDetailId:'b',followDraft:{incidents:[{name:'Anterior',state:'open',severity:'warning'}]},DAILY_REPORTS:[],selectSection(name){context.selectedSection=name},render(){},show(){},sessionViewEnded(){context.sessionEpoch++;context.session=null},collectFollowRows(kind){return kind},renderFollowEditor(){},openTaskForm(id,work){calls.push(['task',id,work])},editDailyReport(id,work){calls.push(['part',id,work])},planningToday:()=> '2026-11-20',statusMessage:(s)=>calls.push(['error',s]),readAll:()=>new Promise(resolve=>resolveReports=resolve),editContractor(){},dialogForm(){}});context.window=context;{
+ const source=fs.readFileSync('index.html','utf8');
+ vm.runInContext(source.slice(source.indexOf('function portfolioSearchDate('),source.indexOf('function works(){',source.indexOf('function portfolioSearchDate(')))+source.slice(source.indexOf('function workDetails('),source.indexOf('function workMapUrl(')),context);
+}
+vm.runInContext(fs.readFileSync('work-actions.js','utf8'),context);const run=s=>vm.runInContext(s,context);
 // Exercise the same search normalizer as the deployed page.
 vm.runInContext(fs.readFileSync('index.html','utf8').split('\n').filter(line=>/^function tcSearch/.test(line)).join('\n'),context);
 const overlaps=rows=>JSON.parse(JSON.stringify(context.tcResourceOverlaps(rows,{id:'self',concept:'pump',from:'2026-12-05',to:'2026-12-07'})));
@@ -164,3 +168,12 @@ assert.match(node('content').innerHTML,/option value="archived"/);
 context.readAll=normalRead;
 context.selectSection('gantts');
 assert.equal(run('collectFollowRows("incidents")[0].name'),'Anterior');const copy=run('collectFollowRows("incidents")');copy[0].name='Cambiado';assert.equal(context.followDraft.incidents[0].name,'Anterior');await run("tcQuickCreate('part')");assert.deepEqual(calls.pop(),['part',null,'a']);context.sessionViewEnded();assert.equal(calls.length,0);assert.equal([...nodes.values()].find(n=>n.id==='tcCreateActions').hidden,true);assert.equal(context.DAILY_REPORTS.length,0);assert.equal(context.followDraft,null);console.log('PASS: three header actions and company creation within its tool, current visible work, archived-work exclusion, existing daily report reuse, navigation/session/racing-request guards and historical incident preservation.');})().catch(e=>{console.error(e);process.exitCode=1});
+{
+ const sample={name:'Nave',workspace_layout:{work_details:{number:'OB-026/08',location:'Museros'}}};
+ const terms=context.workSearchTerms(sample);
+ assert(context.tcSearchMatches('ob02608 museros',terms));
+ assert(context.tcSearchMatches('ob-026/08',terms));
+ const entry=context.tcSearchIndex(terms,'2026-12-17','Replanteo');
+ assert(context.tcSearchIndexMatches(entry,context.journalSearchWords('ob02608 17/12/26')));
+ assert(!context.tcSearchIndexMatches(entry,context.journalSearchWords('7/12/26')));
+}
