@@ -78,3 +78,35 @@ assert.deepEqual(W.proportionalAdjust([15,10,50,25],2,40),[18,12,40,30]);
 assert.deepEqual(W.proportionalAdjust([100,0,0],0,50),[50,25,25]);
 assert.deepEqual(W.derive({...plan,phases:moved},zeroBudget,[],'2026-11-26').weights,[40,35,25]);
 console.log('PASS: confirmed zero vs missing costs, proportional redistribution and saved manual override');
+// Plan V1: reproduce the exact four activities, then revise without changing approved data.
+{
+ const phases=[5,10,15,10].map((duration_days,i)=>({id:'job-'+i,duration_days,weight:0}));
+ const plan={phases:model.durationWeights(phases,{duration},null),reference_scope:'S1'};
+ assert.deepEqual(plan.phases.map(p=>p.weight),[12.5,25,37.5,25]);
+ const checkpoints=[],examples={offer:[15,10,50,25],initial:[16,14,45,25],updated:[18,17,40,25]};
+ const lines=phases.map(p=>({activity_id:p.id,offer:null,initial:null,updated:null}));
+ const totals={offer:null,initial:null,updated:null};
+ let manual;
+ for(const [column,expected] of Object.entries(examples)){
+  const as_of='2026-11-0'+(checkpoints.length+1);
+  lines.forEach((r,i)=>r[column]=expected[i]*1000);totals[column]=100000;
+  checkpoints.push({snapshot_type:'worksheet',as_of,worksheet_meta:structuredClone({input:{rows:lines},totals,planning:{reference_scope:'S1'}})});
+  const auto=W.derive(plan,[],checkpoints,as_of);
+  assert.deepEqual(auto.weights,expected);
+  if(column==='offer')manual={...plan,phases:W.apply(plan,auto.rows,W.proportionalAdjust(auto.weights,2,40),'manual')};
+  assert.deepEqual(W.derive(manual,[],checkpoints,as_of).weights,[18,12,40,30]);
+  assert.deepEqual(W.derive(manual,[],checkpoints,as_of,false).weights,expected);
+ }
+ assert.deepEqual(W.derive(plan,[],checkpoints,'2026-11-01').weights,examples.offer);
+ assert.equal(model.weightSource(plan.phases,checkpoints,[],'2026-11-04','S2'),null);
+ const invalid={...approved[0],total_cost:120000.01};
+ assert.equal(W.derive({phases:cost.rows},[],[invalid],'2026-11-26').source,'unavailable');
+ assert.equal(model.weightSource(cost.rows,[invalid]),null);
+ for(const value of [false,null,undefined,'  ']){
+  const incomplete=budget.map((e,i)=>i===1?{...e,amount:value}:e);
+  assert.equal(model.weightSource(cost.rows,[],incomplete),null);
+  const snapshot={...approved[0],activity_costs:approved[0].activity_costs.map((e,i)=>i===1?{...e,amount:value}:e)};
+  assert.equal(model.weightSource(cost.rows,[snapshot]),null);
+ }
+ console.log('PASS Plan V1: duration, offer, initial, updated, preserved manual, recalculation, scope, date, exact cents');
+}

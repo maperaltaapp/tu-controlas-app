@@ -43,13 +43,26 @@ function weightSource(rows,snapshots=[],entries=[],on='9999-12-31',scope=undefin
  snapshots=snapshots.concat(weights?.worksheetSources(snapshots,on,scope)||[]);
  const leaves=rows.filter(p=>!p.is_group&&!p.milestone&&!rows.some(c=>c.parent_id===p.id));
  if(!leaves.length)return null;
- const complete=lines=>{if(!Array.isArray(lines)||lines.length!==leaves.length)return null;const costs=new Map();for(const line of lines){if(costs.has(line.activity_id)||line.amount===null||line.amount===undefined||line.amount===''||!Number.isFinite(Number(line.amount))||Number(line.amount)<0)return null;costs.set(line.activity_id,Number(line.amount))}const amounts=leaves.map(p=>costs.get(p.id));return amounts.some(n=>n===undefined)||amounts.reduce((n,x)=>n+x,0)<=0?null:amounts};
+ if(!weights)return null;
+ const complete=record=>{
+  const lines=record.activity_costs;
+  if(!Array.isArray(lines)||lines.length!==leaves.length)return null;
+  const costs=new Map();
+  for(const line of lines){
+   if(!line||costs.has(line.activity_id)||!weights.confirmedAmount(line.amount))return null;
+   costs.set(line.activity_id,Number(line.amount));
+  }
+  const amounts=leaves.map(p=>costs.get(p.id));
+  if(amounts.includes(undefined)||!amounts.some(n=>n>0))return null;
+  if(Object.hasOwn(record,'total_cost')&&!weights.matchesTotal(amounts,record.total_cost))return null;
+  return amounts;
+ };
  let pending=false;
  for(const [kind,types] of [['forecast',['forecast']],['planned',['baseline','pm_initial']],['offer',['offer']]]){
   const candidates=snapshots.filter(s=>types.includes(s.snapshot_type)&&s.as_of<=on).sort((a,b)=>String(b.as_of).localeCompare(String(a.as_of))||String(b.created_at).localeCompare(String(a.created_at)));
-  for(const record of candidates){const amounts=complete(record.activity_costs);if(amounts)return {kind,id:record.id,date:record.as_of,rows:leaves,amounts,pending:pending||candidates[0]!==record};pending=true}
+  for(const record of candidates){const amounts=complete(record);if(amounts)return {kind,id:record.id,date:record.as_of,rows:leaves,amounts,pending:pending||candidates[0]!==record};pending=true}
  }
- const amounts=leaves.map(p=>{const lines=entries.filter(e=>e.kind==='budget'&&e.activity_id===p.id&&e.entry_date<=on);return lines.length?lines.reduce((n,e)=>n+Number(e.amount),0):undefined});
+ const amounts=leaves.map(p=>{const lines=entries.filter(e=>e.kind==='budget'&&e.activity_id===p.id&&e.entry_date<=on);return lines.length&&lines.every(e=>weights.confirmedAmount(e.amount))?lines.reduce((n,e)=>n+Number(e.amount),0):undefined});
  return amounts.every(n=>Number.isFinite(n)&&n>=0)&&amounts.reduce((n,x)=>n+x,0)>0?{kind:'offer',rows:leaves,amounts,pending:false}:null;
 }
 function activePlan(plan,on='9999-12-31'){
