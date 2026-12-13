@@ -2612,7 +2612,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   if(fs.existsSync(path.join(__dirname,'supabase/migrations/20261210165942_beta_f10_registered_costs_invoice_cutoff_v2.sql'))){
    const cutoffOwner=await page.evaluate(()=>session.user.id);
    const scoped={work_id:manualWork,user_id:cutoffOwner,activity_id:null};
-   const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra}}});
+   const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra},snapshot:{company:'Empresa QA'}}});
    const ledger=[
     accrual('prior-cutoff-qa','2026-11-10',120.38,{covered:false,covered_by:null}),
     accrual('first-cutoff-qa','2026-11-10',120.38,{previous_id:'prior-cutoff-qa'}),
@@ -2634,10 +2634,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    });
    for(const [date,value,events] of [
     ['2026-11-09','Sin datos',[]],
-    ['2026-11-10','120,38',[['2026-11-10',120.38]]],
-    ['2026-11-19','170,00',[['2026-11-10',120.38],['2026-11-12',49.62]]],
-    ['2026-11-20','300,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130]]],
-    ['2026-11-21','325,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130],['2026-11-21',25]]]
+    ['2026-11-10','Sin datos',[]],
+    ['2026-11-19','Sin datos',[]],
+    ['2026-11-20','300,00',[['2026-11-20',300]]],
+    ['2026-11-21','325,00',[['2026-11-20',300],['2026-11-21',25]]]
    ]){
     cut=date;await page.evaluate(id=>tcOpenEconomy(id),manualWork);
     await page.locator('#ecForecast>summary').click();
@@ -2645,6 +2645,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await actual.filter({hasText:value}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.tcCapturedAccrualTimeline),events);
     assert.equal(await page.locator('.ec-cost path[data-series="recorded"]').count()>0,events.length>0);
+    const parts=page.locator('.ec-parts-estimates');
+    if(date==='2026-11-19'){
+      await parts.waitFor();
+      assert.match(await parts.innerText(),/Empresa QA/);
+      assert.match(await parts.innerText(),/170/);
+    }
    }
    await page.evaluate(()=>{window.tcRestoreAccrualTimeline();delete window.tcCapturedAccrualTimeline;});
    await page.unroute(ledgerRoute);await page.unroute(sheetRoute);await page.evaluate(id=>tcOpenEconomy(id),manualWork);

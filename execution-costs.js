@@ -70,6 +70,7 @@ function estimatedPartsTimeline(rows,cut){
   const series=centsByCompany.get(company);series.set(date,(series.get(date)??0)+delta);
  };
  for(const {row,stop} of scheduledAccruals(rows,cut)){
+  if(stop&&stop<=row.entry_date)continue;
   const amountCents=row.amount!==null&&row.amount!==undefined&&String(row.amount).trim()!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0?Math.round(Number(row.amount)*100):null;
   const company=row.valuation?.snapshot?.company;
   if(amountCents===null||typeof company!=='string'||!company.trim())continue;
