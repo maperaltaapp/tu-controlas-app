@@ -5033,12 +5033,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(resourceCalendarDefault.svg,'Cumulative chart is visible');
   await page.selectOption('[data-activity]',daily.activity);
   await page.evaluate(()=>gRender());
-  await page.locator('[data-resource-panel][open]').waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-resource-panel]')?.open===true);
   assert.equal(await page.locator('[data-activity]').inputValue(),daily.activity,'Activity filter and expanded panel survive a progress refresh');
   await page.locator('[data-resource-panel] > summary').click();
-  await page.locator('[data-resource-panel]:not([open])').waitFor();
+  await page.waitForFunction(()=>{const panel=document.querySelector('[data-resource-panel]');return panel&&panel.open===false});
   await page.evaluate(()=>gRender());
-  await page.locator('[data-resource-panel]:not([open])').waitFor();
+  await page.waitForFunction(()=>{const panel=document.querySelector('[data-resource-panel]');return panel&&panel.open===false});
   console.log('PASS Avances y Subcontratas resource calendar: actual daily quantities, cumulative chart, activity filter and open/closed state.');
 
   assert.deepEqual(errors,[]);console.log('PASS browser: version edit/approval/isolation, three views and references, negative-lag insertion, slider, undo/redo with task identity, weights, deletion, folded complete A3 PDF and mobile/desktop layout.');console.log('QA screenshots: '+dir);
