@@ -211,11 +211,20 @@ function contractDialog(balances,input,{live,apply}){
 }
 function importDialog(input,{live,allowNew,apply}){
  const library=root.TCEconomicImport;
- const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
+ const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><button type="button" class="light" data-import-template>Descargar plantilla CSV</button><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
  const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
  const find=s=>dialog.querySelector(s),status=find('[data-import-status]'),preview=find('[data-import-preview]'),options=find('[data-import-options]'),formulaNotice=find('[data-import-formulas]'),button=find('[data-import-apply]');
  let tables=[],source=null,formulaRows=[],mapping=null,header=0,candidates=[],ticket=0;
  find('#closeTask').onclick=()=>{if(active())closeTaskDialog()};
+ find('[data-import-template]').onclick=()=>{
+  if(!active())return;
+  const quote=value=>{const s=String(value);return '"'+(/^[\s\u200b\ufeff]*[=+@-]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"'};
+  const rows=[['ID partida','Partida','Oferta','Plan inicial','Plan actualizado'],...input.rows.map(r=>[r.id,r.name,'','',''])];
+  const csv='\ufeff'+rows.map(row=>row.map(quote).join(';')).join('\r\n')+'\r\n';
+  const a=document.createElement('a');a.download='Costes-directos.csv';
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.href=url;try{a.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1500)}
+ };
  find('[data-sheet-file]').onchange=async event=>{
   const request=++ticket,file=event.target.files?.[0];tables=[];source=null;preview.innerHTML='';formulaNotice.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
   try{
@@ -249,6 +258,7 @@ function importDialog(input,{live,allowNew,apply}){
   const cells=Array.from({length:Math.max(...source.map(row=>row.length),0)},(_,i)=>headerCells[i]||'');
   const role=cell=>{
    const name=library.key(cell);
+   if(/^(id partida|id actividad|identificador de partida)$/.test(name))return 'code';
    if(/^(partida|descripcion|actividad|concepto)( |$)/.test(name))return 'name';
    // A dated/updated actual is still not a planning or forecast amount.
    if(/\b(real(?:es)?|incurrid[oa]s?|devengad[oa]s?|ejecutad[oa]s?|pagad[oa]s?)\b/.test(name))return null;
@@ -258,18 +268,18 @@ function importDialog(input,{live,allowNew,apply}){
    if(initial)return 'initial';
    return null;
   };
-  const roles=cells.map(role),keys=['name',...model.columns];
+  const roles=cells.map(role),keys=['name','code',...model.columns];
   mapping=Object.fromEntries(keys.map(key=>{
    const first=roles.indexOf(key);
    return [key,first===roles.lastIndexOf(key)?first:-1];
   }));
-  columns.innerHTML=keys.map(k=>'<label>'+({name:'Partida',...labels})[k]+'<select data-import-col="'+k+'"><option value="-1">Sin columna</option>'+cells.map((c,i)=>'<option value="'+i+'"'+(mapping[k]===i?' selected':'')+'>'+esc(c||'Columna '+(i+1))+'</option>').join('')+'</select></label>').join('');
+  columns.innerHTML=keys.map(k=>'<label>'+({name:'Partida',code:'ID de partida (opcional)',...labels})[k]+'<select data-import-col="'+k+'"><option value="-1">Sin columna</option>'+cells.map((c,i)=>'<option value="'+i+'"'+(mapping[k]===i?' selected':'')+'>'+esc(c||'Columna '+(i+1))+'</option>').join('')+'</select></label>').join('');
   columns.querySelectorAll('[data-import-col]').forEach(select=>select.onchange=()=>{mapping[select.dataset.importCol]=+select.value;buildPreview()});
   buildPreview();
  }
  function buildPreview(){
   if(!active())return;button.disabled=true;preview.innerHTML='';formulaNotice.innerHTML='';candidates=[];
-  const assigned=model.columns.filter(k=>mapping[k]>=0),indexes=['name',...assigned].map(k=>mapping[k]);
+  const assigned=model.columns.filter(k=>mapping[k]>=0),indexes=['name',...(mapping.code>=0?['code']:[]),...assigned].map(k=>mapping[k]);
   if(mapping.name<0||!assigned.length){status.textContent='Elige la columna de partida y al menos una columna de costes.';return}
   if(new Set(indexes).size!==indexes.length){status.textContent='Una columna del archivo no puede representar dos datos diferentes.';return}
   if(!Number.isInteger(header)||header< -1||header>=source.length){status.textContent='Revisa la fila de encabezados.';return}
@@ -292,7 +302,8 @@ function importDialog(input,{live,allowNew,apply}){
    if(assigned.every(k=>values[k]===null))continue;
    const key=library.key(name);
    sourceNames.set(key,(sourceNames.get(key)||0)+1);
-   candidates.push({name,key,values,derived,review:summary==='review',target:''});
+   const code=mapping.code<0?'':String(row[mapping.code]??'').trim();
+   candidates.push({name,key,code,invalidCode:!!formula[mapping.code],values,derived,review:summary==='review',target:''});
   }
   if(unavailable.length){
    status.textContent='Excel no guardó un importe válido para las fórmulas de '+unavailable.slice(0,8).join(', ')+(unavailable.length>8?' y '+(unavailable.length-8)+' más':'')+'. Recalcula y guarda el libro, o exporta los valores a CSV.';
@@ -306,10 +317,24 @@ function importDialog(input,{live,allowNew,apply}){
   if(!candidates.length||candidates.length>200){status.textContent='Se necesitan entre una y 200 partidas interpretables.';return}
   for(const row of candidates){
    // A repeated name does not authorize creating a second accounting line.
+   if(row.invalidCode)continue;
+   if(row.code){
+    const hits=input.rows.filter(item=>item.id===row.code||item.activity_id===row.code);
+    if(hits.length===1)row.target=hits[0].id;
+    continue;
+   }
    row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&!row.review&&sourceNames.get(row.key)===1?'__new__':'';
   }
   const optionsForRows=input.rows.map((row,index)=>({id:row.id,label:row.name+(names.get(library.key(row.name))===null?' · fila '+(index+1):'')}));
-  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+esc(euro(r.values[k]))+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+(r.code?'<small> · '+esc(r.code)+'</small>':'')+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td>'+(mapping[k]<0?'—':'<input aria-label="'+esc(labels[k]+' · '+r.name)+'" data-import-edit="'+i+'" data-column="'+k+'" inputmode="decimal" value="'+esc(String(r.values[k]??'').replace('.',','))+'">')+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.querySelectorAll('[data-import-edit]').forEach(field=>field.oninput=()=>{
+   const candidate=candidates[+field.dataset.importEdit],key=field.dataset.column;
+   const value=field.value.trim(),amount=value?library.number(value):null;
+   candidate.values[key]=value&&amount===null?NaN:amount;
+   field.setAttribute('aria-invalid',String(Number.isNaN(candidate.values[key])));
+   const box=find('[data-import-confirm-formulas]');if(box)box.checked=false;
+   checkTargets();
+  });
   preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;const box=find('[data-import-confirm-formulas]');if(box)box.checked=false;checkTargets()});checkTargets();
  }
  function result(){
@@ -319,6 +344,8 @@ function importDialog(input,{live,allowNew,apply}){
   for(const candidate of candidates){
    if(!candidate.target)throw Error('Asigna las partidas u omite las filas que sean resúmenes.');
    if(candidate.target==='__skip__'&&candidate.review)continue;
+   if(model.columns.some(k=>Number.isNaN(candidate.values[k])))throw Error('Corrige el importe de '+candidate.name+'.');
+   if(model.columns.every(k=>candidate.values[k]===null))throw Error('Introduce algún importe para '+candidate.name+'.');
    let target=draft.rows.find(row=>row.id===candidate.target);
    if(candidate.target==='__new__'&&allowNew){target={id:'custom:'+crypto.randomUUID(),activity_id:null,name:candidate.name,offer:null,initial:null,updated:null};draft.rows.push(target)}
    if(!target)throw Error('Partida no disponible.');
