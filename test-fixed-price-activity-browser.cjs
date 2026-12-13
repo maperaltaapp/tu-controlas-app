@@ -105,8 +105,8 @@ async function checkFixedContract(reconciled){
   await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
   const worksheet=await page.evaluate(async work=>(await readAll('tc_cost_forecast_snapshots','work_id=eq.'+work)).find(r=>r.snapshot_type==='worksheet'),WORK);
   assert.equal(worksheet.worksheet_meta.totals.updated,contractTotal);
-  assert.equal(worksheet.worksheet_meta.actual_cost,reconciled?actual:null);
-  assert.equal(worksheet.worksheet_meta.remaining_cost,reconciled?contractTotal-actual:null);
+  assert.equal(worksheet.worksheet_meta.actual_cost,actual);
+  assert.equal(worksheet.worksheet_meta.remaining_cost,contractTotal-actual);
   const beforeGantt=await page.evaluate(work=>readAll('elite_work_economic_entries','work_id=eq.'+work),WORK);
   await page.evaluate(async work=>{openPlanning(work);await tcGanttAwaitReferences()},WORK);
   for(const part of saved.economic_terms[0].activity_allocations){
@@ -183,8 +183,8 @@ async function checkUnitContract(){
   await page.waitForFunction(()=>document.querySelector('#ecCellStatus')?.textContent.startsWith('Costes guardados'));
   const [worksheet]=await persisted();
   assert.equal(worksheet.worksheet_meta.input.rows.find(r=>r.activity_id===a).updated,1025);
-  assert.equal(worksheet.worksheet_meta.actual_cost,null);
-  assert.equal(worksheet.worksheet_meta.remaining_cost,null);
+  assert.equal(worksheet.worksheet_meta.actual_cost,400);
+  assert.equal(worksheet.worksheet_meta.remaining_cost,625);
   await page.locator('.ec-cost-sheet').waitFor();await page.locator('[data-sheet-contracts]').click();
   await forecast.locator('[data-contract-extra]').fill('50');
   await forecast.getByRole('button',{name:'Aplicar al borrador',exact:true}).click();
@@ -198,7 +198,7 @@ async function checkUnitContract(){
   assert.equal(await page.locator('[data-sheet-contracts]').isVisible(),true);
   assert.equal((await persisted()).length,1);
   assert.deepEqual(faults,[]);
-  console.log('PASS: unit forecast persists 400 estimated + 600 commitment + 25 other, rejects an unvalued or newer report');
+  console.log('PASS: unit forecast persists 400 actual + 600 commitment + 25 other, rejects an unvalued or newer report');
  }finally{if(browser)await browser.close();server.kill()}
 }
 (async()=>{await checkFixedContract(false);await checkFixedContract(true);await checkUnitContract()})().catch(err=>{console.error(err);process.exit(1)});
