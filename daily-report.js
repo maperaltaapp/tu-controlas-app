@@ -1,7 +1,7 @@
 /* Compact physical daily report. One server transaction saves report and Gantt. */
 (function(root){
 'use strict';
-const $=id=>document.getElementById(id),suggestedUnplannedCompany=Symbol('suggestedUnplannedCompany');
+const $=id=>document.getElementById(id),suggestedCompany=Symbol('suggestedCompany');
 let plan=null,draft=null,original=null,priorReport=null,priorUnavailable=false,busy=false,request=0,navigation=0,initialActivities='[]',copyNotice='',pendingSave=null;
 let partBookings,batchUnavailable=false;
 async function readReportBatch(saved,owner){
@@ -136,14 +136,17 @@ editDailyReport=async function(id=null,workId=null,day=planningToday()){
 function activeBooking(row,work,date){
  return row.work_id===work&&!row.unlinked_at&&(!row.entry_date||String(row.entry_date).slice(0,10)<=date)&&(!row.planned_end||String(row.planned_end).slice(0,10)>=date);
 }
-function newEntry(activity){
+function suggestedContractor(activity,date){
  const companies=typeof CONTRACTORS==='undefined'?[]:CONTRACTORS,assignments=reportBookings();
  const unplanned=!activity&&!reportable(plan).length;
- const linked=assignments.filter(row=>(activity?row.activity_id===activity.id:unplanned&&!row.activity_id)&&activeBooking(row,draft.work_id,draft.report_date));
+ const linked=assignments.filter(row=>(activity?row.activity_id===activity.id:unplanned&&!row.activity_id)&&activeBooking(row,draft.work_id,date));
  const candidates=new Set([activity?.contractor_id,...linked.map(row=>row.contractor_id)].filter(id=>id&&companies.some(c=>c.id===id&&!c.archived_at)));
- const assigned=partBookings!==null&&candidates.size===1?[...candidates][0]:null;
+ return partBookings!==null&&candidates.size===1?[...candidates][0]:null;
+}
+function newEntry(activity){
+ const assigned=suggestedContractor(activity,draft.report_date);
  // A suggested company does not imply a resource was used or a quantity was executed.
- return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:null,observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned,...(unplanned?{[suggestedUnplannedCompany]:true}:{})}:{})};
+ return {activity_id:activity?.id||null,activity_name:activity?.name||'',progress_pct:null,observations:'',workers:0,machines:0,...(assigned?{contractor_id:assigned,[suggestedCompany]:true}:{})};
 }
 const expandedCompanyRows=Symbol('expandedCompanyRows'),expandCompaniesOption="__expand_companies__";
 function companyOptions(activity,date){
@@ -230,13 +233,13 @@ function collect(){
   const company=$('daCompany'+i);
   if(company&&typeof company.value==='string'&&(company.value||null)!==(a.contractor_id||null)){
    a.contractor_id=company.value||null;
-   delete a[suggestedUnplannedCompany];
+   delete a[suggestedCompany];
    delete a.contractor_name;
    if(a.concept_id){a.concept_id=null;delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;}
   }else{
    const resource=$('daConcept'+i),quantity=$('daQuantity'+i);
    if(resource&&typeof resource.value==='string'&&(resource.value||null)!==(a.concept_id||null)){
-    a.concept_id=resource.value||null;if(a.concept_id)delete a[suggestedUnplannedCompany];delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;
+    a.concept_id=resource.value||null;if(a.concept_id)delete a[suggestedCompany];delete a.concept_name;delete a.concept_unit;delete a.actual_quantity;
    }else if(quantity&&typeof quantity.value==='string'){
     a.actual_quantity=quantity.value===''?null:Number(quantity.value);
    }
@@ -386,8 +389,17 @@ function openDailyBatch(){
    return;
   }
   editors.innerHTML=[...selected].sort().map(date=>{
-   if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(({[suggestedUnplannedCompany]:onlySuggested,...row})=>({...row,progress_pct:null,...(onlySuggested?{contractor_id:null}:{}),...(row.concept_id?{actual_quantity:null}:{})}))});
+   if(!entries.has(date))entries.set(date,{id:crypto.randomUUID(),date,activities:draft.activities.map(({[suggestedCompany]:onlySuggested,...row})=>{
+    // Keep an explicit choice, but never carry the source day's automatic assignment across dates.
+    if(onlySuggested){
+     const activity=row.activity_id&&reportable(plan).find(item=>item.id===row.activity_id);
+     row.contractor_id=activity?suggestedContractor(activity,date):null;
+    }
+    return {...row,progress_pct:null,...(row.concept_id?{actual_quantity:null}:{})};
+   })});
    const rows=entries.get(date).activities,skip=omitted.get(date);
+   const manualId=!editing&&rows.some(r=>!r.activity_id&&!r.contractor_id)?suggestedContractor(null,date):null;
+   const manualSuggestion=manualId?CONTRACTORS.find(c=>c.id===manualId):null;
    const fields=rows.map((row,index)=>{
     const isOmitted=!!skip?.has(index),name=row.activity_name||'Trabajo puntual';
     const toggle=!editing&&rows.length>1?`<button type="button" class="light" data-batch-toggle-date="${date}" data-batch-toggle-index="${index}" aria-label="${isOmitted?'Volver a incluir':'Quitar'} ${esc(name)} ${isOmitted?'en':'de'} esta jornada" ${!isOmitted&&rows.length-(skip?.size||0)===1?'disabled':''}>${isOmitted?'Volver a incluir':'Quitar de esta jornada'}</button>`:'';
@@ -396,7 +408,8 @@ function openDailyBatch(){
     const description=localRows.has(row)?`<label>Actividad<input required maxlength="160" value="${esc(row.activity_name)}" ${field('activity_name')}></label>`:'';
     const locked=editing&&row.activity_id&&!leaves(plan).some(item=>item.id===row.activity_id);
     const resources=resourceOptions(row,date),used=resources.find(item=>item.id===row.concept_id),companies=locked?'':companyOptions(row,date);
-    const companyField=companies?`<label>Empresa ejecutora<select ${field('contractor_id')}>${companies}</select></label>`:'';
+    const suggestion=!row.activity_id&&!row.contractor_id&&!row.workers?manualSuggestion:null;
+    const companyField=companies?`<label>Empresa ejecutora${suggestion?'<small data-batch-suggestion> Sugerida · '+esc(suggestion.name)+'</small>':''}<select ${field('contractor_id')}>${companies}</select></label>`:'';
     const resourceField=!locked&&resources.length?`<label>Recurso utilizado<select ${field('concept_id')}><option value="">Sin recurso indicado</option>${resources.map(item=>`<option value="${esc(item.id)}" ${item.id===row.concept_id?'selected':''}>${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>`:'';
 
     const company=row.contractor_name||(row.contractor_id?CONTRACTORS.find(c=>c.id===row.contractor_id)?.name:'');
@@ -615,7 +628,7 @@ renderFollowEditor=function(){
    const restore=company=>{
     if(session?.user?.id!==owner||!session?.access_token||epoch!==sessionEpoch||nav!==navigation||token!==request||draft!==context||draft.work_id!==work||draft.activities[index]!==row||busy)return;
     if(company?.user_id===owner&&!company.archived_at){
-     row.contractor_id=company.id;delete row[suggestedUnplannedCompany];delete row.contractor_name;
+     row.contractor_id=company.id;delete row[suggestedCompany];delete row.contractor_name;
      row.concept_id=null;delete row.concept_name;delete row.concept_unit;delete row.actual_quantity;
     }
     renderFollowEditor();$(field.id)?.focus();
@@ -676,6 +689,7 @@ renderFollowEditor=function(){
     if(hasExecution){
      if(!confirm('¿Cambiar a «'+selected.name+'» y conservar el avance, el personal y los recursos de esta fila?'))return;
      if(!current()||busy)return;
+     delete next[suggestedCompany];
      for(const key of ['progress_pct','workers','machines','contractor_id','contractor_name','concept_id','concept_name','concept_unit','actual_quantity']){
       if(Object.hasOwn(row,key))next[key]=row[key];else delete next[key];
      }

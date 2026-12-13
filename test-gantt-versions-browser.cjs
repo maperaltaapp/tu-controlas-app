@@ -1597,6 +1597,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     }
     await page.locator('#closeTask').click();
    }
+   await page.evaluate(work=>editDailyReport(null,work,'2026-11-19'),noGanttWork);
+   await page.locator('#dailyManual').click();
+   await page.fill('#daName0','Trabajo eventual QA');
+   await page.locator('#dailyBatch').click();
+   await page.locator('[data-batch-date-button="2026-11-19"]:enabled').waitFor({timeout:6000});
+   assert.equal(await page.locator('[data-batch-suggestion]').count(),1);
+   assert.equal(await page.locator('select[data-batch-field=contractor_id]').inputValue(),'','A suggestion does not constitute execution');
+   await page.getByRole('button',{name:'Volver al parte'}).click();
    await page.evaluate(async work=>{
     const existing=readAll;
     readAll=async (table,query,...args)=>{
@@ -1687,6 +1695,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.locator('#daConcept0').inputValue(),'','Do not imply a machine was used');
    assert.equal(await page.locator('#daConcept0 option').nth(1).getAttribute('value'),suggestedPart.preferred);
    assert.equal(await page.locator('#daQuantity0').count(),0);
+   await page.locator('#dailyBatch').click();
+   const previousDay=page.locator('[data-batch-date-button="2026-10-17"]:enabled');
+   await previousDay.click({timeout:6000});
+   assert.equal(await page.locator('select[data-batch-field=contractor_id][data-batch-date="2026-10-17"]').inputValue(),'','Future bookings cannot carry to another day');
+   assert.equal(await page.locator('select[data-batch-field=contractor_id][data-batch-date="2026-10-18"]').inputValue(),companyId);
+   await previousDay.click();
+   await page.getByRole('button',{name:'Volver al parte'}).click();
    await page.evaluate(work=>editDailyReport(null,work,'2026-10-19'),suggestedPart.work);
    assert.equal(await page.locator('#daCompany0').inputValue(),'','Several companies require the user to choose');
    assert.equal(await page.locator('#daConcept0').count(),0);
