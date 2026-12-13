@@ -82,7 +82,8 @@ function renderIncidents(){
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||incidentWorks.has(w.id)||w.id===incidentWork);
  const workNames=new Map(works.map(w=>[w.id,w.name]));
  const companyNames=new Map(CONTRACTORS.map(c=>[c.id,c.name]));
- const indexed=incidents.filter(row=>row.user_id===owner&&(!incidentWork||row.work_id===incidentWork)&&(!incidentCompany||row.contractor_id===incidentCompany)).map(row=>({row,entry:tcSearchIndex(row.description,row.followup,row.activity_name,workNames.get(row.work_id),companyNames.get(row.contractor_id),STATES[row.status],SEVERITY[row.severity])}));
+ const workTerms=new Map(works.map(w=>[w.id,workSearchTerms(w)]));
+ const indexed=incidents.filter(row=>row.user_id===owner&&(!incidentWork||row.work_id===incidentWork)&&(!incidentCompany||row.contractor_id===incidentCompany)).map(row=>({row,entry:tcSearchIndex(row.incident_date,row.description,row.followup,row.activity_name,workTerms.get(row.work_id),companyNames.get(row.contractor_id),STATES[row.status],SEVERITY[row.severity])}));
  const renderRow=i=>{
   const workName=workNames.get(i.work_id)||(i.work_id?'Obra':'Sin obra');
   const details=[!company&&companyNames.get(i.contractor_id),workName,i.activity_name].filter(Boolean).join(' · ');
@@ -95,7 +96,7 @@ function renderIncidents(){
   <div class="tc-incident-toolbar"><h2>${company?esc(company.name):'Incidencias'}</h2><button id="incNew" class="dark">+ Incidencia</button></div>
   ${company?'<button type="button" class="light" id="incCompanies">Volver a Empresas</button>':''}
   <div class="form-pair tc-incident-filters">
-   <label class="tc-incident-search">Buscar<input type="search" id="incSearch" placeholder="Descripción, empresa, obra…" value="${esc(incidentQuery)}"></label>
+   <label class="tc-incident-search">Buscar<input type="search" id="incSearch" placeholder="Descripción, empresa, obra o fecha…" value="${esc(incidentQuery)}"></label>
    <label>Obra<select id="incWork"><option value="">Todas</option>${works.map(w=>`<option value="${esc(w.id)}" ${incidentWork===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
    <label>Estado<select id="incState">${fieldOptions({all:'Todos',...STATES},incidentState)}</select></label>
    <label>Desde<input id="incFrom" type="date" value="${esc(incidentFrom)}"></label>
@@ -110,7 +111,7 @@ function renderIncidents(){
  function draw(){
   if(!current())return;
   const invalid=incidentFrom&&incidentTo&&incidentFrom>incidentTo;
-  const words=tcSearchWords(incidentQuery);
+  const words=journalSearchWords(incidentQuery);
   shown=invalid?[]:indexed.filter(({row,entry})=>(incidentState==='all'||row.status===incidentState)&&(!incidentFrom||row.incident_date>=incidentFrom)&&(!incidentTo||row.incident_date<=incidentTo)&&(!words.length||tcSearchIndexMatches(entry,words))).map(({row})=>row);
   const grouping=!!company&&incidentState==='all',activeRows=grouping?shown.filter(row=>row.status!=='resolved'):shown;
   const resolved=grouping?shown.filter(row=>row.status==='resolved'):[];

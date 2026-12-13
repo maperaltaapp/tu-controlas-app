@@ -701,6 +701,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(await incidentPreview.evaluate(el=>el.clientHeight<el.scrollHeight),'Long incidents are clamped in the register');
   assert(await page.locator('.tc-incident-table').evaluate(table=>table.getBoundingClientRect().right<=innerWidth+2));
   const incidentDay=await workIncident.locator('time').getAttribute('datetime');
+  const [incYear,incMonth,incDay]=incidentDay.split('-');
+  for(const date of [incidentDay,Number(incDay)+'/'+Number(incMonth)+'/'+incYear.slice(2)]){
+   await page.fill('#incSearch','aridós fin incidencia '+date);
+   assert.equal(await workIncident.count(),1);
+  }
+  await page.fill('#incSearch','aridós fin incidencia 1/1/2000');
+  assert.equal(await workIncident.count(),0);
   await page.fill('#incSearch','aridós fin incidencia');
   await page.locator('#incSummary').getByText('1 incidencia',{exact:true}).waitFor();
   assert.equal(await generalIncident.count(),0,'Search matches the full text and company name without accents');
@@ -1334,6 +1341,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(await csvButton.isVisible());
   await page.evaluate(()=>delete window.originalHistoryInput);
 
+  const [partYear,partMonth,partDay]=(await page.locator('[data-report-id] time').getAttribute('datetime')).split('-');
+  await search.fill('bomba estacionaria '+Number(partDay)+'/'+Number(partMonth)+'/'+partYear);
+  assert.equal(await page.locator('[data-report-id]').count(),1);
   await search.fill('bomba estacionaria 2,5 h');
   assert.equal(await page.locator('[data-report-id]').count(),1);
   const pendingCsv=page.waitForEvent('download');

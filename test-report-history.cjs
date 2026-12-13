@@ -7,7 +7,11 @@ const context=vm.createContext({console,session:{access_token:'qa',user:{id:'a'}
  reads.push({table,work,select,dates});
  if(select==='work_id')return Promise.resolve(records.filter(row=>work.slice(4,-1).split(',').includes(row.work_id)).map(row=>({work_id:row.work_id})));
  return new Promise((resolve,reject)=>{resolveRead=rows=>resolve(rows.filter(row=>(!work||row.work_id===work.slice(3))&&dates.every(term=>{const [op,date]=term.split('.');return op==='eq'?row.report_date===date:op==='gte'?row.report_date>=date:row.report_date<=date})));rejectRead=reject})
-},editDailyReport:(...args)=>edits.push(args)});context.window=context;const searchHelper=fs.readFileSync('index.html','utf8').split('\n').filter(line=>/^function tcSearch(?:Normalize|Words|Index|IndexMatches|Matches)\(/.test(line)).join('\n');assert(searchHelper);vm.runInContext(searchHelper,context);vm.runInContext(fs.readFileSync('report-history.js','utf8'),context);
+},editDailyReport:(...args)=>edits.push(args)});context.window=context;const searchHelper=fs.readFileSync('index.html','utf8').split('\n').filter(line=>/^function tcSearch(?:Normalize|Words|Index|IndexMatches|Matches)\(/.test(line)).join('\n');assert(searchHelper);{
+ const source=fs.readFileSync('index.html','utf8');
+ vm.runInContext(source.slice(source.indexOf('function portfolioSearchDate('),source.indexOf('function works(){',source.indexOf('function portfolioSearchDate(')))+source.slice(source.indexOf('function workDetails('),source.indexOf('function workMapUrl(')),context);
+}
+vm.runInContext(searchHelper,context);vm.runInContext(fs.readFileSync('report-history.js','utf8'),context);
 const records=[{id:'1',work_id:'a',report_date:'2026-11-18',notes:'Anterior'},{id:'2',work_id:'a',report_date:'2026-11-20',notes:'Actual'},{id:'3',work_id:'b',report_date:'2026-11-19',notes:'Archivada'},{id:'4',work_id:'a',report_date:'2026-11-19',notes:'Intermedia'}];
 records[0].activities=[{contractor_id:'a-id',contractor_name:'Nombre anterior'}];
 records[1].activities=[{contractor_id:'a-id',contractor_name:'Áridos'}];
