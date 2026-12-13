@@ -1334,6 +1334,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert(await csvButton.isVisible());
   await page.evaluate(()=>delete window.originalHistoryInput);
 
+  await search.fill('bomba estacionaria 2,5 h');
+  assert.equal(await page.locator('[data-report-id]').count(),1);
   const pendingCsv=page.waitForEvent('download');
   await page.getByRole('button',{name:'Descargar CSV',exact:true}).click();
   const csvDownload=await pendingCsv;

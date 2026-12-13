@@ -100,7 +100,7 @@ const resourceNumber=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3});
 const jornalUnit=unit=>/^jornal(?:es)?$/i.test(String(unit||'').trim());
 const jornalLabel=count=>count===1?'jornal':'jornales';
 const conciseLaborName=name=>/^mano de obra$/i.test(String(name||'').trim())?'':name;
-function reportResources(report,company=''){
+function reportResources(report,company='',showCompany=false){
  const current=reportActivities(report,company).map(a=>{
   const parts=[];
   if(Number.isFinite(a.actual_quantity)&&a.actual_quantity>=0&&a.concept_unit){
@@ -109,7 +109,8 @@ function reportResources(report,company=''){
   }
   if(!hasRecordedResource(a)&&Number.isFinite(a.workers)&&a.workers>0)
    parts.push(resourceNumber.format(a.workers)+' '+(a.workers===1?'operario':'operarios'));
-  return {activity:a.activity_name||'',text:parts.join(' · ')};
+  const activity=showCompany?[a.contractor_name,a.activity_name].filter(Boolean).join(' · '):a.activity_name||'';
+  return {activity,text:parts.join(' · ')};
  }).filter(row=>row.text);
  return current.concat(historicalResources(report,company).map(item=>{
   if(item.kind==='operario'&&item.unit==='día'&&item.duration===1){
@@ -124,11 +125,13 @@ function reportTable(rows,works,workId,company){
  const workById=new Map(works.map(work=>[work.id,work]));
  return '<table class="tc-report-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Descripción</th><th scope="col">Recursos</th></tr></thead><tbody>'+rows.map(r=>{
   const work=workById.get(r.work_id),activities=reportActivities(r,company);
+  const companies=new Set(activities.map(a=>a.contractor_id||a.contractor_name||''));
+  const showCompany=!company&&companies.size>1;
   const names=[...new Set(activities.map(a=>a.contractor_name).filter(Boolean))].join(', ');
   const note=String(r.notes||'').trim()||String(r.progress_note||'').trim();
   const workDone=activities.map(a=>String(a.activity_name||'').trim());
   const description=[...new Set(workDone.filter(Boolean))].join(' · ')||'Parte de obra';
-  const summary=[names,description].filter(Boolean).join(' · '),resources=reportResources(r,company);
+  const summary=[names,description].filter(Boolean).join(' · '),resources=reportResources(r,company,showCompany);
   const known=new Set(workDone.filter(Boolean).map(text=>text.replace(/\s+/g,' ')));
   const notes=[];
   for(const value of [note,...activities.map(activity=>activity.observations)]){
@@ -138,7 +141,7 @@ function reportTable(rows,works,workId,company){
   }
   const noteText=notes.join(' · ');
   const observations=noteText?'<small class="tc-report-observations">'+esc(noteText)+'</small>':'';
-  const resourceView=resources.map(item=>'<div>'+(resources.length>1&&item.activity?'<small>'+esc(item.activity)+'</small>':'')+esc(item.text)+'</div>').join('')||'—';
+  const resourceView=resources.map(item=>'<div>'+((showCompany||resources.length>1)&&item.activity?'<small>'+esc(item.activity)+'</small>':'')+esc(item.text)+'</div>').join('')||'—';
   return '<tr data-hold-kind="report" data-hold-id="'+esc(r.id)+'" data-report-id="'+esc(r.id)+'" tabindex="0" aria-label="'+esc('Abrir parte del '+shortDate(r.report_date)+' de '+(work?.name||'Obra'))+'"><td><time datetime="'+esc(r.report_date)+'">'+shortDate(r.report_date)+'</time></td><td>'+(!workId?'<b class="tc-report-work">'+esc(work?.name||'Obra')+'</b>':'')+'<span>'+esc(summary)+'</span>'+observations+'</td><td class="tc-report-resources">'+resourceView+'</td></tr>';
  }).join('')+'</tbody></table>'+(rows.length?'':'<p class="small">No hay partes para estos filtros.</p>');
 }
@@ -227,7 +230,15 @@ renderFollowup=function({pending=false}={}){
   const words=tcSearchWords(query);
   if(words.length){
    // Normalize each row only once for this work/company/date selection.
-   index??=candidates.map(row=>({row,entry:tcSearchIndex(workById.get(row.work_id)?.name,row.notes,row.progress_note,historicalResources(row,company).map(a=>a.name),reportActivities(row,company).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]))}));
+   index??=candidates.map(row=>{
+    const resources=reportResources(row,company).map(item=>item.text);
+    const date=shortDate(row.report_date);
+    const entry=tcSearchIndex(workById.get(row.work_id)?.name,row.notes,row.progress_note,
+     row.report_date,date,date.slice(0,6)+row.report_date.slice(0,4),
+     resources,resources.map(label=>label.replace(/(\d),(\d)/g,'$1.$2')),
+     reportActivities(row,company).map(a=>[a.activity_name,a.contractor_name,a.concept_name,a.observations]));
+    return {row,entry};
+   });
    shown=index.filter(({entry})=>tcSearchIndexMatches(entry,words)).map(({row})=>row);
   }else shown=candidates;
   const key=JSON.stringify([work,filters.kind,filters.day,filters.from,filters.to,company,words]);

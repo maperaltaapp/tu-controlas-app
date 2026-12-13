@@ -118,10 +118,10 @@ node('reportCompany').onchange({target:{value:'b-id'}});assert.match(node('repor
 // The search and the displayed/exported activities honor the same company scope.
 records[1].activities[0].activity_name='Extendido';
 records[1].activities[0].observations='Compactación verificada';
-records[1].activities.push({contractor_id:'b-id',contractor_name:'Hormigón',activity_name:'Bombeo auxiliar',concept_name:'Bomba móvil',observations:'Revisión de manguera'});
+records[1].activities.push({contractor_id:'b-id',contractor_name:'Hormigón',activity_name:'Bombeo auxiliar',concept_name:'Bomba móvil',actual_quantity:2.5,concept_unit:'h',observations:'Revisión de manguera'});
 const typeSearch=value=>node('reportSearch').oninput({target:{value,selectionStart:value.length}});
 node('reportCompany').onchange({target:{value:'a-id'}});
-for(const term of ['bombeo','bomba movil','manguera','hormigon','extendido manguera']){
+for(const term of ['2,5 h','bombeo','bomba movil','manguera','hormigon','extendido manguera']){
  typeSearch(term);assert(!node('reportResults').innerHTML.includes('data-report-id="2"'),'Incorrect result for company A / '+term);
  assert.equal(node('reportExportCsv').hidden,true);
 }
@@ -134,6 +134,11 @@ typeSearch('obra a actual');assert(node('reportResults').innerHTML.includes('dat
 node('reportCompany').onchange({target:{value:'b-id'}});
 typeSearch('manguera');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
 node('reportCompany').onchange({target:{value:''}});
+for(const term of ['20/11/26 2,5 h','20/11/2026 2.5 h','2026-11-20 bomba']){
+ typeSearch(term);
+ assert.match(node('reportResults').innerHTML,/<small>Hormigón · Bombeo auxiliar<\/small>2,5 h · Bomba móvil/);
+ assert.equal(node('reportExportCsv').hidden,false);
+}
 typeSearch('bomba movil');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
 typeSearch('');assert(node('reportResults').innerHTML.includes('Intermedia'));
 // A failed scope change keeps the filters usable and cannot expose the previous results.
