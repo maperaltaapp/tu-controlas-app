@@ -3,6 +3,7 @@
 'use strict';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3});
+const viewState=new Map();
 function series(reports,work,cut,activity=''){
  const groups=new Map(),seen=new Set();
  for(const r of reports){
@@ -20,8 +21,9 @@ function series(reports,work,cut,activity=''){
 }
 function mount(body,{work,date,valid,read}){
  if(body.querySelector('[data-resource-panel]'))return;
- const fold=document.createElement('details');fold.className='ec-card ec-fold';fold.dataset.resourcePanel='';fold.innerHTML='<summary>Recursos de la obra</summary><div data-resources-content></div>';body.append(fold);
- let loaded=false,reports=[],month=date.slice(0,7),activity='',selected='';
+ const state=viewState.get(work)||{open:false,month:date.slice(0,7),activity:'',selected:''};viewState.set(work,state);
+ const fold=document.createElement('details');fold.className='ec-card ec-fold';fold.dataset.resourcePanel='';fold.innerHTML='<summary>Recursos de la obra</summary><div data-resources-content></div>';fold.open=state.open;body.append(fold);
+ let loaded=false,reports=[],{month,activity,selected}=state;
  const host=fold.lastElementChild,current=()=>valid()&&fold.isConnected;
  function paint(){
   if(!current())return;
@@ -72,12 +74,13 @@ function mount(body,{work,date,valid,read}){
     return '<text x="'+x(t)+'" y="152" text-anchor="middle">'+new Date(t).toISOString().slice(5,10).split('-').reverse().join('/')+'</text>';
    }).join('');
    chart.innerHTML='<p class="small">Acumulado ('+esc(g.unit)+')</p><svg viewBox="0 0 322 162" role="img" aria-label="'+esc('Acumulado de '+g.name+' en '+g.unit)+'"><g fill="#425b73" font-size="12">'+ticks+dates+'</g><path d="'+path+'" stroke="#244d70" stroke-width="2.5" fill="none"/><circle cx="302" cy="'+y(g.total)+'" r="3" fill="#244d70"/></svg><details><summary>Ver valores por fecha</summary><table><thead><tr><th>Fecha</th><th>Cantidad</th><th>Acumulado</th></tr></thead><tbody>'+points.map(p=>'<tr><td>'+esc(p.date)+'</td><td>'+number.format(p.quantity)+'</td><td>'+number.format(p.total)+' '+esc(g.unit)+'</td></tr>').join('')+'</tbody></table></details>'}else chart.textContent='Sin cantidades para esta actividad.';
-  host.querySelector('[data-activity]').onchange=e=>{activity=e.target.value;paint()};host.querySelector('[data-resource]').onchange=e=>{selected=e.target.value;paint()};
-  host.querySelector('[data-month-input]').onchange=e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){month=e.target.value;paint()}};
-  for(const button of host.querySelectorAll('[data-month]'))button.onclick=()=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+Number(button.dataset.month));month=d.toISOString().slice(0,7);paint()};
+  host.querySelector('[data-activity]').onchange=e=>{activity=e.target.value;state.activity=activity;paint()};host.querySelector('[data-resource]').onchange=e=>{selected=e.target.value;state.selected=selected;paint()};
+  host.querySelector('[data-month-input]').onchange=e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){month=e.target.value;state.month=month;paint()}};
+  for(const button of host.querySelectorAll('[data-month]'))button.onclick=()=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+Number(button.dataset.month));month=d.toISOString().slice(0,7);state.month=month;paint()};
  }
  async function load(){if(!current()||loaded)return;host.innerHTML='<p role="status">Cargando recursos…</p>';try{const rows=await read();if(!current())return;reports=rows;loaded=true;paint()}catch(e){if(!current())return;host.innerHTML='<p role="status">No se pudieron cargar los recursos.</p><button type="button">Reintentar</button>';host.querySelector('button').onclick=load}}
- fold.ontoggle=()=>{if(fold.open)load()};
+ fold.ontoggle=()=>{state.open=fold.open;if(fold.open)load()};
+ if(state.open)void load();
 }
 root.TCResourceCalendar={series,mount};if(typeof module==='object')module.exports=root.TCResourceCalendar;
 })(typeof window==='undefined'?globalThis:window);

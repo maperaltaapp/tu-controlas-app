@@ -515,6 +515,18 @@ gRender=function(){
   input.onblur=()=>{if(activeInput()&&s.progressEdit.keyboard)saveProgressEdit();};
   input.onpointercancel=()=>{if(activeInput()){s.progressEdit=null;gRender();}};
  });
+ const reportCut=planningToday(),reportOwner=session?.user?.id;
+ root.TCResourceCalendar?.mount(fieldset,{
+  work,date:reportCut,
+  valid:()=>progressAlive(s,epoch,work),
+  read:async()=>{
+   if(!reportOwner)throw Error('Sesión no disponible.');
+   const reports=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(work)+'&report_date=lte.'+encodeURIComponent(reportCut)+'&order=report_date.asc,id.asc','id,user_id,work_id,report_date,activities');
+   if(!progressAlive(s,epoch,work))return [];
+   if(!Array.isArray(reports)||reports.some(row=>row.work_id!==work||row.user_id!==reportOwner||row.report_date>reportCut))throw Error('Los partes de la obra no coinciden con la sesión actual.');
+   return reports;
+  }
+ });
 };
 document.addEventListener('pointerdown',event=>{
  if(!state?.progressMode||!state.progressEdit||state.progressEdit.failed||event.target.closest?.('.gv-progress-bar,[data-gv-resources]'))return;
