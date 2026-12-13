@@ -1,4 +1,4 @@
--- Propuesta sin aprobar. Ejecutar solo en la base ficticia de QA.
+-- Emergency rollback reference. Validate the current guard hash and coordinate the app version before use.
 begin;
 do $patch$
 declare

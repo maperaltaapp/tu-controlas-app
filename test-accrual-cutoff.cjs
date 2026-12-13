@@ -62,7 +62,7 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  console.log('Guard hash before:',(await db.query("select md5(prosrc) hash from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0].hash);
  // Only the disposable PostgreSQL fixture may receive the proposed guard patch.
  const guardBefore=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
- await db.exec(fs.readFileSync('proposals/beta-f10-corte-factura/candidate.sql','utf8'));
+ await db.exec(fs.readFileSync('supabase/migrations/20261210165942_beta_f10_registered_costs_invoice_cutoff_v2.sql','utf8'));
  clientRule='cutoff-v2';
  const guardAfter=(await db.query("select md5(prosrc) digest,proacl::text acl,prosecdef security_definer from pg_proc where oid='elite_private.tc_check_cost_sheet()'::regprocedure")).rows[0];
  assert.equal(guardAfter.acl,guardBefore.acl);assert.equal(guardAfter.security_definer,guardBefore.security_definer);

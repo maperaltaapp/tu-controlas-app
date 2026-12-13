@@ -1,4 +1,4 @@
--- Propuesta sin aprobar. Ejecutar solo en la base ficticia de QA.
+-- Historical QA copy. Canonical deployed migration is in supabase/migrations/20261210165942_beta_f10_registered_costs_invoice_cutoff_v2.sql.
 begin;
 do $patch$
 declare
