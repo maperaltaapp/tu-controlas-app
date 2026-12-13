@@ -367,6 +367,40 @@ function costAxisLimit(value){
  const unit=[1,2,2.5,5,10].find(n=>n*base>=raw)||10;
  return unit*base*5;
 }
+function partsEstimateCard(entries,date,reports=[]){
+ const seriesByCompany=root.TCExecutionCosts?.estimatedPartsTimeline(entries,date,reports);
+ if(!seriesByCompany?.size)return '';
+ const cutLabel=new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(date+'T12:00:00Z'));
+ const dates=[...new Set([date,...[...seriesByCompany.values()].flatMap(series=>[...series.keys()])])]
+  .filter(d=>civilDay(d)&&d<=date).sort();
+ if(!dates.length)return '';
+ const first=day(dates[0]),last=day(dates.at(-1)),span=Math.max(1,last-first),x=n=>70+(day(n)-first)/span*570;
+ const values=new Map();let maximum=0;
+ for(const [company,changes] of seriesByCompany){
+  let total=0;const points=[];let started=false;
+  for(const d of dates){
+   total=Math.round((total+(changes.get(d)||0))*100)/100;
+   if(changes.has(d))started=true;
+   if(started){points.push({date:d,value:total});maximum=Math.max(maximum,total);}
+  }
+  values.set(company,points);
+ }
+ if(!maximum)return '';
+ const limit=costAxisLimit(maximum),y=value=>190-value/limit*165;
+ const palette=['#246c9e','#c46b1b','#16835d','#7540a5','#687887','#b74444','#148b99','#927523'];
+ const format=value=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',maximumFractionDigits:0,notation:value>=1000000?'compact':'standard'}).format(value);
+ const exact=value=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(value);
+ const grid=Array.from({length:5},(_,i)=>{const amount=limit*i/4,at=y(amount);return `<line x1="70" x2="640" y1="${at}" y2="${at}" stroke="#e0e6ed"/><text x="64" y="${at+4}" text-anchor="end">${escape(format(amount))}</text>`}).join('');
+ const dateIndexes=[...new Set([0,Math.floor((dates.length-1)/2),dates.length-1])];
+ const xLabels=dateIndexes.map(i=>`<text x="${x(dates[i])}" y="218" text-anchor="${i===0?'start':i===dateIndexes.at(-1)?'end':'middle'}">${dates[i].slice(8,10)}/${dates[i].slice(5,7)}</text>`).join('');
+ const lines=[...values].map(([company,points],i)=>{
+  const color=palette[i%palette.length],path=points.map((p,j)=>(j?'L':'M')+x(p.date).toFixed(2)+' '+y(p.value).toFixed(2)).join(' ');
+  const total=points.at(-1)?.value??0;
+  return (points.length===1?`<circle cx="${x(points[0].date)}" cy="${y(total)}" r="3" fill="${color}"/>`:'')+`<path data-estimate-company="${escape(company)}" d="${path}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"><title>${escape(company)} · ${escape(exact(total))} al corte</title></path>`;
+ }).join('');
+ const legend=[...values.keys()].map((company,i)=>{const total=values.get(company).at(-1)?.value??0;return `<li><i style="--estimate-color:${palette[i%palette.length]}"></i><span>${escape(company)}</span><strong>${escape(exact(total))}</strong></li>`}).join('');
+ return `<section class="ec-card ec-parts-estimates" aria-labelledby="ecPartsEstimateTitle"><h2 id="ecPartsEstimateTitle">Costes estimados de Partes por empresa</h2><p class="ec-source">Valoraciones de partes · corte ${escape(cutLabel)} · excluidas del coste real acumulado</p><div class="ec-parts-estimate-plot"><svg viewBox="0 0 680 235" role="img" aria-label="Coste estimado acumulado de Partes por empresa hasta ${escape(cutLabel)}">${grid}${xLabels}${lines}<line x1="${x(date)}" x2="${x(date)}" y1="20" y2="190" stroke="#9caabb" stroke-dasharray="4 4"/></svg></div><ul class="ec-parts-estimate-legend">${legend}</ul></section>`;
+}
 function graph(data,amountScale=null){
  const points=data.points;if(!points.some(p=>Number.isFinite(p.real)||Number.isFinite(p.planned)||Number.isFinite(p.forecast)))return '';
  const lo=day(points[0].date),hi=day(points.at(-1).date);
@@ -502,7 +536,7 @@ function saleSaveState(before,rows,pending,{id,owner,cut}){
   cents(sorted[0].amount)===cents(pending)&&sorted.slice(1).every(row=>cents(row.amount)===0))return 'saved';
  return 'conflict';
 }
-if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,costInitialReference,initialBarReference,applyWorksheetAmounts,initialCostSeries,saleSaveState};
+if(typeof document==='undefined')return {DEMO,physical,physicalMeasurement,reportMeasurements,reportProgressCurve,lacksActivities,planned,curve,finance,example,graph,approximateSeries,costProjection,rateCostProjection,costAxisLimit,partsEstimateCard,costInitialReference,initialBarReference,applyWorksheetAmounts,initialCostSeries,saleSaveState};
 
 const marginLib=root.TCCostMargin,weightLib=root.TCWeights;
 if(!marginLib||!weightLib||!root.TCExecutionCosts)throw Error('Falta el módulo de previsiones económicas o ponderación');
@@ -521,7 +555,7 @@ function validLedgerEntry(entry){
 const readEntries=async id=>{
  const received=await readAll('elite_work_economic_entries','work_id=eq.'+encodeURIComponent(id)+'&order=entry_date.asc,id.asc');
  // Use the same confirmed postings in the chart, sheet and PMI; an absent amount is not zero.
- const raw=received.filter(validLedgerEntry),active=root.TCExecutionCosts.active(raw);
+ const raw=received.filter(validLedgerEntry),active=root.TCExecutionCosts.active(raw).filter(row=>!row._derived);
  Object.defineProperty(active,'raw',{value:raw});return active;
 };
 const readForecasts=id=>readAll('tc_cost_forecast_snapshots','work_id=eq.'+encodeURIComponent(id)+'&order=as_of.asc,created_at.asc');
@@ -546,7 +580,7 @@ function costCard(data,margin,pmi,progressData,scope,selected){
   let previous=0;for(const [cut,value] of [...checkpoints].sort((a,b)=>a[0].localeCompare(b[0]))){actual.set(cut,value-previous);previous=value}
  }
  const manual=data.worksheet?.worksheet_meta.input.actual_mode==='manual';
- const realAtCut=raw&&!manual?root.TCCostSheet.registeredActual(raw,date):actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
+ const realAtCut=manual?data.worksheetActual:raw?root.TCCostSheet.registeredActual(raw,date):actual.size?[...actual.values()].reduce((a,b)=>a+b,0):null;
  const projection=scope.allowSchedule?costProjection({plan,date,actual:realAtCut,forecast:margin.forecast,worksheet:data.worksheet,entries}):null;
  const end=projection?.end;
  const final=VALID(margin.forecast?.total_cost)?margin.forecast.total_cost:null;
@@ -607,19 +641,21 @@ function comparison(title,values,format,initialSource){
  return `<section><h3>${title}</h3><div class="compare-bars">${values.map((v,i)=>`<div>${comparisonValue(v,format)}<div class="bar-space" style="--zero:${base}%"><i style="bottom:${base+Math.min(v,0)/span*100}%;height:${Math.abs(v)/span*100}%;background:${title==='Márgenes'?(v<0?'#ae4141':'#197764'):['#8299ac','#367bb0','#18395a'][i]}"></i></div><small${i===1&&initialSource?` title="${escape(initialSource)}"`:''}>${labels[i]}</small></div>`).join('')}</div></section>`;
 }
 function progressCard(data,chart=curve(data.plan,data.date)){
- const {plan,date}=data,measurement=physicalMeasurement(plan,date),historic=data.reportMeasurements?.length>0;
- if(historic)chart=reportProgressCurve(data.reportMeasurements,date);
- const actual=historic?data.reportMeasurements.at(-1).real:measurement.value,target=planned(plan,date);
+ const {plan,date}=data,measurement=physicalMeasurement(plan,date);
+ const readings=(data.reportMeasurements||[]).filter(point=>point.date<=date),historic=readings.length>0;
+ if(historic)chart=reportProgressCurve(readings,date);
+ const actual=historic?readings.at(-1).real:measurement.value,target=planned(plan,date);
  const partial=!historic&&actual!==null&&!measurement.complete,delta=actual===null||target===null||partial?null:actual-target;
  const rows=leaves(plan.phases||[]),measured=measurement.count;
- const last=historic?data.reportMeasurements.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>validObservation(o,date)).map(o=>o.date)).sort().at(-1);
- const count=historic?data.reportMeasurements.length:0;
+ const last=historic?readings.at(-1).date:rows.flatMap(p=>(p.observations||[]).filter(o=>validObservation(o,date)).map(o=>o.date)).sort().at(-1);
+ const count=historic?readings.length:0;
  const coverage=historic?(count+(count===1?' medición de parte':' mediciones de partes')):measured?`Medición en ${measured} de ${rows.length} partidas`:'Sin mediciones';
  const gap=delta===null?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta)+' pp frente al plan';
  const milestone=(plan.phases||[]).filter(p=>p.milestone&&p.end>=date&&p.activity_status!=='done').sort((a,b)=>a.end.localeCompare(b.end))[0];
  const hasCurve=chart.points.some(p=>Number.isFinite(p.planned)||Number.isFinite(p.real));
  return `<section class="ec-card ec-progress" aria-labelledby="ecProgressTitle">
   <h2 id="ecProgressTitle">Avance físico</h2><small class="ec-source">${plan.baseline_at?'Planificación V'+(Number(plan.reference_version)||0):'Sin referencia de planificación aprobada'}</small>
+ <p class="ec-source ec-progress-cut-date">Fecha de corte: <time datetime="${escape(date)}">${escape(workDateLabel(date))}</time></p>
  <dl class="ec-lead-values"><div><dt>${partial?'Avance confirmado (parcial)':'Real medido'}</dt><dd>${percent(actual)}</dd></div><div><dt>Previsto</dt><dd>${percent(target)}</dd></div></dl>
   ${gap?`<p class="ec-difference">${gap}</p>`:''}
   ${graph({...chart,cut:date,trend:chart.projection?chart.trend.filter(p=>p.date>=chart.projection.from):[]})}
@@ -669,6 +705,25 @@ async function refreshCertification(view){
  renderSummary(body,data);
  for(const fold of folds){if(fold.dataset.resourcePanel!==undefined)body.append(fold);else if(fold.id)body.querySelector('#'+CSS.escape(fold.id))?.replaceWith(fold);}
 }
+async function loadPartEstimates(view,body){
+ const data=view.data,cut=summaryCut(data),token=Symbol();
+ view.estimateToken=token;
+ const current=()=>validView(view)&&view.page==='summary'&&view.estimateToken===token&&summaryCut(data)===cut;
+ try{
+  const reports=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(view.id)+'&report_date=lte.'+cut+'&jornal_estimates=neq.[]&order=report_date.asc,id.asc','id,user_id,work_id,report_date,activities,jornal_estimates');
+  if(!current())return;
+  if(reports.some(r=>r.work_id!==view.id||r.user_id!==view.owner))throw Error();
+  data.estimateReports=reports;
+  const html=partsEstimateCard(data.entries.raw||[],cut,reports);
+  body.querySelector('.ec-parts-estimates')?.remove();
+  if(html)body.querySelector('.comparison')?.insertAdjacentHTML('beforebegin',html);
+ }catch{
+  if(current()){
+   $('ecRetry').hidden=false;
+   $('ecLoadStatus').textContent+=' No se pudieron completar las estimaciones de Partes.';
+  }
+ }
+}
 function mountCertification(view){
  const host=$('ecCertificationDraft');
  if(!host||host.dataset.started||!certDraftEnabled()||view.data.demo)return;
@@ -681,7 +736,7 @@ function mountCertification(view){
  });
 }
 function renderSummary(body,data){
- const progressData=data,worksheet=root.TCCostSheet.history(data.forecasts,data.date)[0],ledger=data.entries.raw;
+ const progressData={...data},worksheet=root.TCCostSheet.history(data.forecasts,data.date)[0],ledger=data.entries.raw;
  if(ledger)data={...data,entries:root.TCExecutionCosts.activeAt(ledger,data.date),ledger};
  let worksheetActual=undefined;
  if(worksheet){
@@ -699,6 +754,15 @@ function renderSummary(body,data){
   if(plan.baseline_at&&(!baselineDay||baselineDay>cut)){plan.baseline=[];plan.baseline_at=null;}
   data={...data,plan,date:cut,entries,ledger:raw,worksheet,worksheetActual,forecasts:data.forecasts.map(r=>r.id===worksheet.id?{...r,worksheet_meta:meta}:r)};
  }
+ // The worksheet cutoff is the single economic and physical snapshot date.
+ // Keep the already visible physical card and its later refresh on this same plan/version.
+ progressData.date=data.date;progressData.plan=data.plan;
+ const stamp=body.closest('#ecPanel')?.querySelector('.ec-cutoff time');
+ if(stamp){stamp.dateTime=data.date;stamp.textContent=workDateLabel(data.date)}
+ const alignedCurve=curve(progressData.plan,progressData.date);
+ progressData.progressProjection=alignedCurve.projection;
+ progressData.progressPlan=progressData.plan;
+ progressData.progressHtml=progressCard(progressData,alignedCurve);
  const f=finance(data.plan,data.entries,data.date);
  if(!data.demo&&certDraftEnabled())f.certified=data.certification?.cut===data.date?data.certification.amount:null;
  if(worksheetActual!==undefined)applyWorksheetAmounts(f,worksheet.worksheet_meta,worksheetActual);
@@ -737,13 +801,8 @@ function renderSummary(body,data){
   ['ecIndicators','Costes e indicadores de plazo y coste',()=>indicators(f,margin,pmi)],
   ['ecHistory','Historial de márgenes y previsiones',()=>data.forecastError?pending:marginLib.marginHistory(data.forecasts,data.date,margin)]
  ];
- if(progressData.progressPlan!==progressData.plan){
-  progressData.progressPlan=progressData.plan;
-  const chart=curve(progressData.plan,progressData.date);
-  progressData.progressProjection=chart.projection;
-  progressData.progressHtml=progressCard(progressData,chart);
- }
  const costsHTML=costCard(data,margin,pmi,progressData,scope,selected);
+ const partsEstimatesHTML=data.ledger?partsEstimateCard(data.ledger,data.date,data.estimateReports):'';
  const detailsHTML='<section class="ec-card comparison"><h2>Previsión de cierre</h2>'+(worksheet?'<p class="ec-source">Corte económico: '+escape(workDateLabel(data.date))+'</p>':'')+scopeInfo+'<div class="compare-pair">'+
   comparison('Márgenes',[margin.offerMargin,opening.percent,margin.forecast?margin.currentMargin:null],percent,opening.source)+
   comparison('Costes',[margin.offerCostWithK,opening.total,margin.forecast?margin.finalCost:null],euro,opening.source)+'</div>'+comparisonNote+indirects+'</section>'+
@@ -754,8 +813,8 @@ function renderSummary(body,data){
  const placeholder=body.querySelector('[data-ec-costs-loading]');
  if(placeholder&&placeholder.previousElementSibling===progressData.firstProgressCard&&progressData.firstProgressPlan===progressData.plan){
   placeholder.outerHTML=costsHTML;
-  body.insertAdjacentHTML('beforeend',detailsHTML);
- }else body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costsHTML+'</div>'+detailsHTML;
+  body.insertAdjacentHTML('beforeend',partsEstimatesHTML+detailsHTML);
+ }else body.innerHTML='<div class="ec-overview">'+progressData.progressHtml+costsHTML+'</div>'+partsEstimatesHTML+detailsHTML;
  progressData.firstProgressCard=null;progressData.firstProgressPlan=null;
  for(const [id,,renderDetail] of sections){
   const fold=$(id);
@@ -890,6 +949,7 @@ function showPage(view,page,focus=false){
  toggle.textContent=entry?'Volver al resumen':'Ingresar datos';
  if(entry)body.innerHTML=entryPage(data,!!view.pendingSale);else {
  renderSummary(body,data);void refreshCertification(view);
+ if(!data.demo&&!data.entriesError)void loadPartEstimates(view,body);
  if(!data.demo)root.TCResourceCalendar?.mount(body,{work:view.id,date:data.date,valid:()=>validView(view)&&view.page!=='entry',read:()=>readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(view.id)+'&report_date=lte.'+data.date+'&order=report_date.asc,id.asc')});
  }
 
@@ -1027,7 +1087,14 @@ async function show(id=DEMO,page='summary'){
   }
  })():null;
  function refreshProgress(){
-  data.progressHtml=progressCard(data,chart);
+  if(view.data&&view.page==='summary'&&summaryCut(data)!==data.date){
+   const cut=summaryCut(data),old=$('ecBody').querySelector('.ec-progress');
+   if(old)old.outerHTML=progressCard({...data,date:cut});
+   return;
+  }
+  const currentCurve=curve(data.plan,data.date);
+  data.progressProjection=currentCurve.projection;
+  data.progressHtml=progressCard(data,currentCurve);
   const old=$('ecBody').querySelector('.ec-progress');
   if(old){old.outerHTML=data.progressHtml;if(old===data.firstProgressCard)data.firstProgressCard=$('ecBody').querySelector('.ec-progress')}
  }
