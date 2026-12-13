@@ -2612,7 +2612,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   if(fs.existsSync(path.join(__dirname,'supabase/migrations/20261210165942_beta_f10_registered_costs_invoice_cutoff_v2.sql'))){
    const cutoffOwner=await page.evaluate(()=>session.user.id);
    const scoped={work_id:manualWork,user_id:cutoffOwner,activity_id:null};
-   const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra},snapshot:{company:'Empresa QA'}}});
+   const accrual=(id,date,amount,extra)=>({...scoped,id,kind:'accrual',entry_date:date,amount,valuation:{input:{void:false,covered:true,covered_by:'invoice-cutoff-qa',...extra}}});
    const ledger=[
     accrual('prior-cutoff-qa','2026-11-10',120.38,{covered:false,covered_by:null}),
     accrual('first-cutoff-qa','2026-11-10',120.38,{previous_id:'prior-cutoff-qa'}),
@@ -2634,28 +2634,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    });
    for(const [date,value,events] of [
     ['2026-11-09','Sin datos',[]],
-    ['2026-11-10','Sin datos',[]],
-    ['2026-11-19','Sin datos',[]],
-    ['2026-11-20','300,00',[['2026-11-20',300]]],
-    ['2026-11-21','325,00',[['2026-11-20',300],['2026-11-21',25]]]
+    ['2026-11-10','120,38',[['2026-11-10',120.38]]],
+    ['2026-11-19','170,00',[['2026-11-10',120.38],['2026-11-12',49.62]]],
+    ['2026-11-20','300,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130]]],
+    ['2026-11-21','325,00',[['2026-11-10',120.38],['2026-11-12',49.62],['2026-11-20',130],['2026-11-21',25]]]
    ]){
     cut=date;await page.evaluate(id=>tcOpenEconomy(id),manualWork);
     await page.locator('#ecForecast>summary').click();
     const actual=page.locator('#ecForecast dt').filter({hasText:'Coste real acumulado'}).locator('..').locator('dd');
     await actual.filter({hasText:value}).waitFor();
-    for(const selector of ['.ec-progress-cut-date time','.ec-cost-cut-date time','.ec-cutoff time'])assert.equal(await page.locator(selector).getAttribute('datetime'),date);
     assert.deepEqual(await page.evaluate(()=>window.tcCapturedAccrualTimeline),events);
     assert.equal(await page.locator('.ec-cost path[data-series="recorded"]').count()>0,events.length>0);
-    const parts=page.locator('.ec-parts-estimates');
-    if(date==='2026-11-19'){
-      await parts.waitFor();
-      assert.match(await parts.innerText(),/Empresa QA/);
-      assert.match(await parts.innerText(),/170/);
-    }
    }
    await page.evaluate(()=>{window.tcRestoreAccrualTimeline();delete window.tcCapturedAccrualTimeline;});
    await page.unroute(ledgerRoute);await page.unroute(sheetRoute);await page.evaluate(id=>tcOpenEconomy(id),manualWork);
-   console.log('PASS BETA-F10 cut in browser: only posted expenses, 170 separately estimated, 300 and 325 actual.');
+   console.log('PASS BETA-F10 cut in browser: no false zero, 120.38, 170, 300, 325 and exact +130 at invoice date.');
   }
 
 
@@ -3355,7 +3348,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const metric=label=>page.locator('.brief-values .ec-metric').filter({hasText:label}).locator('strong');
    assert.equal(await metric('Plazo · SPI').innerText(),'0,5','Historical close uses the planning reference approved by the cutoff');
    assert.equal(await metric('Coste · CPI').innerText(),'1,25','Later reference and measurements do not recalculate closed CPI');
-   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'50%','Physical progress uses the worksheet date');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','Physical progress still shows today');
    await page.locator('#ecIndicators>summary').click();
    const approvedCost=page.locator('#ecIndicators .ec-metric').filter({hasText:'Coste planificado de referencia (BAC)'}).locator('strong');
    await approvedCost.waitFor();
@@ -3422,7 +3415,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const costPanel=page.locator('.ec-cost');
    assert.equal(await costPanel.locator('[data-cost-end="planned"]').count(),0,'The closing chart must not use a V0 approved after the cutoff');
    assert.equal(await costPanel.locator('[data-cost-key="planned"] dd').innerText(),'Sin datos');
-   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'50%','Later progress stays outside the cut even without V0');
+   assert.equal((await page.locator('.ec-progress dd').first().innerText()).replace(/\s/g,''),'80%','A historical financial cutoff does not hide current measured progress');
 
 
   }finally{

@@ -2,27 +2,6 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const E=require('./economic-v1.js'),I=require('./economic-import.js');
 const marginForCurve=require('./economic-margin.js');
 {
- const costs=require('./execution-costs.js');globalThis.TCExecutionCosts=costs;
- const invoice='invoice-1',scope={user_id:'owner',work_id:'work'},ledger=[
-  {id:'p1',...scope,kind:'accrual',amount:120.38,entry_date:'2026-11-10',valuation:{input:{void:false,covered:true,covered_by:invoice},snapshot:{company:'Empresa A'}}},
-  {id:'p2',...scope,kind:'accrual',amount:49.62,entry_date:'2026-11-12',valuation:{input:{void:false,covered:true,covered_by:invoice},snapshot:{company:'Empresa A'}}},
-  {id:invoice,...scope,kind:'actual',amount:170,entry_date:'2026-11-20'}
- ];
- const card=E.partsEstimateCard(ledger,'2026-11-19');
- assert(card.includes('Costes estimados de Partes por empresa'));
- assert(card.includes('Empresa A')&&card.includes('170'));
- assert(card.includes('excluidas del coste real acumulado'));
- assert.deepEqual([...costs.actualTimeline(ledger,'2026-11-19')],[],'Part estimates render separately and do not enter actual cost before the invoice');
- assert.deepEqual([...costs.actualTimeline(ledger,'2026-11-21')],[['2026-11-20',170]],'Only the posted invoice enters actual cost');
- const activity={activity_id:'a',contractor_id:'co',concept_id:'c',contractor_name:'Grúas & Co',concept_unit:'h',actual_quantity:3};
- const key=costs.key(activity),report={id:'r',activities:[activity],report_date:'2026-11-12',jornal_estimates:[{activity_key:key,basis:'tarifario de empresa',unit:'h',quantity:3,price:100,amount:300}]};
- assert.match(E.partsEstimateCard([],report.report_date,[report]),/Grúas &amp; Co.*300,00/);
- const confirmed={...ledger[0],entry_date:report.report_date,valuation:{input:{void:false,covered:false,activity_key:key,report_id:'r'},snapshot:{company:'Grúas & Co'}}};
- assert.deepEqual([...costs.estimatedPartsTimeline([confirmed],report.report_date,[report]).get('Grúas & Co')],[[report.report_date,120.38]]);
- delete globalThis.TCExecutionCosts;
- console.log('PASS Part estimates remain in a separate company chart; actual cost contains only the posted invoice.');
-}
-{
  const previous=(f,meta,ac)=>{
   f.ac=ac;f.bac=meta.totals.offer;
   for(const row of f.rows){

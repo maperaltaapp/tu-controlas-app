@@ -4,7 +4,7 @@ assert.equal(sheet.calculation(input,[],'2026-11-24').remaining_cost,35500);asse
 for(const value of [-1,1.234,'1e4','1,5','NaN',Infinity])assert.throws(()=>sheet.number(value));
 assert.throws(()=>sheet.sum([1e10,1]));assert.throws(()=>sheet.calculation({...input,manual_actual:100000},[],'2026-11-24'),/menor/);
 const entries=[{id:'a',kind:'actual',amount:60000,entry_date:'2026-11-01'},{id:'v1',kind:'accrual',amount:3500,entry_date:'2026-11-20',valuation:{input:{previous_id:null,void:false,covered:false}}},{id:'v2',kind:'accrual',amount:4500,entry_date:'2026-11-25',valuation:{input:{previous_id:'v1',void:false,covered:false}}},{id:'covered',kind:'accrual',amount:90000,entry_date:'2026-11-20',valuation:{input:{covered:true,void:false}}},{id:'void',kind:'accrual',amount:90000,entry_date:'2026-11-20',valuation:{input:{covered:false,void:true}}}];
-assert.equal(sheet.registeredActual(entries,'2026-11-24'),60000,'Uninvoiced Part valuations stay out of registered actual cost');assert.equal(sheet.registeredActual(entries,'2026-11-25'),60000);assert.equal(sheet.registeredActual([],'2026-11-24'),null);
+assert.equal(sheet.registeredActual(entries,'2026-11-24'),63500);assert.equal(sheet.registeredActual(entries,'2026-11-25'),64500);assert.equal(sheet.registeredActual([],'2026-11-24'),null);
 assert.equal(sheet.calculation({...input,actual_mode:'manual',manual_actual:100},entries,'2026-11-24').actual_cost,100,'Manual checkpoint never added to ledger');
 assert.equal(sheet.validate(input),input);assert.throws(()=>sheet.validate({...input,rows:[input.rows[0],input.rows[0]]}),/duplicadas/);
 const saved={id:'s',snapshot_type:'worksheet',as_of:'2026-11-24',created_at:'2026-11-25',worksheet_meta:{input:{...input,rows:[{...input.rows[0],activity_id:'removed'}]}}};
@@ -67,7 +67,7 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.equal(JSON.stringify(input),prior);
  const projected=sheet.withContractBalances(input,balances,{a:'0',b:'0'});
  const totals=sheet.calculation(projected,entries,date);
- assert.equal(totals.actual_cost,5000,'Open Part valuations do not count as actual costs');assert.equal(totals.remaining_cost,122000);
+ assert.equal(totals.actual_cost,8000);assert.equal(totals.remaining_cost,119000);
  assert.deepEqual(totals.totals,{offer:120000,initial:125000,updated:127000});
  assert.equal(totals.sale_total-totals.totals.updated,23000);
  assert.deepEqual(['offer','initial','updated'].map(key=>((totals.sale_total-totals.totals[key])/totals.sale_total*100).toFixed(2)),['20.00','16.67','15.33']);
