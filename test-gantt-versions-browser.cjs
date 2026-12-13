@@ -3066,8 +3066,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.selectOption('[data-import-target="1"]','__new__');
   assert(await page.locator('[data-import-apply]').isDisabled(),'Each duplicate line must be resolved');
   await page.selectOption('[data-import-target="2"]','__new__');
+  await page.locator('[data-split-toggle="0"]').click();
+  await page.selectOption('[data-split-target="0"]','custom:uno');
+  await page.locator('[data-split-share="0"]').fill('35,25');
+  for(const width of [320,360,390,1366]){
+   await page.setViewportSize({width,height:720});
+   assert(await page.locator('[data-split-target="0"]').evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1&&el.clientWidth>60),'Split target fits '+width);
+  }
+  await page.setViewportSize(previousImportViewport);
   await page.locator('[data-import-apply]').click();
-  assert.deepEqual(await page.evaluate(()=>window.qaMappedCost.rows.map(row=>row.initial)),[null,100,200,300]);
+  assert.deepEqual(await page.evaluate(()=>window.qaMappedCost.rows.map(row=>row.initial)),[64.75,35.25,200,300]);
   await page.evaluate(()=>delete window.qaMappedCost);
   await page.evaluate(()=>{
    const seed=TCCostSheet.seed({date:'2026-11-24'}).input;
@@ -3082,6 +3090,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('[data-import-target="1"]').inputValue(),'');
   assert(await page.locator('[data-import-apply]').isDisabled(),'Unknown subtotal cannot disappear or become a new line automatically');
   await page.selectOption('[data-import-target="1"]','__skip__');
+  assert(await page.locator('[data-import-apply]').isDisabled());
+  await page.locator('[data-replace-check]').check();
   await page.locator('[data-import-apply]').click();
   assert.deepEqual(await page.evaluate(()=>window.qaSummaryCost.rows.map(({name,offer,initial,updated})=>[name,offer,initial,updated])),[['Suma de horas de grúa',80,250,110]]);
   await page.evaluate(()=>delete window.qaSummaryCost);
@@ -3176,6 +3186,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.getByText(/supera 275 filas/).waitFor();
   assert(await page.locator('[data-import-apply]').isDisabled(),'A partial import must never reach the draft');
   await page.locator('[data-sheet-file]').setInputFiles({name:'planilla-costes.csv',mimeType:'text/csv',buffer:Buffer.from('Partida;Oferta;Plan inicial;Coste real actualizado;Plan actualizado\n"'+importName.replace(/"/g,'""')+'";90000;94000;63500;99000\nTotal;90000;94000;63500;99000\n')});
+  await page.locator('[data-replace-check]').check();
   await page.locator('[data-import-apply]:not([disabled])').waitFor();
   assert.equal(await page.locator('[data-import-col="updated"]').inputValue(),'4','Actual costs next to the forecast do not enter the updated plan');
   for(const width of [320,390,1366]){await page.setViewportSize({width,height:900});assert(await page.locator('#taskDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Worksheet import preview fits at '+width)}

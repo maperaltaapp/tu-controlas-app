@@ -383,6 +383,13 @@ function importDialog(input,{live,allowNew,apply,readScope}){
   columns.querySelectorAll('[data-import-col]').forEach(select=>select.onchange=()=>{mapping[select.dataset.importCol]=+select.value;buildPreview()});
   buildPreview();
  }
+ function splitControls(i){
+  if(input.rows.length<2)return '';
+  return '<button type="button" class="light" data-split-toggle="'+i+'" aria-expanded="false">Repartir</button>'+
+   '<div data-split-fields="'+i+'" hidden><label>% para la primera partida<input data-split-share="'+i+'" inputmode="decimal" value="50"></label>'+
+   '<label>Segunda partida<select data-split-target="'+i+'"><option value="">Elige una partida</option></select></label>'+
+   '<small data-split-total="'+i+'"></small></div>';
+ }
  function buildPreview(){
   if(!active())return;button.disabled=true;preview.innerHTML='';formulaNotice.innerHTML='';candidates=[];
   const assigned=model.columns.filter(k=>mapping[k]>=0),indexes=['name',...(mapping.code>=0?['code']:[]),...assigned].map(k=>mapping[k]);
@@ -433,21 +440,48 @@ function importDialog(input,{live,allowNew,apply,readScope}){
    row.target=names.has(row.key)?names.get(row.key)||'':allowNew&&!row.review&&sourceNames.get(row.key)===1?'__new__':'';
   }
   const optionsForRows=input.rows.map((row,index)=>({id:row.id,label:row.name+(names.get(library.key(row.name))===null?' · fila '+(index+1):'')}));
-  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+(r.code?'<small> · '+esc(r.code)+'</small>':'')+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select></th>'+model.columns.map(k=>'<td data-caption="'+esc(labels[k])+'">' +(mapping[k]<0?'—':'<input aria-label="'+esc(labels[k]+' · '+r.name)+'" data-import-edit="'+i+'" data-column="'+k+'" inputmode="decimal" value="'+esc(String(r.values[k]??'').replace('.',','))+'">')+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.innerHTML='<div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Asignar partida</span></th>'+model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')+'</tr></thead><tbody>'+candidates.map((r,i)=>'<tr><th>'+esc(r.name)+(r.code?'<small> · '+esc(r.code)+'</small>':'')+'<select data-import-target="'+i+'"><option value="">Sin asignar</option>'+optionsForRows.map(row=>'<option value="'+esc(row.id)+'"'+(r.target===row.id?' selected':'')+'>'+esc(row.label)+'</option>').join('')+(r.review?'<option value="__skip__">Omitir esta fila</option>':'')+(allowNew?'<option value="__new__"'+(r.target==='__new__'?' selected':'')+'>Crear partida</option>':'')+'</select>'+splitControls(i)+'</th>'+model.columns.map(k=>'<td data-caption="'+esc(labels[k])+'">' +(mapping[k]<0?'—':'<input aria-label="'+esc(labels[k]+' · '+r.name)+'" data-import-edit="'+i+'" data-column="'+k+'" inputmode="decimal" value="'+esc(String(r.values[k]??'').replace('.',','))+'">')+(r.derived[k]?'<small> · Fórmula</small>':'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  preview.insertAdjacentHTML('beforeend','<div data-replace-notice></div>');
+  const changed=()=>{
+   for(const box of preview.parentNode.querySelectorAll('[data-import-confirm-formulas],[data-replace-check]'))box.checked=false;
+   checkTargets();
+  };
+  preview.querySelectorAll('[data-split-toggle]').forEach(toggle=>{
+   const i=+toggle.dataset.splitToggle,row=candidates[i];
+   const fields=find('[data-split-fields="'+i+'"]'),share=find('[data-split-share="'+i+'"]'),second=find('[data-split-target="'+i+'"]');
+   toggle.onclick=()=>{
+    if(!active())return;
+    if(!row.split){
+     second.innerHTML='<option value="">Elige una partida</option>'+optionsForRows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.label)+'</option>').join('');
+     row.split={second:'',share:share.value,detail:fields.querySelector('small')};
+    }else row.split=null;
+    toggle.textContent=row.split?'Cancelar reparto':'Repartir';
+    toggle.setAttribute('aria-expanded',String(!!row.split));
+    fields.hidden=!row.split;changed();
+   };
+   second.onchange=()=>{if(row.split){row.split.second=second.value;changed()}};
+   share.oninput=()=>{if(row.split){row.split.share=share.value;changed()}};
+  });
   preview.querySelectorAll('[data-import-edit]').forEach(field=>field.oninput=()=>{
    const candidate=candidates[+field.dataset.importEdit],key=field.dataset.column;
    const value=field.value.trim(),amount=value?library.number(value):null;
    candidate.values[key]=value&&amount===null?NaN:amount;
    field.setAttribute('aria-invalid',String(Number.isNaN(candidate.values[key])));
-   const box=find('[data-import-confirm-formulas]');if(box)box.checked=false;
-   checkTargets();
+   changed();
   });
-  preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;const box=find('[data-import-confirm-formulas]');if(box)box.checked=false;checkTargets()});checkTargets();
+  preview.querySelectorAll('[data-import-target]').forEach(select=>select.onchange=()=>{candidates[+select.dataset.importTarget].target=select.value;changed()});checkTargets();
  }
- function result(){
+ function result(changes=[]){
   const draft=JSON.parse(JSON.stringify(input)),used=new Set();
   if(candidates.every(c=>c.target==='__skip__'))throw Error('Conserva al menos una partida para aplicar.');
-  draft.rows=draft.rows.filter(row=>!(row.id==='custom:whole-work'&&row.name==='Obra completa'&&model.columns.every(k=>row[k]===null)&&!candidates.some(c=>c.target===row.id)));
+  draft.rows=draft.rows.filter(row=>!(row.id==='custom:whole-work'&&row.name==='Obra completa'&&model.columns.every(k=>row[k]===null)&&!candidates.some(c=>c.target===row.id||c.split?.second===row.id)));
+  function setAmount(row,k,value){
+   const key=row.id+'|'+k;
+   if(used.has(key))throw Error('Hay importes duplicados para una misma partida y columna.');
+   used.add(key);
+   if(row[k]!=null&&model.cents(row[k])!==model.cents(value))changes.push('Fila '+(draft.rows.indexOf(row)+1)+' · '+row.name+' · '+labels[k]+': '+euro(row[k])+' → '+euro(value));
+   row[k]=value;
+  }
   for(const candidate of candidates){
    if(!candidate.target)throw Error('Asigna las partidas u omite las filas que sean resúmenes.');
    if(candidate.target==='__skip__'&&candidate.review)continue;
@@ -456,22 +490,55 @@ function importDialog(input,{live,allowNew,apply,readScope}){
    let target=draft.rows.find(row=>row.id===candidate.target);
    if(candidate.target==='__new__'&&allowNew){target={id:'custom:'+crypto.randomUUID(),activity_id:null,name:candidate.name,offer:null,initial:null,updated:null};draft.rows.push(target)}
    if(!target)throw Error('Partida no disponible.');
-   for(const k of model.columns)if(candidate.values[k]!==null){const key=target.id+'|'+k;if(used.has(key))throw Error('Hay importes duplicados para una misma partida y columna.');used.add(key);target[k]=candidate.values[k]}
+   const split=candidate.split;
+   let second,points;
+   if(split){
+    second=draft.rows.find(row=>row.id===split.second);
+    if(!second||second.id===target.id)throw Error('Elige dos partidas diferentes para repartir '+candidate.name+'.');
+    const share=split.share.trim().replace(',','.');
+    if(!/^\d{1,2}(?:\.\d{1,2})?$/.test(share)||Number(share)===0)throw Error('Indica un porcentaje entre 0,01 y 99,99.');
+    points=model.cents(share);
+   }
+   const detail=[];
+   for(const k of model.columns)if(candidate.values[k]!==null){
+    if(!split){setAmount(target,k,candidate.values[k]);continue}
+    const total=model.cents(candidate.values[k]);
+    // Keep intermediate products in the safe integer range, even at the worksheet limit.
+    const first=Math.floor(total/10000)*points+Math.round((total%10000)*points/10000);
+    setAmount(target,k,first/100);setAmount(second,k,(total-first)/100);
+    detail.push(labels[k]+': '+euro(first/100)+' + '+euro((total-first)/100));
+   }
+   if(split)split.detail.textContent=detail.join(' · ');
   }
   if(draft.rows.length>200)throw Error('La planilla supera las 200 partidas.');return model.validate(draft);
  }
  const needsFormulaCheck=()=>candidates.some(c=>c.target!=='__skip__'&&Object.keys(c.derived).length);
  function checkTargets(){
+  for(const c of candidates)if(c.split)c.split.detail.textContent='';
+  const previous=find('[data-replace-notice]');
+  if(previous)previous.hidden=true;
   if(needsFormulaCheck()&&!find('[data-import-confirm-formulas]')){
    formulaNotice.innerHTML='<p class="small">Los importes marcados «Fórmula» son los últimos que guardó Excel. No se recalculan aquí.</p><label><input type="checkbox" data-import-confirm-formulas> Revisé los importes de las fórmulas</label>';
    find('[data-import-confirm-formulas]').onchange=checkTargets;
   }else if(!needsFormulaCheck())formulaNotice.innerHTML='';
   try{
-   result();status.textContent='Vista previa: '+candidates.filter(c=>c.target!=='__skip__').length+' partidas. Los espacios vacíos conservan el valor de la planilla.';
-   button.disabled=needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked;
+   const changes=[];
+   result(changes);
+   const notice=previous;
+   notice.hidden=false;
+   if(changes.length){
+    const signature=JSON.stringify(changes);
+    const checked=notice.dataset.review===signature&&!!find('[data-replace-check]')?.checked;
+    notice.dataset.review=signature;
+    notice.innerHTML='<p><strong>Se sustituirán estos importes</strong></p><ul>'+changes.map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul><label><input type="checkbox" data-replace-check> Confirmo la sustitución en el borrador</label>';
+    const check=find('[data-replace-check]');check.checked=checked;
+    check.onchange=()=>{button.disabled=!check.checked||(needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)};
+   }else notice.innerHTML='';
+   status.textContent='Vista previa: '+candidates.filter(c=>c.target!=='__skip__').length+' partidas. Los espacios vacíos conservan el valor de la planilla.';
+   button.disabled=(changes.length>0&&!find('[data-replace-check]')?.checked)||(needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked);
   }catch(e){status.textContent=e.message;button.disabled=true}
  }
- button.onclick=()=>{if(!active()||button.disabled||needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)return;try{const draft=result();apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
+ button.onclick=()=>{if(!active()||button.disabled||needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)return;try{const changes=[],draft=result(changes);if(changes.length&&(!find('[data-replace-check]')?.checked||find('[data-replace-notice]').dataset.review!==JSON.stringify(changes))){checkTargets();return}apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
 }
 root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog,reconcileImport};
 })(window);
