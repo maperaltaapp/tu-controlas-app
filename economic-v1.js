@@ -1078,7 +1078,7 @@ function openWeightsForm(view,plan,entries,forecasts){
  const automaticAvailable=!!costSnapshot.weights&&[...economicSources,'duration'].includes(costSnapshot.source);
  const formatter=n=>new Intl.NumberFormat('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
  const rows=currentLeaves.map((p,i)=>'<tr><td>'+escape(p.name)+'</td><td><input data-w-index="'+i+'" type="number" step="0.01" min="0" max="100" value="'+(weights[i]??'')+'" aria-label="Ponderación de '+escape(p.name)+'"></td></tr>').join('');
- const message=!automaticAvailable?'Sin ponderación automática':'';
+ const message=!automaticAvailable&&method==='manual'?'Sin ponderación automática':'';
  dialogForm('<form id="ecWeightsForm"><div class="top"><h2>Ponderación de partidas</h2><button id="closeTask" type="button" class="light">✕</button></div>'+(message?'<p class="small">'+escape(message)+'</p>':'')+'<div class="ec-table-scroll"><table class="ec-entry-table"><thead><tr><th>Partida</th><th><span class="ec-weight-heading">Ponderación (%)</span></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="ec-weight-total"><strong>Total: <span id="ecWeightsTotal"></span></strong><span id="ecWeightsMethod"></span></div><div class="ec-weight-actions"><button type="button" class="light" id="ecWeightsReset">Volver a automático</button><button type="submit" class="dark" id="ecWeightsSave">Guardar</button></div><p id="ecWeightsError" class="status err" role="alert"></p></form>');
  const form=$('ecWeightsForm');if(!form)return;const inputs=[...form.querySelectorAll('[data-w-index]')];
  const alive=()=>validView(view)&&$('ecWeightsForm')===form&&planOf(view.id).revision===current.revision;
@@ -1086,7 +1086,7 @@ function openWeightsForm(view,plan,entries,forecasts){
  const render=()=>{
   inputs.forEach((field,i)=>field.value=formatter(weights[i]).replace(',','.'));
   $('ecWeightsTotal').textContent=formatter(weights.reduce((a,b)=>a+b,0))+' %';
-  $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':method==='duration'?'Duración laboral':'Cálculo por costes';
+  $('ecWeightsMethod').textContent=method==='manual'?'Ajuste manual':weightLib.sourceLabel(costSnapshot);
   const unavailable=weights.some(w=>!Number.isFinite(w)||w<0||w>100)||weights.reduce((n,w)=>n+Math.round(w*100),0)!==10000||method!=='manual'&&!automaticAvailable;
   $('ecWeightsSave').disabled=unavailable;
   messageEl.textContent=unavailable?'Las ponderaciones deben sumar 100 % y estar entre 0 y 100 %.':'';

@@ -148,3 +148,15 @@ console.log('PASS: worksheet weight priority, prior complete source, scope compa
  assert.deepEqual(cutoffVariance([{activity_id:'a',updated:'0.29'}],[dates[0]],'2026-12-11','0.28'),{actual:.28,planned:.29,shortfall:.01,partial:false});
  console.log('PASS cutoff warning: 3,800 vs 4,000 including the cut day, future excluded, partial rows and cents.');
 }
+
+{
+ const source=weights.derive(costPlan,[],[costSheet,partialSheet],'2026-11-24');
+ assert.equal(weights.sourceLabel(source),'Plan actualizado · 24/11/2026 · Último desglose completo');
+ const mismatched=structuredClone(costSheet);
+ mismatched.worksheet_meta.totals.updated=345;
+ const result=weights.derive(costPlan,[],[mismatched],'2026-11-24');
+ assert.deepEqual(result.weights,[25,75]);
+ assert.equal(weights.sourceLabel(result),'Planificado · 24/11/2026 · Último desglose completo');
+ assert.equal(weights.sourceLabel({source:'budget'}),'Oferta');
+ assert.equal(weights.sourceLabel({source:'manual'}),'Ajuste manual');
+}
