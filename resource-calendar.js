@@ -79,6 +79,7 @@ function mount(body,{work,date,valid,read}){
   for(const button of host.querySelectorAll('[data-month]'))button.onclick=()=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+Number(button.dataset.month));month=d.toISOString().slice(0,7);state.month=month;paint()};
  }
  async function load(){if(!current()||loaded)return;host.innerHTML='<p role="status">Cargando recursos…</p>';try{const rows=await read();if(!current())return;reports=rows;loaded=true;paint()}catch(e){if(!current())return;host.innerHTML='<p role="status">No se pudieron cargar los recursos.</p><button type="button">Reintentar</button>';host.querySelector('button').onclick=load}}
+ fold.querySelector(':scope > summary').addEventListener('click',()=>{state.open=!fold.open});
  fold.ontoggle=()=>{state.open=fold.open;if(fold.open)load()};
  if(state.open)void load();
 }
