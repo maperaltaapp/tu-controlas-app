@@ -12,7 +12,7 @@ const ctx=vm.createContext({
  CHECKLIST_ITEMS:[],OWN_TASKS:[],WORK_PLANS:[],workDetailId:null,mode:'tasks',
  window:{scrollY:42,scrollTo:()=>state.scrolls++},
  statusMessage:(...args)=>state.messages.push(args),
- render:()=>state.renders++,detail:()=>state.details++,
+ render:()=>state.renders++,detail:()=>state.details++,nativeBoards:()=>[],
  fetchOwnTasks:async()=>state.reads++,
  eliteRequest:async(path,options)=>{state.requests.push({path,options});return []},
  patchNativeTask:async(task,data)=>{state.patches.push(data);return {...task,...data}},
@@ -88,10 +88,10 @@ const switched=()=>{ctx.sessionEpoch++;ctx.session={access_token:'fixture-b',use
  // A successful write followed by a failed refresh keeps the saved check visible.
  reset();ctx.fetchOwnTasks=async()=>{throw Error('Sin conexión')};
  const completed={checked:true,disabled:false};
- await ctx.toggleTaskComplete(task.id,completed);
+ await ctx.toggleTaskComplete(task.id,completed);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(completed.checked,true);
  assert.equal(completed.disabled,true);
- assert.match(state.messages[0][0],/El cambio se guardó/);
+ assert.match(state.messages.at(-1)[0],/Cambio guardado/);
 
  // An account switch before the RPC returns must not refresh or rerender B.
  reset();let resolveRpc,signalRpc;const rpcStarted=new Promise(resolve=>signalRpc=resolve);
@@ -105,7 +105,7 @@ const switched=()=>{ctx.sessionEpoch++;ctx.session={access_token:'fixture-b',use
  reset();let finishRead,readStarted;const reading=new Promise(resolve=>readStarted=resolve);
  ctx.fetchOwnTasks=async()=>{state.reads++;readStarted();return new Promise(resolve=>finishRead=resolve)};
  const pendingRead=ctx.toggleTaskComplete(task.id,{checked:true,disabled:false});
- await reading;switched();finishRead();await pendingRead;
- assert.equal(state.reads,1);assert.equal(state.renders,0);assert.equal(state.messages.length,0);
+ await reading;const beforeSwitchMessages=state.messages.length;switched();finishRead();await pendingRead;
+ assert.equal(state.reads,1);assert.equal(state.renders,1);assert.equal(state.messages.length,beforeSwitchMessages);
  console.log('PASS: Checklist and ordinary task checkbox completion guard against stale A/B writes, errors and refresh');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,0 +1,20 @@
+const fs=require('node:fs');
+const vm=require('node:vm');
+const assert=require('node:assert/strict');
+const html=fs.readFileSync(__dirname+'/index.html','utf8');
+const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const els=new Map();
+function el(id){if(!els.has(id))els.set(id,{id,innerHTML:'',textContent:'',value:'',hidden:false,disabled:false,style:{},classList:{add(){},remove(){},toggle(){}},setAttribute(){},getAttribute(){return null},querySelector(){return el(id+'-child')},querySelectorAll(){return []},addEventListener(){},append(){},appendChild(){},insertAdjacentHTML(){},remove(){},focus(){},showModal(){},close(){}});return els.get(id)}
+const ctx=vm.createContext({console,Date,Map,URL,URLSearchParams,crypto:require('node:crypto'),MutationObserver:class{observe(){}},localStorage:{getItem(){return null},setItem(){},removeItem(){}},document:{getElementById:el,querySelectorAll(){return []},querySelector(){return null},createElement(){return el('created')},body:{append(){},appendChild(){}}},window:{isSecureContext:true},navigator:{},location:{search:'',pathname:'/'},history:{replaceState(){}}});
+ctx.window=ctx;
+for(const file of ['work-calendar.js','shared-holidays.js','planning-engine.js','planning-hierarchy.js'])vm.runInContext(fs.readFileSync(__dirname+'/'+file,'utf8'),ctx);
+vm.runInContext(script,ctx);
+vm.runInContext("NATIVE_WORKS=[{id:'w',name:'Obra'}];OWN_TASKS=[{id:'a',title:'Normal',work_id:'w',stage:'General',due_at:'2026-12-14T12:00:00Z'},{id:'b',title:'Gantt',work_id:'w',stage:'Gantt',due_at:'2026-12-14T12:00:00Z'}];CHECKLIST_ITEMS=[];",ctx);
+const cards=vm.runInContext('homeCards()',ctx);
+assert.deepEqual(Array.from(cards,c=>c.id),['a']);
+assert.deepEqual(Array.from(vm.runInContext('HOME_GROUPS',ctx),g=>g[0]),['today','overdue','future','undated']);
+assert.deepEqual(Array.from(vm.runInContext('TASK_JUMPS',ctx),g=>g[0]),['today','overdue','future']);
+const gantt=fs.readFileSync(__dirname+'/gantt-workbench.js','utf8');
+assert.match(gantt,/homeCards=function\(\)\{return baseHomeCards\(\)\.filter\(card=>card\.stage!=='Gantt'&&!card\.ganttReference\)\}/);
+assert.doesNotMatch(gantt,/const projected=\[\]/);
+console.log('PASS: Gantt activities remain in Gantt and are absent from task lists and shortcuts.');
