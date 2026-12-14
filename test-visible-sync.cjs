@@ -4,7 +4,7 @@ const src=html.slice(html.indexOf('function watchTaskChanges'),html.indexOf('con
 let remote=[{id:'a',updated_at:'1'}];
 function device(){
  const events={},on=(name,f)=>events[name]=f;
- const c={sessionEpoch:1,session:{user:{id:'A'},access_token:'fixture'},mode:'tasks',nativeReady:true,taskCompletionBusy:new Set(),document:{addEventListener:on,querySelector:()=>null},window:{addEventListener:on},navigator:{},AbortSignal,setTimeout(){},OWN_TASKS:remote,eliteRequest:async()=>remote,fetchOwnTasks:async()=>{c.OWN_TASKS=remote},renderTaskResults:()=>c.draws++,draws:0};
+ const c={madridDay:()=>"2026-12-14",sessionEpoch:1,session:{user:{id:'A'},access_token:'fixture'},mode:'tasks',nativeReady:true,taskCompletionBusy:new Set(),document:{addEventListener:on,querySelector:()=>null},window:{addEventListener:on},navigator:{},AbortSignal,setTimeout(){},OWN_TASKS:remote,eliteRequest:async()=>remote,fetchOwnTasks:async()=>{c.OWN_TASKS=remote},renderTaskResults:()=>c.draws++,draws:0};
  vm.runInNewContext(src,c);return {c,events}
 }
 (async()=>{
