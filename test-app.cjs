@@ -7,22 +7,22 @@ ctx.window=ctx;vm.runInContext(fs.readFileSync(__dirname+'/work-calendar.js','ut
 const rows=[t('t1',{title:'Revisar planos cimentación',priority:'urgent',labels:['material']}),t('t2',{title:'Comprar acero'}),t('no-date',{title:'Verificar sin fecha',due_at:null}),t('done',{title:'Terminada',completed:true,status:'done'}),t('arch',{title:'Archivada',deleted_at:'2026-10-11T08:00Z'}),t('hidden-work',{work_id:'w2',title:'Obra archivada'}),t('gantt',{title:'Hormigón limpieza',stage:'Gantt',start_at:'2026-10-10T07:00Z'}),t('personal',{work_id:null,category:'personal',title:'Comprar fruta'}),t('future',{title:'Tarea ordinaria futura',due_at:new Date(Date.now()+2*86400000).toISOString()})];
 ctx.fixtures=rows;run("OWN_TASKS=fixtures;NATIVE_WORKS=[{id:'w1',name:'Obra prueba',execution_state:'execution',stages:['Preparación']},{id:'w2',name:'Obra archivo',archived_at:'2026-10-10'}];nativeReady=true;render()");
 const contains=id=>el('taskResults').innerHTML.includes(`data-hold-id="${id}"`);
-assert.equal(run('mode'),'tasks');assert.equal(run('taskFilter'),'all');assert(contains('t1'));assert(contains('no-date'));assert(!contains('done'));assert(!contains('arch'));assert(!contains('hidden-work'));assert(contains('gantt'));assert(contains('future'));const upcoming=el('taskResults').innerHTML.split('id="home-future"')[1].split('</section>')[0];assert(upcoming.includes('data-hold-id="future"'));assert(!upcoming.includes('data-hold-id="gantt"'));assert.equal(run("homeGroup(fixtures.find(t=>t.id==='gantt'))"),'gantt');
-assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='gantt'),due_at:'2026-11-20T12:00:00Z'},'2026-11-20')"),'gantt');
-assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='gantt'),due_at:'2026-11-21T12:00:00Z'},'2026-11-20')"),'gantt');
+assert.equal(run('mode'),'tasks');assert.equal(run('taskFilter'),'all');assert(contains('t1'));assert(contains('no-date'));assert(!contains('done'));assert(!contains('arch'));assert(!contains('hidden-work'));assert(!contains('gantt'));assert(contains('future'));const upcoming=el('taskResults').innerHTML.split('id="home-future"')[1].split('</section>')[0];assert(upcoming.includes('data-hold-id="future"'));assert(!upcoming.includes('data-hold-id="gantt"'));assert.equal(run("homeCards().some(t=>t.stage==='Gantt')"),false);
+assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='gantt'),due_at:'2026-11-20T12:00:00Z'},'2026-11-20')"),'today');
+assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='gantt'),due_at:'2026-11-21T12:00:00Z'},'2026-11-20')"),'future');
 assert.equal(run("homeGroup({...fixtures.find(t=>t.id==='future'),due_at:'2026-11-21T12:00:00Z'},'2026-11-20')"),'future');
 assert(!el('homeCounts').innerHTML.includes('Urgente de hoy'));assert(el('homeCounts').innerHTML.includes('Hoy'));
 assert.equal(el('homeCounts').hidden,false);
-assert.equal((el('homeCounts').innerHTML.match(/aria-controls="home-/g)||[]).length,4);
-assert.match(el('homeCounts').innerHTML,/jumpToTaskGroup\('gantt'\)/);
-assert(el('taskResults').innerHTML.includes('id="home-heading-gantt" tabindex="-1"'));
+assert.equal((el('homeCounts').innerHTML.match(/aria-controls="home-/g)||[]).length,3);
+assert(!el('homeCounts').innerHTML.includes('Tareas Gantt'));
+assert(!el('taskResults').innerHTML.includes('id="home-heading-gantt"'));
 run("tasks('done')");assert(el('homeCounts').hidden);assert(contains('done'));assert(!contains('t1'));run("tasks('archived')");assert(contains('arch'));
 run("tasks('all');taskPriority='urgent';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskPriority='all';taskQuery='material';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskQuery='CIMENTACION planos';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskQuery='obra revis';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskQuery='cimentacion inexistente';renderTaskResults()");assert(!contains('t1'));
-run("taskQuery='';taskSource='gantt';renderTaskResults()");assert(contains('gantt'));assert(!contains('t1'));
+run("taskQuery='';taskSource='gantt';renderTaskResults()");assert(!contains('gantt'));assert(!contains('t1'));
 run("taskSource='all';CHECKLIST_ITEMS=[{id:'check',work_id:'w1',title:'Verificar ferralla',due_date:'2026-11-18'}];tasks()");assert(contains('check'));assert.equal((el('taskResults').innerHTML.match(/data-hold-id="check"/g)||[]).length,1);
 assert.equal(run("safeChatUrl('javascript:alert(1)')"),'');assert.equal(run("safeChatUrl('https://chatgpt.com.evil.example/c/123')"),'');assert.equal(run("safeChatUrl('https://chatgpt.com/c/123')"),'https://chatgpt.com/c/123');
 run("openTaskForm('t1')");assert(el('taskDialog').innerHTML.includes('Revisar planos cimentación'));assert(el('taskDialog').innerHTML.includes('Checklists'));
@@ -38,7 +38,7 @@ const next=await run("redistributeDeletedWeight(deletionRows,'a')");assert.equal
 let requests=[];ctx.fetch=async(url,opt={})=>{requests.push({url,opt});return {ok:true,status:200,text:async()=>JSON.stringify([])}};run("session={access_token:'fixture',user:{id:'a'}}");await assert.rejects(run("patchNativeTask(OWN_TASKS[0],{priority:'low'})"),/otro dispositivo/);assert(requests[0].url.includes('updated_at=eq.'));
 let completionCalls=0;ctx.completionCheckbox={checked:true,disabled:false};ctx.fetch=async(url,opt={})=>{if(url.includes('/rpc/elite_complete_task')){completionCalls++;assert.equal(JSON.parse(opt.body).task_id,'t1');assert.equal(JSON.parse(opt.body).expected_updated_at,rows[0].updated_at);return {ok:true,status:200,text:async()=>''}}return {ok:true,status:200,text:async()=>JSON.stringify(rows.map(t=>t.id==='t1'?{...t,completed:true,status:'done'}:t))}};
 run("OWN_TASKS=fixtures;WORK_PLANS=[];workDetailId=null;mode='tasks';taskFilter='all'");await run("toggleTaskComplete('t1',completionCheckbox)");assert.equal(completionCalls,1);assert(!contains('t1'));run("tasks('done')");assert(contains('t1'));
-run('OWN_TASKS=fixtures');ctx.completionCheckbox={checked:true,disabled:false};ctx.fetch=async()=>({ok:false,status:500,text:async()=>JSON.stringify({message:'Error de prueba'})});await run("toggleTaskComplete('t1',completionCheckbox)");assert.equal(ctx.completionCheckbox.checked,false);assert.equal(ctx.completionCheckbox.disabled,false);
+run("OWN_TASKS=fixtures.map(t=>({...t,completed:false,status:'pending'}))");ctx.completionCheckbox={checked:true,disabled:false};ctx.fetch=async()=>({ok:false,status:500,text:async()=>JSON.stringify({message:'Error de prueba'})});await run("toggleTaskComplete('t1',completionCheckbox)");assert.equal(ctx.completionCheckbox.checked,false);assert.equal(ctx.completionCheckbox.disabled,false);
 vm.runInContext(fs.readFileSync(__dirname+'/auth-session.js','utf8'),ctx);run("session={access_token:'fixture',user:{id:'a'}};currentSubscription=async()=>{throw Error('offline')};OWN_TASKS=fixtures");await run('logoutElite()');assert.equal(run('session'),null);assert.equal(run('OWN_TASKS.length'),0);assert.equal(el('loginStatus').textContent,'Sesión cerrada.');
 let unblock;ctx.deferred=new Promise(resolve=>unblock=resolve);run("session={access_token:'fixture'};readAll=async()=>deferred");const obsolete=run('load()');run("sessionViewEnded('Prueba de sesión cambiada')");unblock([{id:'old-user-row'}]);await obsolete;assert.equal(run('NATIVE_WORKS.length'),0);assert.equal(run('OWN_TASKS.length'),0);
 
@@ -74,7 +74,7 @@ run("session={access_token:'fixture-a3',user:{id:'a'}}");
 await assert.rejects(run("eliteRequest('/rest/v1/rpc/elite_complete_task',{method:'POST',body:'{}'})"),/cuenta cambió/);
 assert.equal(requestsAfter401,1,'Never replay a write under a different customer account');
 
-console.log('PASS: current task views, Gantt filter, checklist dates, archived isolation, safe links, date validation, hidden fields, Partes, deletion weights, stale-edit protection, completion roundtrip and failure rollback.');
+console.log('PASS: current task views, Gantt removed from task list, checklist dates, archived isolation, safe links, date validation, hidden fields, Partes, deletion weights, stale-edit protection, completion roundtrip and failure rollback.');
 })().catch(e=>{console.error(e);process.exitCode=1});
 // Checklist dates use the canonical field, including Madrid midnight and date removal.
 run("CHECKLIST_ITEMS=[{id:'dated-check',work_id:'w1',title:'Planos QA',due_date:'2026-11-20'}]");
