@@ -2236,6 +2236,37 @@ fetchOwnTasks=async function(){
  latestTaskGanttRefresh=refresh;
  return refresh;
 };
+// Refresh visible tasks after remote writes without replacing an open editor.
+function watchTaskChanges(){
+ let running=false,dirty=false,delay=2000;
+ const active=()=>mode==='tasks'&&nativeReady&&session?.user?.id&&session.access_token&&!document.hidden&&navigator.onLine!==false&&!taskCompletionBusy.size&&!document.querySelector('dialog[open],.tc-inline-editor,.is-task-selected,.dragging,[contenteditable=true]:focus');
+ async function check(){
+  if(running||!active())return;
+  running=true;
+  const epoch=sessionEpoch,owner=session.user.id;
+  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&active();
+  try{
+   if(dirty){renderTaskResults();dirty=false}
+   const [latest]=await eliteRequest('/rest/v1/elite_tasks?select=id,updated_at&order=updated_at.desc,id.desc&limit=1',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+   if(!current())return;
+   const local=OWN_TASKS.reduce((a,b)=>!a||b.updated_at>a.updated_at||(b.updated_at===a.updated_at&&b.id>a.id)?b:a,null);
+   if(latest?.id!==local?.id||latest?.updated_at!==local?.updated_at){
+    await fetchOwnTasks();
+    if(epoch!==sessionEpoch||owner!==session?.user?.id)return;
+    dirty=true;
+    if(current()){renderTaskResults();dirty=false}
+   }
+   delay=2000;
+  }catch{delay=Math.min(30000,delay*2)}
+  finally{running=false}
+ }
+ async function loop(){await check();setTimeout(loop,delay)}
+ document.addEventListener('visibilitychange',check);
+ window.addEventListener('online',check);
+ window.addEventListener('pageshow',check);
+ setTimeout(loop,2000);
+}
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'&&typeof AbortSignal!=='undefined'&&AbortSignal.timeout&&typeof setTimeout==='function'&&typeof document.addEventListener==='function')watchTaskChanges();
 const gRenderFullEditor=renderPhaseEditor;
 renderPhaseEditor=function(){gRenderFullEditor();phaseDraft.forEach((p,i)=>{const input=$('phaseName'+i);input.parentElement.insertAdjacentHTML('afterend',`<div class="form-pair"><label>Elemento superior<select id="phaseParent${i}"><option value="">Sin elemento superior</option>${phaseDraft.filter(q=>q.id!==p.id).map(q=>`<option value="${q.id}" ${p.parent_id===q.id?'selected':''}>${['','Fase','Tarea','Subtarea'][Number(q.level||1)]}: ${esc(q.name||'Elemento nuevo')}</option>`).join('')}</select></label><label>Fase / grupo<input id="phaseSection${i}" maxlength="160" value="${esc(p.section||'')}"></label></div><div class="form-pair"><label><input id="phaseMilestone${i}" type="checkbox" ${p.milestone?'checked':''}> Hito (puede tener ponderación 0 %)</label><span class="small">Los elementos con tareas incluidas se calculan automáticamente; la ponderación se reparte entre actividades finales.</span></div>`)} )};
 const gCollectFullEditor=collectPhaseDraft;
