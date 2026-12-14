@@ -7,7 +7,7 @@ run("NATIVE_WORKS=[{id:'w1',name:'Prueba',stages:[]}];OWN_TASKS=[];CONTRACTORS=[
 assert.equal(run('selectedSection'),'gantts');assert(!el('content').innerHTML.includes('+ Tarea'));
 run("tasks()");assert.equal((el('content').innerHTML.match(/>\+ Tarea<\/button>/g)||[]).length,1);
 run("openTaskForDay('2026-11-10')");assert.equal(el('ownDue').value,'2026-11-10T09:00');assert(el('taskDialog').innerHTML.includes('Nueva tarea'));
-const month=run('monthView([])'),week=run('weekView([])');assert(month.includes('calendarDayTap(event'));assert(month.includes('aria-label="Crear tarea el '));assert(week.includes('week-create'));
+const month=run('monthView([])'),week=run('weekView([])');assert(month.includes('calendarDayTap(event'));assert(month.includes('aria-label="Ver tareas del '));assert(week.includes('week-create'));
 run("openContractors('w1');editWorkContractor()");const form=el('taskDialog').innerHTML;assert(form.includes('id="controlProvider"'));assert(!form.includes('id="controlName"'));assert(!form.includes('id="controlScope"'));
 ctx.payload=null;ctx.capture=o=>{ctx.payload=JSON.parse(o.body);return [{...ctx.payload}]};run("eliteRequest=async(u,o)=>capture(o);refreshControls=async()=>{}");el('controlProvider').value='p1';el('controlRowWork').value='w1';el('controlEntry').value='';el('controlNotes').value='';
 (async()=>{await el('controlRowForm').onsubmit({preventDefault(){}});await new Promise(r=>setTimeout(r,0));assert.equal(ctx.payload.contractor_id,'p1');assert.equal(ctx.payload.scope,'Electricidad');

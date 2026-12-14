@@ -15,16 +15,32 @@ const tcSelectRow=selectHeldForDelete;
 selectHeldForDelete=function(host,kind,id){tcSelectRow(host,kind,id);document.querySelectorAll('.tc-task-edit').forEach(n=>n.remove());if(kind==='task'&&host){const b=document.createElement('button');b.type='button';b.className='tc-edit-row tc-task-edit';b.textContent='Editar';b.onclick=e=>{e.stopPropagation();showInlineTaskEditor(id)};host.append(b)}};
 // Only a single horizontal swipe changes the period. Vertical and two-finger gestures stay native.
 function tcBindPeriodSwipe(root, selector, navigate) {
- let swipe = null;
+ let swipe = null, pinch = null;
+ const distance=t=>Math.hypot(t[1].clientX-t[0].clientX,t[1].clientY-t[0].clientY);
+ root.addEventListener('touchmove',event=>{
+  if(!pinch||event.touches.length!==2)return;
+  if(event.cancelable)event.preventDefault();
+  const scale=Math.min(3,Math.max(.7,pinch.scale*distance(event.touches)/pinch.start));
+  const host=pinch.host;
+  host.style.setProperty('--day-scale',String(scale));
+  host.style.setProperty('--grid-width',Math.max(100,scale*100)+'%');
+  host.scrollLeft=pinch.center*Math.max(1,scale)/Math.max(1,pinch.scale)-pinch.x;
+ },{passive:false});
  root.addEventListener('touchstart', event => {
   const host = event.target.closest(selector);
   swipe = null;
+  pinch=null;
+  if(host&&selector==='.tc-calendar-grid'&&event.touches.length===2&&distance(event.touches)>0){
+   const x=(event.touches[0].clientX+event.touches[1].clientX)/2-host.getBoundingClientRect().left;
+   pinch={host,x,center:x+host.scrollLeft,start:distance(event.touches),scale:Number(host.style.getPropertyValue('--day-scale'))||1};
+  }
   if (!host || event.touches.length !== 1) return;
   const finger = event.touches[0];
   swipe = {host, x:finger.clientX, y:finger.clientY, left:host.scrollLeft, time:Date.now()};
  }, {passive:true});
- root.addEventListener('touchcancel', () => { swipe = null });
+ root.addEventListener('touchcancel', () => { swipe = pinch = null });
  root.addEventListener('touchend', event => {
+  pinch=null;
   const start = swipe;
   swipe = null;
   if (!start || event.touches.length || !event.changedTouches.length) return;
