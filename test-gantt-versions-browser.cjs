@@ -2862,7 +2862,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('.ec-progress svg line[data-cut]').count(),1,'Cutoff is marked separately from chart series');
   assert((await page.locator('.ec-progress path[stroke="#bf610f"]').getAttribute('d')).endsWith(' 0'),'Trend reaches 100% on the estimated date');
   const costsCard=page.locator('.ec-cost');await costsCard.waitFor();
-  assert.equal((await costsCard.locator('[data-cost-key="cpi"] dd').innerText()).replace(/\s/g,''),'113.264€');
+  assert.deepEqual((await costsCard.locator('.ec-lead-values dd').allTextContents()).map(s=>s.replace(/\s/g,'')),['63.500€','64.562,50€']);
+  for(const [selector,expectedY] of [['.ec-progress',31.875],['.ec-cost',48.35]]){
+   const plot=page.locator(selector+' .ec-chart');
+   const x=parseFloat(await plot.locator('line[data-cut]').getAttribute('x1'));
+   const series=await plot.locator('path[data-series="planned"]').getAttribute('d');
+   assert(series.includes(' '+x+' '+expectedY+' C'),'The smoothed curve must cross the reported value at the cut');
+  }
+  assert.equal((await costsCard.locator('[data-cost-key="cpi"] dd').innerText()).replace(/\s/g,''),'113.263,76€');
   assert.equal(await costsCard.locator('[data-cost-key="cpi"] time').getAttribute('datetime'),'2026-12-27');
   assert.equal(await costsCard.locator('[data-cost-key="planned"] time').getAttribute('datetime'),'2026-12-20');
   assert.equal(await costsCard.locator('[data-cost-key="updated"] time').getAttribute('datetime'),'2026-12-23');

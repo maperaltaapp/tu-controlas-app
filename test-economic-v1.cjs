@@ -163,6 +163,20 @@ const visualPause=E.approximateSeries(pause,'planned');
 assert.equal(pause[2].planned,pause[4].planned,'Exact calendar points keep their pauses');
 assert.equal(visualPause[0][1],0);assert.equal(visualPause.at(-1)[1],100);
 assert(visualPause.every(([,v],i)=>!i||v>visualPause[i-1][1]),'The display does not impose artificial plateaus');
+{
+ const exactDay=Date.parse(d.date)/86400000;
+ const line=E.approximateSeries(chart.points,'planned',d.date);
+ assert.equal(line.find(([x])=>x===exactDay)[1],68.125,'Physical plan crosses the cut at its reported value');
+ assert.equal(line.filter(([x])=>x===exactDay).length,1);
+ const costs=[0,5,50,53.35,61,75,82,100,100].map((planned,i)=>({date:pause[i].date,planned}));
+ const cut=costs[3].date,source=JSON.stringify(costs);
+ const fit=E.approximateSeries(costs,'planned',cut);
+ assert.equal(fit.find(([x])=>x===Date.parse(cut)/86400000)[1],53.35);
+ assert(fit.every(([x,y],i)=>!i||x>fit[i-1][0]&&y>=fit[i-1][1]));
+ assert.equal(JSON.stringify(costs),source);
+ assert.match(E.graph({points:costs,cut,trend:[]},10000),/data-series="planned" d="[^"]* 37\.5 46\.65 C/,'Cost graph includes the exact cut');
+ assert.deepEqual(E.approximateSeries(costs,'planned','2026-12-01'),E.approximateSeries(costs,'planned'));
+}
 const svg=E.graph({...chart,cut:d.date});
 assert.match(svg,/aria-label="Curva de avance previsto y real/);
 assert.match(svg,/stroke="#246c9e"/);assert.match(svg,/stroke="#16835d"/);
