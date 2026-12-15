@@ -23,9 +23,9 @@ jobs:
           supabase status -o env > local.env
           source local.env
           [[ "$API_URL" == http://127.0.0.1:* ]]
-          for f in tasks-schema.sql native-schema.sql drafts/f11-qa.sql; do
+          for f in tasks-schema.sql native-schema.sql drafts/f11-qa.sql subcontractor-controls.sql planning-schema.sql proposals/beta-f8-work-restore/original-report-guard.sql drafts/qa-setup.sql proposals/beta-f8-work-restore/candidate.sql; do
             psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$src/$f" >/dev/null
           done
-          psql "$DB_URL" -c "notify pgrst, 'reload schema';"
+          psql "$DB_URL" -c "update elite_private.tc_work_restore_v1_beta set enabled=true where singleton; notify pgrst, 'reload schema';"
           sleep 2
           API_URL="$API_URL" ANON_KEY="$ANON_KEY" node "$src/drafts/auth-local.cjs"
