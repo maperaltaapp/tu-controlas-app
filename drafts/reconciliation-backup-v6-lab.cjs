@@ -1,13 +1,21 @@
 /* Local archive and one-work validation only; not wired into deployed beta. */
+(function(root,factory){
+ const common=typeof module==='object'&&module.exports;
+ const api=factory(root,common?require('../client-backup-v4.js'):root.TCBackupV4,
+  common?require('../certification-backup-v5-draft.js'):root.TCBackupV5Draft);
+ if(common)module.exports=api;else root.TCReconciliationBackupV6Lab=api;
+})(typeof window==='undefined'?globalThis:window,function(root,V4,V5){
 'use strict';
-const V4=require('../client-backup-v4.js');
-const V5=require('../certification-backup-v5-draft.js');
-const {createHash}=require('node:crypto');
 const R='tc_cost_reconciliations',A='tc_cost_reconciliation_adjustments';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const hex=/^[a-f0-9]{64}$/;
-const bytes=value=>Buffer.byteLength(JSON.stringify(value));
-const signature=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex');
+const encoder=new TextEncoder(),bytes=value=>encoder.encode(JSON.stringify(value)).byteLength;
+async function signature(body){
+ if(!root.crypto?.subtle?.digest)throw Error('SHA-256 no está disponible.');
+ const digest=await root.crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(body)));
+ return [...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
+}
+const sources=Object.freeze([...V5.sources,[R,'id'],[A,'id']]);
 const own=(o,k)=>Object.hasOwn(o,k);
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const text=(v,max)=>typeof v==='string'&&v.trim().length>0&&[...v.trim()].length<=max;
@@ -63,29 +71,33 @@ function checkV6(snapshot,uid){
  }
  return base+nr+na;
 }
-function build(payload,uid){
+async function build(payload,uid){
  const records=checkV6(payload,uid);
  if(!timestamp(payload.exported_at))throw Error('Fecha de exportación inválida.');
  const body={format:payload.format,version:6,owner_id:uid,exported_at:payload.exported_at,
   counts:payload.counts,tables:payload.tables};
  if(bytes(body)>60*1024*1024-256)throw Error('Copia demasiado grande.');
- return {records,snapshot:{...body,integrity:{algorithm:'SHA-256',sha256:signature(body)}}};
+ return {records,snapshot:{...body,integrity:{algorithm:'SHA-256',sha256:await signature(body)}}};
+}
+async function verify(snapshot,uid){
+ if(bytes(snapshot)>60*1024*1024)throw Error('Copia demasiado grande.');
+ checkV6(snapshot,uid);
+ const {integrity,...body}=snapshot;
+ if(integrity?.algorithm!=='SHA-256'||!hex.test(integrity.sha256)||integrity.sha256!==await signature(body))
+  throw Error('La comprobación de integridad no coincide.');
+ return true;
 }
 async function inspectWork(snapshot,uid,workId){
  if(!uuid.test(workId))throw Error('Obra inválida.');
  if(snapshot?.version===4)await V4.verify(snapshot,uid);
  else if(snapshot?.version===5)await V5.verify(snapshot,uid);
- else if(snapshot?.version===6){
-  if(bytes(snapshot)>60*1024*1024)throw Error('Copia demasiado grande.');
-  checkV6(snapshot,uid);
-  const {integrity,...body}=snapshot;
-  if(integrity?.algorithm!=='SHA-256'||!hex.test(integrity.sha256)||integrity.sha256!==signature(body))
-   throw Error('La comprobación de integridad no coincide.');
- }else throw Error('Versión de copia incompatible.');
+ else if(snapshot?.version===6)await verify(snapshot,uid);
+ else throw Error('Versión de copia incompatible.');
  if(snapshot.tables.elite_works.filter(w=>w.id===workId).length!==1)throw Error('No se encontró la obra.');
  if(snapshot.version!==6)return {version:snapshot.version,history:'not_in_format'};
  const recs=snapshot.tables[R].filter(r=>r.work_id===workId),adjustments=snapshot.tables[A].filter(r=>r.work_id===workId);
  if(recs.length+adjustments.length>2000||bytes(recs)+bytes(adjustments)>5242880)throw Error('Historial demasiado grande.');
  return {version:6,history:'included',reconciliations:recs,adjustments};
 }
-module.exports={build,inspectWork,checkV6};
+return {sources,build,verify,inspectWork,checkV6};
+});

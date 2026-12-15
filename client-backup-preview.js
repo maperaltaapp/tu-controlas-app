@@ -16,7 +16,9 @@ const WORK_SECTIONS={
  elite_work_contractors:'Empresas y recursos asignados',
  elite_work_economic_entries:'Apuntes económicos',
  tc_cost_forecast_snapshots:'Previsiones guardadas',
- tc_certification_checkpoints:'Certificaciones por fecha'
+ tc_certification_checkpoints:'Certificaciones por fecha',
+ tc_cost_reconciliations:'Conciliaciones de costes',
+ tc_cost_reconciliation_adjustments:'Ajustes y justificantes'
 };
 async function verifiedFile({file,userId,exportApi,guard}){
  guard();
@@ -31,7 +33,7 @@ async function verifiedFile({file,userId,exportApi,guard}){
 }
 async function buildWorkCopy({file,userId,exportApi,workId,expectedHash,guard=()=>{}}){
  const snapshot=await verifiedFile({file,userId,exportApi,guard});
- if(![3,4,5].includes(snapshot.version)||!expectedHash||snapshot.integrity?.sha256!==expectedHash)
+ if(![3,4,5,6].includes(snapshot.version)||!expectedHash||snapshot.integrity?.sha256!==expectedHash)
   throw Error('Vuelve a verificar la copia de origen.');
  const work=snapshot.tables.elite_works.filter(row=>row.id===workId);
  if(work.length!==1)throw Error('No se pudo encontrar la obra en la copia.');

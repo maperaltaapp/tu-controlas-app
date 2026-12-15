@@ -54,7 +54,7 @@ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
    await db.query('insert into public.tc_cost_reconciliation_adjustments(id,work_id,reconciliation_id,line_index,field_key,revision,previous_adjustment_id,previous_value,adjusted_value,justification,source_reference,created_at) values($1,$2,$3,0,\'actual\',$4,$5,$6::jsonb,$7::jsonb,\'Factura revisada\',\'Fila 1\',$8)',
     [id,W,R,rev,prev,JSON.stringify(old),JSON.stringify(cur),at]);
   }
-  const payload=(await db.query(exportSql)).rows[0].doc,snap=build(payload,A).snapshot;
+  const payload=(await db.query(exportSql)).rows[0].doc,snap=(await build(payload,A)).snapshot;
   assert.equal(snap.tables[RT][0].id,R);assert.equal(snap.tables[AT].length,2);
   assert(!JSON.stringify(snap).includes(R2),'account B absent from export');
   const work=await inspectWork(snap,A,W),reverse=[...work.adjustments].reverse();
