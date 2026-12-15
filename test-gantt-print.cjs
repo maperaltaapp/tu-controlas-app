@@ -56,12 +56,33 @@ const raw=new TextDecoder().decode(approved);
 assert(raw.includes('Prensas QA')&&raw.includes('Planificaci\\363n Actualizada'));
 assert(raw.includes('Fecha de Inicio: 06/11/2026')&&raw.includes('13/01/2027')===false&&raw.includes('26/11/2026'));
 assert(!raw.includes('2026-11-06')&&!raw.includes('TU CONTROLAS')&&!raw.includes('Sin costes'));
-assert(raw.includes('(60 %)')&&raw.includes('(100 %)')&&raw.includes('(0 %)'));
+assert(!/\(\d+ %\)/.test(raw),'Never print numeric progress on the bar');
 assert(raw.includes('Avance realizado')&&raw.includes('(Pendiente)'));
 assert(raw.split('\n').some(x=>x.startsWith('0.36 0.41 0.45 rg')&&x.includes('SUBCONTRATA QA')));
-assert.equal(raw.split('\n').filter(x=>x.startsWith('0.16 0.41 0.29 rg')&&x.endsWith('re f')).length,3,'Two advance bars and one legend swatch');
+assert.equal(raw.split('\n').filter(x=>x.startsWith('0.46 0.65 0.60 rg')&&x.endsWith('re f')).length,3,'Two advance bars and one legend swatch');
 const hidden=new TextDecoder().decode(pdf({name:'Prensas QA'},sample,{...approvedOpts,contractors:false,progress:false}));
 assert(!hidden.includes('SUBCONTRATA QA')&&!hidden.includes('Avance realizado')&&!hidden.includes('(60 %)'));
 assert(!hidden.includes('contractual V')&&!hidden.includes('planificada V'));
 fs.writeFileSync('/tmp/tc-print-qa/gantt-aprobado-qa.pdf',approved);
 console.log('PASS: approved header, date format, contractor visibility, and accurate advance legend.');
+
+const sampleLinks=sample.map((p,i)=>i===1?{...p,dependency_links:[{id:'a',type:'FS'}]}:p);
+const sampleCalendar={weekdays:[1,2,3,4,5],exceptions:[{date:'2026-11-12',working:false},{date:'2026-11-14',working:true}]};
+for(const links of [false,true])for(const compare of [false,true]){
+ const options={...approvedOpts,links,calendar:sampleCalendar,references:compare?[{kind:'planned',version:0,status:'approved',phases:[{...sample[0],start:'2026-11-07'}]},{kind:'contractual',version:1,status:'approved',phases:[{...sample[0],start:'2026-11-08'}]}]:[]};
+ const out=new TextDecoder().decode(pdf({name:'QA cuatro vistas'},sampleLinks,options));
+ assert.equal(out.includes('0.32 0.40 0.48 RG'),links);
+ assert.equal(out.includes('0.32 0.40 0.48 rg'),links);
+ assert.equal(out.includes('Naranja: planificada V0'),compare);
+ assert.equal(out.includes('Rojo: contractual V1'),compare);
+ assert(out.includes('Inicio de semana')&&out.includes('Fines de semana, festivos y no laborables'));
+ assert(/0\.74 0\.80 0\.85 RG 0\.5 w/.test(out),'Monday grid uses an ordinary 0.5 pt stroke');
+ const model=layout(sampleLinks,options),day=Date.parse('2026-11-09')/86400000;
+ const x=model.margin+model.table+(day-model.lo)*model.timeline/(model.hi-model.lo);
+ assert(out.includes('0.74 0.80 0.85 RG 0.5 w '+x.toFixed(2)+' '),'First Monday after partial Friday');
+ assert(out.includes('0.93 0.94 0.95 rg'),'Configured days shade in grey');
+ assert.equal(model.pages.length,1);
+}
+assert(layout(sampleLinks,{paper:'A3'}).table<374,'Compact columns give time chart more page width');
+assert(layout(sampleLinks,{paper:'A4'}).table<332,'Compact columns on A4 as well');
+console.log('PASS: all four print variants, subtle week divider and calendar shading, compact columns, no percent labels.');
