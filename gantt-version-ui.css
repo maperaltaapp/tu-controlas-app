@@ -88,3 +88,29 @@
 }
 
 #app .g-clean .gv-progress-companies{padding:3px 0;min-height:34px;width:100%;border:0;border-radius:0;background:none;color:#264d6c;text-align:left;overflow-wrap:anywhere;white-space:normal;font:inherit;text-decoration:underline;text-underline-offset:2px}
+
+/* Compact planned-work heading; never changes the global app navigation. */
+#app .g-clean.gv-compact-updated .g-heading{min-height:34px;padding-bottom:0}
+#app .g-clean.gv-compact-updated .gv-controls{gap:4px;padding-block:4px}
+#app .g-clean.gv-compact-updated #gvKind{flex:0 1 auto;width:auto;min-width:0;max-width:153px;font-size:12px}
+#app .g-clean.gv-compact-updated .gv-reference-menu summary,
+#app .g-clean.gv-compact-updated .gv-more-tools>summary,
+#app .g-clean.gv-compact-updated #gPrintButton{box-sizing:border-box;min-height:36px;font-size:12px;line-height:20px;padding:7px 8px;white-space:nowrap;margin:0}
+#app .g-clean.gv-compact-updated #gPrintButton{display:inline-flex;align-items:center;gap:4px}
+#app .g-clean.gv-compact-updated #gPrintButton svg{width:15px;height:15px;flex:none}
+#app .g-clean.gv-compact-updated .gv-more-tools>summary{list-style:none;display:inline-block;cursor:pointer;border:1px solid #d5dfe8;background:white;color:#264d6c;border-radius:6px}
+#app .g-clean.gv-compact-updated .gv-more-tools>summary::-webkit-details-marker{display:none}
+#app .g-clean.gv-compact-updated .gv-more-tools[open]{flex:1 1 100%;order:2}
+#app .g-clean.gv-compact-updated .gv-reference-menu[open]{order:1}
+#app .g-clean.gv-compact-updated .gv-more-panel{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding-block:4px}
+#app .g-clean.gv-compact-updated .gv-more-panel .g-top-actions{margin:0}
+#app .g-clean.gv-compact-updated .gv-more-panel .g-tools{padding-block:0}
+#app .g-clean.gv-compact-updated .gv-more-panel #gAutoColumns{display:inline-block}
+@media(max-width:700px){
+ #app .g-clean.gv-compact-updated #gvKind{width:98px}
+ #app .g-clean.gv-compact-updated #gPrintButton svg{display:none}
+}
+
+@media (max-width:360px){#app .g-clean.gv-compact-updated #gvKind{width:90px}}
+
+#app .g-clean.gv-compact-updated .gv-more-tools:not([open]) > .gv-more-panel{display:none}

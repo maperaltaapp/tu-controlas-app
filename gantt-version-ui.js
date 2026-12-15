@@ -527,6 +527,29 @@ gRender=function(){
   }
  });
 };
+// Presentation only: keep the original controls and event handlers in both views.
+const renderCompactUpdated=gRender;
+gRender=function(){
+ renderCompactUpdated();
+ const s=context(),controls=document.querySelector('.gv-controls'),tools=document.querySelector('.g-tools');
+ const workbench=controls?.closest('.g-clean'),heading=workbench?.querySelector('.g-top-actions');
+ const kind=$('gvKind'),print=$('gPrintButton'),compare=controls?.querySelector('.gv-reference-menu');
+ if(!workbench||!tools||!heading||!kind||!print||!compare||s.progressMode||!isUpdated())return;
+ workbench.classList.add('gv-compact-updated');
+ kind.querySelector('option[value="updated"]').textContent='Actualizada';
+ const printText=print.querySelector('.g-print-text');
+ if(printText)printText.textContent='Imprimir';
+ const more=document.createElement('details'),label=document.createElement('summary'),extra=document.createElement('div');
+ more.className='gv-more-tools';more.id='gvMoreTools';more.open=!!s.compactMore;
+ label.textContent='Más';label.setAttribute('aria-label','Más herramientas del Gantt');
+ extra.className='gv-more-panel';
+ more.append(label,extra);
+ more.ontoggle=()=>{if(more.isConnected)s.compactMore=more.open};
+ const progress=$('gvProgressSwitch');
+ controls.append(print,more);
+ extra.append(heading,tools);
+ if(progress)extra.append(progress);
+};
 document.addEventListener('pointerdown',event=>{
  if(!state?.progressMode||!state.progressEdit||state.progressEdit.failed||event.target.closest?.('.gv-progress-bar,[data-gv-resources]'))return;
  saveProgressEdit();
