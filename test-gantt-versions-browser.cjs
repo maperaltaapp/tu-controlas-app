@@ -39,6 +39,32 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   });
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>{const open=TCCompanyTerms.open;TCCompanyTerms.open=(row,options)=>open(row,{...options,readOnly:false});});await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
   await page.waitForTimeout(300);
+  {
+   const phone=await browser.newPage({viewport:{width:390,height:850},timezoneId:'Europe/Madrid'});
+   const pc=await browser.newPage({viewport:{width:1366,height:850},timezoneId:'Europe/Madrid'});
+   try{
+    for(const device of [phone,pc]){
+     await device.goto('http://127.0.0.1:'+port);
+     await device.waitForFunction(()=>window.qaState&&nativeReady&&OWN_TASKS.some(t=>t.title==='Tarea manual QA 2'));
+     await device.evaluate(()=>tasks('all'));
+     assert.equal(await device.locator('#homeCounts button').count(),3);
+     assert.equal(await device.locator('#home-heading-gantt,.task-order-handle').count(),0);
+    }
+    const task=d=>d.getByRole('checkbox',{name:'Completar Tarea manual QA 2',exact:true});
+    await task(phone).click();
+    const start=Date.now();
+    await phone.locator('.tc-resolution-modal').getByRole('button',{name:'Completar',exact:true}).click();
+    await task(phone).waitFor({state:'detached',timeout:5000});
+    const local=Date.now()-start;
+    await task(pc).waitFor({state:'detached',timeout:9000});
+    const remote=Date.now()-start;
+    await pc.evaluate(()=>tasks('done'));
+    const reopen=pc.getByRole('checkbox',{name:'Reabrir Tarea manual QA 2',exact:true});
+    await reopen.waitFor();const again=Date.now();await reopen.click();
+    await task(phone).waitFor({state:'visible',timeout:9000});
+    console.log('SYNC QA ms local, phone to PC, PC to phone',local,remote,Date.now()-again);
+   }finally{await phone.close();await pc.close()}
+  }
   for(const width of [390,1366]){
    const taskPage=await browser.newPage({viewport:{width,height:900},locale:'es-ES',timezoneId:'Europe/Madrid'});
    try{

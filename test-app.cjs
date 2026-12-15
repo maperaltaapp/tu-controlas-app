@@ -17,7 +17,7 @@ assert.equal((el('homeCounts').innerHTML.match(/aria-controls="home-/g)||[]).len
 assert(!el('homeCounts').innerHTML.includes('Tareas Gantt'));
 assert(!el('taskResults').innerHTML.includes('id="home-heading-gantt"'));
 run("tasks('done')");assert(el('homeCounts').hidden);assert(contains('done'));assert(!contains('t1'));run("tasks('archived')");assert(contains('arch'));
-run("tasks('all');taskPriority='urgent';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
+run("tasks('all');taskPriority='high';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskPriority='all';taskQuery='material';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskQuery='CIMENTACION planos';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
 run("taskQuery='obra revis';renderTaskResults()");assert(contains('t1'));assert(!contains('t2'));
