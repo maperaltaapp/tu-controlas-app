@@ -66,9 +66,12 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
    find('[data-sheet-import]').onclick=()=>{if(live())importDialog(state.input,{live,readScope:async()=>{
     const cut=state.date;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(cut))throw Error('Revisa la fecha de corte.');
-    const reports=await readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(workId)+'&report_date=lte.'+encodeURIComponent(cut),'id,work_id,user_id,report_date,activities');
-    if(!live()||state.date!==cut||reports.some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('Vuelve a cargar los partes de la obra.');
-    return {date:cut,reports,assignments};
+    const [reports,freshAssignments]=await Promise.all([
+     readAll('elite_daily_reports','work_id=eq.'+encodeURIComponent(workId)+'&report_date=lte.'+encodeURIComponent(cut),'id,work_id,user_id,report_date,updated_at,activities'),
+     readAll('elite_work_contractors','work_id=eq.'+encodeURIComponent(workId))
+    ]);
+    if(!live()||state.date!==cut||reports.some(r=>r.user_id!==owner||r.work_id!==workId)||freshAssignments.some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('Vuelve a cargar los partes y contratos de la obra.');
+    return {date:cut,workId,owner,reports,assignments:freshAssignments};
    },allowNew:!model.leaves(plan.phases).length,apply:input=>{if(live()&&!state.busy){
     const previous=new Map(state.input.rows.map(row=>[row.id,row.initial]));
     for(const row of input.rows)if(String(previous.get(row.id)??'')!==String(row.initial??''))initialSeed.delete(row.id);
@@ -249,12 +252,15 @@ function reconcileImport(rows,header,formulas,scope){
   if(!get('actual')&&!formulas[i]?.[cols.actual])continue;
   const name=get('activity'),company=get('company'),resource=get('resource'),unit=get('unit');
   if(lib.summaryRow(name)==='summary')continue;
-  const line={label:'Fila '+(i+1)+' · '+[company,resource,name,get('type'),get('ref')].filter(Boolean).join(' · '),info:[]};
+  const line={label:('Fila '+(i+1)+' · '+[company,resource,name,get('type'),get('ref')].filter(Boolean).join(' · ')).slice(0,200),info:[]};
   lines.push(line);
   if(lines.length>200)throw Error('Divide la conciliación en grupos de hasta 200 filas.');
   if(Object.values(cols).some(col=>formulas[i]?.[col])){line.info.push('Comprueba las fórmulas en origen.');continue}
   const actual=lib.number(get('actual')),pending=lib.number(get('pending')),updated=lib.number(get('updated'));
   const start=civil(get('start')||get('day')),end=civil(get('end')||get('day'));
+  const quantity=lib.number(get('quantity')),price=lib.number(get('price')),cleanSource=value=>String(value??'').slice(0,200);
+  line.source_values={company:cleanSource(company),resource:cleanSource(resource),activity:cleanSource(name),unit:cleanSource(unit),date_start:start,date_end:end,
+   actual:actual===null?cleanSource(get('actual')):actual,pending,updated,quantity,price,type:cleanSource(get('type')),reference:cleanSource(get('ref'))};
   const signature=JSON.stringify(Object.keys(fields).map(get));
   if(seen.has(signature)){
    const warning='Posible duplicado en el archivo.';
@@ -279,7 +285,7 @@ function reconcileImport(rows,header,formulas,scope){
    line.info.push('Coincidencia ambigua o cantidad incompleta');continue;
   }
   const qty=hits.reduce((sum,{g})=>sum+Math.round(g.quantity*1000),0)/1000;
-  const raw=get('quantity').replace(',','.'),price=lib.number(get('price'));
+  const raw=get('quantity').replace(',','.');
   line.info.push('Partes: '+qty.toLocaleString('es-ES')+' '+unit);
   if(/^\d+(?:\.\d{1,3})?$/.test(raw))line.info.push('Diferencia de cantidad: '+(Number(raw)-qty).toLocaleString('es-ES')+' '+unit);
   const options=hits.map(({g,report})=>costs.preview(report,g,scope.assignments.filter(a=>
@@ -293,12 +299,85 @@ function reconcileImport(rows,header,formulas,scope){
  }
  return lines;
 }
+async function reconciliationFingerprint(file,scope,comparison){
+ if(!file?.arrayBuffer||file.size>8*1024*1024)throw Error('Selecciona de nuevo un archivo de hasta 8 MB.');
+ if(!scope?.workId||!/^\d{4}-\d{2}-\d{2}$/.test(scope.date))throw Error('No se pudo verificar la obra y la fecha de corte.');
+ if(!root.crypto?.subtle)throw Error('Este navegador no permite identificar de forma segura el archivo.');
+ const digest=async value=>{
+  const bytes=typeof value==='string'?new TextEncoder().encode(value):value;
+  return [...new Uint8Array(await root.crypto.subtle.digest('SHA-256',bytes))].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+ };
+ const sourceHash=await digest(await file.arrayBuffer());
+ const reports=(scope.reports||[]).slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+ const assignments=(scope.assignments||[]).slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+ return digest(JSON.stringify({version:2,sourceHash,work:scope.workId,date:scope.date,reports,assignments,comparison}));
+}
 function importDialog(input,{live,allowNew,apply,readScope}){
  const library=root.TCEconomicImport;
  const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><button type="button" class="light" data-import-template>Descargar plantilla CSV</button><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
  const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
  const find=s=>dialog.querySelector(s),status=find('[data-import-status]'),preview=find('[data-import-preview]'),options=find('[data-import-options]'),formulaNotice=find('[data-import-formulas]'),button=find('[data-import-apply]');
- let tables=[],source=null,formulaRows=[],mapping=null,header=0,candidates=[],ticket=0;
+ let tables=[],source=null,formulaRows=[],mapping=null,header=0,candidates=[],ticket=0,sourceFile=null;
+ const fieldLabels={actual:'Coste real',pending:'Pendiente estimado',updated:'Plan actualizado',quantity:'Cantidad',price:'Tarifa'};
+ const latestAdjustment=(adjustments,index,field)=>adjustments.filter(row=>row.line_index===index&&row.field_key===field).sort((a,b)=>a.revision-b.revision).at(-1);
+ const readAdjustments=async record=>{
+  const rows=await readAll('tc_cost_reconciliation_adjustments','reconciliation_id=eq.'+encodeURIComponent(record.id)+'&order=line_index.asc,field_key.asc,revision.asc');
+  if(rows.some(row=>row.user_id!==record.user_id||row.work_id!==record.work_id||row.reconciliation_id!==record.id))throw Error('No se pudo verificar el historial de esta conciliación.');
+  return rows;
+ };
+ async function openSaved(record,message=''){
+  if(!active())return;
+  const adjustments=await readAdjustments(record);if(!active())return;
+  const lines=Array.isArray(record.comparison)?record.comparison:[];
+  const body=lines.map((line,index)=>{
+   const values=line.source_values||{},events=adjustments.filter(row=>row.line_index===index);
+   const source=Object.keys(values).map(field=>'<div><b>'+esc(fieldLabels[field]||field)+'</b>: '+esc(values[field]===null?'—':values[field])+'</div>').join('');
+   const history=events.map(row=>'<li>'+esc(fieldLabels[row.field_key]||row.field_key)+': '+esc(row.previous_value===null?'—':row.previous_value)+' → '+esc(row.adjusted_value)+' · '+esc(row.justification)+' · Origen: '+esc(row.source_reference)+'</li>').join('');
+   const info=(line.info||[]).map(value=>'<div>'+esc(value)+'</div>').join('');
+   const keys=Object.keys(fieldLabels).filter(key=>Object.hasOwn(values,key));
+   return '<details><summary>'+esc(line.label||('Fila '+(index+1)))+'</summary>'+info+'<div class="tc-reconciliation-source"><b>Datos del archivo</b>'+source+'</div>'+
+    (history?'<div><b>Ajustes guardados</b><ol>'+history+'</ol></div>':'')+
+    (keys.length?'<button type="button" class="light" data-adjust-line="'+index+'">Registrar ajuste</button>':'')+
+    '<div data-adjust-form-host="'+index+'"></div></details>';
+  }).join('');
+  const timestamp=record.created_at?new Date(record.created_at).toLocaleString('es-ES'):'—';
+  const output=find('[data-compare-results]');if(!output)return;
+  output.innerHTML='<p><b>Conciliación guardada</b> · Corte '+esc(record.as_of)+' · '+esc(timestamp)+' · Archivo: '+esc(record.source_name)+'. No se crean ni se duplican costes del libro.</p>'+message+body+
+   '<button type="button" class="light" data-open-reconciliation-history>Historial de comparaciones</button>';
+  output.querySelectorAll('[data-adjust-line]').forEach(button=>button.onclick=()=>{
+   const index=Number(button.dataset.adjustLine),line=lines[index],host=output.querySelector('[data-adjust-form-host="'+index+'"]');if(!host||!line)return;
+   const keys=Object.keys(fieldLabels).filter(key=>Object.hasOwn(line.source_values||{},key));
+   const optionsHTML=keys.map(key=>'<option value="'+key+'">'+esc(fieldLabels[key])+'</option>').join('');
+   host.innerHTML='<form data-adjust-form novalidate><label>Dato a ajustar<select data-adjust-field>'+optionsHTML+'</select></label><p data-adjust-before></p><label>Nuevo valor<input data-adjust-value type="text" inputmode="decimal" required></label><label>Motivo del ajuste<textarea data-adjust-reason maxlength="500" required></textarea></label><label>Origen o justificante (referencia de archivo, factura, parte…)<input data-adjust-source maxlength="300" required value="'+esc(record.source_name+' · '+(line.label||('fila '+(index+1))))+'"></label><p class="status err" data-adjust-status role="status"></p><button type="submit" class="dark">Guardar ajuste</button></form>';
+   const form=host.querySelector('form'),select=form.querySelector('[data-adjust-field]'),before=form.querySelector('[data-adjust-before]'),value=form.querySelector('[data-adjust-value]');
+   const updatePrevious=()=>{const prior=latestAdjustment(adjustments,index,select.value),original=line.source_values[select.value],current=prior?prior.adjusted_value:original;before.textContent='Dato anterior: '+(current===null?'—':current);value.value=current===null?'':String(current)};
+   select.onchange=updatePrevious;updatePrevious();form.onsubmit=async event=>{
+    event.preventDefault();if(!active())return;
+    const field=select.value,prior=latestAdjustment(adjustments,index,field),original=line.source_values[field],previous=prior?prior.adjusted_value:original;
+    const adjusted=root.TCEconomicImport.number(value.value),reason=form.querySelector('[data-adjust-reason]').value.trim(),origin=form.querySelector('[data-adjust-source]').value.trim(),error=form.querySelector('[data-adjust-status]'),save=form.querySelector('button[type="submit"]');
+    if(adjusted===null){error.textContent='Introduce un importe válido, positivo o cero.';return}
+    if(!reason||!origin){error.textContent='Indica el motivo y el origen del ajuste.';return}
+    save.disabled=true;error.textContent='Guardando…';
+    try{
+     await eliteRequest('/rest/v1/tc_cost_reconciliation_adjustments',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({work_id:record.work_id,reconciliation_id:record.id,line_index:index,field_key:field,revision:(prior?.revision||0)+1,previous_adjustment_id:prior?.id||null,previous_value:previous,adjusted_value:adjusted,justification:reason,source_reference:origin})});
+     if(active())await openSaved(record,'Ajuste guardado en el historial.');
+    }catch(failure){if(active()){error.textContent=failure.message||'No se pudo guardar el ajuste.';save.disabled=false}}
+   };
+  });
+  output.querySelector('[data-open-reconciliation-history]')?.addEventListener('click',showHistory);
+ }
+ async function showHistory(){
+  if(!active()||!readScope)return;
+  const output=find('[data-compare-results]');output.textContent='Cargando historial…';
+  try{
+   const scope=await readScope(),records=await readAll('tc_cost_reconciliations','work_id=eq.'+encodeURIComponent(scope.workId)+'&order=created_at.desc');
+   if(records.some(row=>row.user_id!==scope.owner||row.work_id!==scope.workId))throw Error('No se pudo verificar el historial de esta obra.');
+   if(!active())return;
+   output.innerHTML='<p>Comparaciones guardadas · '+records.length+'</p>'+records.map((record,index)=>'<button type="button" class="light" data-history-record="'+index+'">'+esc(record.as_of)+' · '+esc(record.source_name)+' · '+esc(new Date(record.created_at).toLocaleString('es-ES'))+'</button>').join('')+'<button type="button" class="light" data-history-back>Volver a la comparación</button>';
+   output.querySelectorAll('[data-history-record]').forEach(button=>button.onclick=()=>openSaved(records[+button.dataset.historyRecord]));
+   output.querySelector('[data-history-back]')?.addEventListener('click',()=>{output.innerHTML='<p>Vuelve a pulsar «Comparar costes reales con Partes» para crear o reabrir una comparación.</p>'});
+  }catch(error){if(active())output.textContent=error.message}
+ }
  find('#closeTask').onclick=()=>{if(active())closeTaskDialog()};
  find('[data-import-template]').onclick=()=>{
   if(!active())return;
@@ -310,7 +389,7 @@ function importDialog(input,{live,allowNew,apply,readScope}){
   a.href=url;try{a.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1500)}
  };
  find('[data-sheet-file]').onchange=async event=>{
-  const request=++ticket,file=event.target.files?.[0];tables=[];source=null;preview.innerHTML='';formulaNotice.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
+  const request=++ticket,file=event.target.files?.[0];tables=[];source=null;sourceFile=file||null;preview.innerHTML='';formulaNotice.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
   try{
    if(file.name.toLowerCase().endsWith('.pdf')&&!confirm('Se cargará PDF.js desde cdnjs para leer el PDF en este navegador. El archivo no se sube. ¿Continuar?'))return;
    status.textContent='Leyendo archivo…';
@@ -328,18 +407,39 @@ function importDialog(input,{live,allowNew,apply,readScope}){
   fields.innerHTML='<label>Fila de encabezados (0 sin encabezados)<input data-import-header type="number" min="0" max="'+source.length+'" value="'+(header+1)+'"></label><div data-import-columns></div>';
   if(readScope){
    const section=document.createElement('section');section.className='ec-reconcile';
-   section.innerHTML='<button type="button" class="light" data-compare-parts>Comparar costes reales con Partes</button><div role="status" data-compare-results></div>';
+   section.innerHTML='<button type="button" class="light" data-compare-parts>Comparar costes reales con Partes</button><button type="button" class="light" data-open-reconciliation-history>Historial de conciliaciones</button><div role="status" data-compare-results></div>';
    fields.appendChild(section);
-   const trigger=section.querySelector('button'),output=section.querySelector('div');
+   const trigger=section.querySelector('[data-compare-parts]'),output=section.querySelector('[data-compare-results]');
+   section.querySelector('[data-open-reconciliation-history]').onclick=showHistory;
    trigger.onclick=async()=>{
     if(!active()||trigger.disabled)return;
-    const current=source,at=header;trigger.disabled=true;output.textContent='Consultando partes…';
+    const current=source,at=header,file=sourceFile,request=ticket;
+    const samePreview=()=>active()&&section.isConnected&&source===current&&header===at&&sourceFile===file&&request===ticket;
+    trigger.disabled=true;output.textContent='Consultando partes…';
     try{
      const scope=await readScope();
-     if(!active()||!section.isConnected||source!==current||header!==at)return;
+     if(!samePreview()||!file)return;
      const lines=reconcileImport(source,header,formulaRows,scope);
-     output.innerHTML='<p>Corte '+esc(scope.date)+' · Solo consulta. Diferencias del archivo respecto a Partes y contratos. No se registran gastos.</p>'+
-      (lines.length?lines.map(line=>'<details><summary>'+esc(line.label)+'</summary>'+line.info.map(v=>'<div>'+esc(v)+'</div>').join('')+'</details>').join(''):'Sin costes reales para comparar.');
+     const previewHTML=lines.length?lines.map(line=>'<details><summary>'+esc(line.label)+'</summary>'+line.info.map(v=>'<div>'+esc(v)+'</div>').join('')+'</details>').join(''):'Sin costes reales para comparar.';
+     output.innerHTML='<p>Corte '+esc(scope.date)+' · Comparación del archivo con Partes y contratos. Guardar aquí no registra gastos ni modifica costes.</p>'+previewHTML+
+      (lines.length?'<button type="button" class="dark" data-save-reconciliation>Guardar comparación</button>':'');
+     const save=output.querySelector('[data-save-reconciliation]');if(save)save.onclick=async()=>{
+      if(!samePreview()||!save.isConnected||save.disabled)return;
+      save.disabled=true;const original=save.textContent;save.textContent='Guardando…';
+      try{
+       const comparison=lines.map(line=>({label:line.label,info:line.info,source_values:line.source_values}));
+       const fingerprint=await reconciliationFingerprint(file,scope,comparison);
+       if(!samePreview()||!save.isConnected)return;
+       const result=await eliteRequest('/rest/v1/tc_cost_reconciliations?on_conflict=user_id,work_id,as_of,source_fingerprint',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({work_id:scope.workId,as_of:scope.date,source_fingerprint:fingerprint,source_name:String(file.name||'Archivo importado').slice(0,200),comparison})});
+       let record=Array.isArray(result)?result[0]:result;
+       if(!record){
+        const found=await readAll('tc_cost_reconciliations','work_id=eq.'+encodeURIComponent(scope.workId)+'&as_of=eq.'+encodeURIComponent(scope.date)+'&source_fingerprint=eq.'+encodeURIComponent(fingerprint)+'&order=created_at.desc');
+        record=found[0];
+       }
+       if(!record||record.user_id!==scope.owner||record.work_id!==scope.workId||record.source_fingerprint!==fingerprint)throw Error('No se pudo verificar el registro guardado.');
+       if(samePreview()&&save.isConnected)await openSaved(record,Array.isArray(result)&&result.length?'':'Esta comparación ya estaba guardada; se ha abierto el registro existente.');
+      }catch(error){if(samePreview()&&save.isConnected){output.insertAdjacentHTML('beforeend','<p class="status err">'+esc(error.message||'No se pudo guardar la comparación.')+'</p>');save.disabled=false;save.textContent=original}}
+     };
     }catch(error){if(active()&&section.isConnected&&header===at)output.textContent=error.message}
     finally{trigger.disabled=false}
    };
@@ -540,5 +640,5 @@ function importDialog(input,{live,allowNew,apply,readScope}){
  }
  button.onclick=()=>{if(!active()||button.disabled||needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)return;try{const changes=[],draft=result(changes);if(changes.length&&(!find('[data-replace-check]')?.checked||find('[data-replace-notice]').dataset.review!==JSON.stringify(changes))){checkTargets();return}apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
 }
-root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog,reconcileImport};
+root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog,reconcileImport,reconciliationFingerprint};
 })(window);

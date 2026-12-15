@@ -22,6 +22,13 @@
 .ec-reconcile details{border-top:1px solid #d5dfe8;padding:9px 0;font-variant-numeric:tabular-nums}
 .ec-reconcile summary{color:#143651;font-weight:600;cursor:pointer}
 .ec-reconcile details>div{padding:4px 0}
+.ec-reconcile button{margin:6px 6px 6px 0;max-width:100%;white-space:normal}
+.tc-reconciliation-source{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:2px 12px;margin:8px 0;padding:8px;background:#f4f7fa;border-radius:4px}
+.tc-reconciliation-source>b{grid-column:1/-1}
+.ec-reconcile [data-adjust-form-host] form{display:grid;gap:8px;margin:8px 0;padding:12px;border:1px solid #d5dfe8;background:#fff;border-radius:6px}
+.ec-reconcile [data-adjust-form-host] label{display:grid;gap:4px}
+.ec-reconcile [data-adjust-form-host] :is(input,select,textarea){width:100%;min-width:0;box-sizing:border-box}
+.ec-reconcile [data-adjust-form-host] textarea{min-height:64px;resize:vertical}
 [data-import-columns]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:8px}
 [data-import-columns] label,[data-import-columns] select,[data-import-preview] input{min-width:0;width:100%;box-sizing:border-box}
 [data-import-preview] input[aria-invalid=true]{outline:2px solid #b33821}
