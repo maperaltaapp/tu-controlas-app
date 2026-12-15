@@ -3,10 +3,10 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const els=new Map();
+const els=new Map(), listeners=new Map();
 function el(id){if(!els.has(id))els.set(id,{id,innerHTML:'',textContent:'',value:'',hidden:false,disabled:false,style:{},classList:{add(){},remove(){},toggle(){}},setAttribute(){},getAttribute(){return null},querySelector(){return el(id+'-child')},querySelectorAll(){return []},addEventListener(){},append(){},appendChild(){},insertAdjacentHTML(){},remove(){},focus(){},showModal(){},close(){}});return els.get(id)}
 const ctx=vm.createContext({console,Date,Map,URL,URLSearchParams,crypto:require('node:crypto'),MutationObserver:class{observe(){}},localStorage:{getItem(){return null},setItem(){},removeItem(){}},document:{getElementById:el,querySelectorAll(){return []},querySelector(){return null},createElement(){return el('created')},body:{append(){},appendChild(){}}},window:{isSecureContext:true},navigator:{},location:{search:'',pathname:'/'},history:{replaceState(){}}});
-ctx.window=ctx;
+ctx.window=ctx;ctx.addEventListener=(type,fn)=>listeners.set(type,fn);
 for(const file of ['work-calendar.js','shared-holidays.js','planning-engine.js','planning-hierarchy.js'])vm.runInContext(fs.readFileSync(__dirname+'/'+file,'utf8'),ctx);
 vm.runInContext(script,ctx);
 vm.runInContext("NATIVE_WORKS=[{id:'w',name:'Obra'}];OWN_TASKS=[{id:'a',title:'Normal',work_id:'w',stage:'General',due_at:'2026-12-14T12:00:00Z'},{id:'b',title:'Gantt',work_id:'w',stage:'Gantt',due_at:'2026-12-14T12:00:00Z'}];CHECKLIST_ITEMS=[];",ctx);
@@ -34,3 +34,17 @@ assert.equal(check("localStorage.setItem(startNoticeKey('w'),'off');startNotices
 assert.equal(check("session.user.id='b';startMuted('w')"),false);
 assert.equal(check("session.user.id='qa';localStorage.setItem(startNoticeKey('w'),'on');startNotices('2026-12-22').length"),1);
 assert.equal(check("fixtureRow.start='2026-12-31';startNotices('2026-12-22').length"),0);
+
+const storage=key=>listeners.get('storage')({key,storageArea:ctx.localStorage});
+check("mode='tasks';let noticeRenders=0;renderTaskResults=()=>noticeRenders++;");
+storage('tc-start:another-account:w');
+storage('tc-start:qa:another-work');
+storage('another-setting');
+listeners.get('storage')({key:'tc-start:qa:w',storageArea:{}});
+assert.equal(check('noticeRenders'),0);
+storage('tc-start:qa:w');
+assert.equal(check('noticeRenders'),1);
+check("mode='calendar'");
+storage('tc-start:qa:w');
+assert.equal(check('noticeRenders'),1);
+console.log('PASS: update the visible list on same-account, same-work notice changes from a different tab only.');
