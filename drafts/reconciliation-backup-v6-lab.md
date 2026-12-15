@@ -15,9 +15,13 @@ datos de un segundo usuario. Verifica también reversión completa, negativa a s
 obra con historial y compatibilidad V4/V5. Las dos funciones no tienen permisos públicos ni
 de clientes; el ensayo concede acceso exclusivamente dentro de su base efímera.
 
-Este borrador no cambia los botones de la beta, ni activa V6 ni migra Supabase. Tareas restantes:
-integrar la extensión en la transacción y recibo de recuperación individual existentes y en
-la exportación de la aplicación (incluida la compatibilidad con el formato actualmente desplegado);
-validar la misma operación con dos cuentas ficticias en un entorno alojado separado; comprobar
-también que la recuperación completa admite V6 sin omitir tablas. Todo cruce de cuentas permanece
-bloqueado. No se debe publicar BETA-F11 con V6 incompleto.
+El constructor de ensayo extiende la transacción existente de recuperación individual sin
+alterar el SQL de la beta. La transacción admite el expediente antiguo y exige juntas las dos
+tablas nuevas; ante una revisión inválida revierte también el alta de la obra. El total que
+devuelve incluye todas las filas recuperadas.
+
+Este borrador no cambia los botones de la beta, ni activa V6 ni migra Supabase. Sigue pendiente
+integrar el formato en la interfaz, el servicio de exportación y el recibo de confirmación,
+y validar el recorrido extremo a extremo con dos cuentas ficticias en un entorno alojado
+separado. La recuperación completa de cuenta requiere su propia integración y comprobación
+para V6. Todo cruce de cuentas permanece bloqueado. No publicar BETA-F11 con V6 incompleto.

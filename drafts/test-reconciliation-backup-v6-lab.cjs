@@ -24,12 +24,18 @@ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
   grant select,insert,delete on public.elite_works to authenticated;
   ${V5.sources.filter(([t])=>t!=='elite_works').map(([t,k])=>
     'create table public.'+t+'(user_id uuid,'+(k==='user_id'?'':k==='user_id,group_key'?'group_key text,':'id uuid,work_id uuid,')+
-    'placeholder text);grant select on public.'+t+' to authenticated;').join('')}
+    (t==='elite_works'?'name text,':'')+'placeholder text);grant select on public.'+t+' to authenticated;').join('')}
   `);
   const v5=read('drafts/certificado-copia-v5-prototipo.sql').split('create function public.tc_restore_empty_owner_v5')[0];
   await db.exec(v5+'commit;');
   await db.exec(read('supabase/migrations/20261214163539_cost_reconciliation_history.sql'));
   await db.exec(read('drafts/reconciliation-backup-v6-lab.sql'));
+  await db.exec(`create table elite_private.tc_restore_context_v3(txid bigint,backend_pid integer,user_id uuid);
+   alter table public.elite_work_plans add column reference_versions jsonb;
+   alter table public.elite_holiday_calendars add column revision integer;`);
+  await db.exec(require('./build-reconciliation-work-restore-v6-lab.cjs'));
+  const integrated=`select elite_private.tc_recover_work_transaction_v6_lab($1,$2::jsonb,'[]','[]') n`;
+
   const rSql='select elite_private.tc_restore_reconciliation_rows_v6_lab($1,$2::jsonb,$3::jsonb) n';
   const exportSql='select elite_private.tc_export_reconciliation_backup_v6_lab() doc';
   await db.query('insert into auth.users values($1),($2)',[A,B]);
@@ -80,6 +86,23 @@ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
   assert.deepEqual(after.tables[RT],payload.tables[RT]);assert.deepEqual(after.tables[AT],payload.tables[AT]);
   await as(B);const afterB=(await db.query(exportSql)).rows[0].doc;
   assert.deepEqual(afterB.tables,beforeB.tables);
+  const names=['elite_works','elite_tasks','elite_work_plans','elite_plan_versions','elite_plan_exceptions',
+   'elite_work_checklist_items','elite_daily_reports','elite_incidents','elite_contract_plan_versions','elite_contract_plan_drafts',
+   'elite_work_contractors','elite_work_economic_entries','tc_cost_forecast_snapshots','elite_history'];
+  const selected={...Object.fromEntries(names.map(name=>[name,[]])),elite_works:payload.tables.elite_works};
+  await as(A);await db.query('delete from public.elite_works where id=$1',[W]);await db.exec('reset role');
+  const scope={...selected,[RT]:work.reconciliations,[AT]:reverse};
+  await assert.rejects(db.query(integrated,[W,JSON.stringify({...selected,[RT]:work.reconciliations})]),/dos tablas/);
+  await assert.rejects(db.query(integrated,[W,JSON.stringify({...scope,[AT]:[reverse[0]]})]),/historial cambió/);
+  assert.equal((await db.query('select id from public.elite_works where id=$1',[W])).rows.length,0);
+  assert.equal((await db.query(integrated,[W,JSON.stringify(scope)])).rows[0].n,4);
+  const extended=(await db.query(exportSql)).rows[0].doc;
+  assert.deepEqual(extended.tables[RT],payload.tables[RT]);assert.deepEqual(extended.tables[AT],payload.tables[AT]);
+  await as(A);await db.query('delete from public.elite_works where id=$1',[W]);await db.exec('reset role');
+  assert.equal((await db.query(integrated,[W,JSON.stringify(selected)])).rows[0].n,1);
+  assert.equal((await db.query(exportSql)).rows[0].doc.tables[RT].length,0);
+  await as(B);assert.deepEqual((await db.query(exportSql)).rows[0].doc.tables,beforeB.tables);
+  console.log('PASS: existing individual-work transaction extended; V4-style envelope, V6 count, exact data, incomplete envelope and invalid revision rollback.');
   console.log('PASS: V4/V5 verification and V6 same-owner round trip, JSON null, original order-independent revisions, unmodified timestamps and justifications, atomic rollback, no overwriting, separate account unchanged.');
  }finally{await db.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});
