@@ -252,7 +252,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await plannedToggle.click();
   await page.locator('#gvCloseCompare').click();
   assert.equal(await page.locator('.gv-reference-menu').getAttribute('open'),null);
-  assert(await page.locator('.gv-planned').count()>0,'Leaving comparison restores the previous reference visibility');
+  assert.equal(await page.locator('.gv-reference').count(),0,'Leaving comparison turns off both references');
+  assert.equal(await page.evaluate(()=>tcGanttPrintContext().references.length),0,'Print uses the visible comparison state');
+  await page.locator('.gv-reference-menu summary').click();
+  await page.locator('[data-gv-toggle="contractual"]').click();
+  await plannedToggle.click();
+  await page.locator('.gv-reference-menu summary').click();
+  assert.equal(await page.evaluate(()=>tcGanttPrintContext().references.length),2,'Closing the disclosure preserves explicit choices');
   assert.equal(await page.locator('.g-grid-row .g-name b').first().evaluate(el=>getComputedStyle(el).userSelect),'none');
   await page.setViewportSize({width:390,height:900});
   for(const width of [320,390,1366]){
@@ -3013,8 +3019,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('#gpForm > button.light').click();
    const [economicPrint]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);
    const bytes=fs.readFileSync(await economicPrint.path(),'latin1');
-   assert(bytes.includes('Costes: '+date),'PDF must identify the same economic date as the Gantt');
-   assert(!bytes.includes('Sin costes vinculados'),'A saved worksheet with updated costs is not an absent estimate');
+   assert(!bytes.includes('Costes: ')&&!bytes.includes('Sin costes vinculados'),'Printed header no longer shows costs');
+   assert(bytes.includes('Fecha de Inicio:')&&bytes.includes('Fecha de Finalizaci'),'Printed header retains dates');
    assert(bytes.includes('/Count 1'));
    await page.locator('#closeTask').click();
    assert.equal(await page.evaluate(work=>{const plan=planOf(work);return JSON.stringify([plan.revision,plan.reference_versions,plan.phases.map(p=>[p.id,p.start,p.end])])},cutoffWork),before);
@@ -4125,14 +4131,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.match(await labelOf('contractual'),/Contractual V3 · Borrador/);
   await page.locator('[data-gv-toggle="planned"]').click();
   assert.equal(await originalWithReferences.locator('.gv-planned').count(),0);
+  await page.locator('.gv-reference-menu summary').click();
+  assert.match(await labelOf('contractual'),/Contractual V3 · Borrador/);
+  assert.equal(await originalWithReferences.locator('.gv-planned').count(),0);
+  await page.locator('.gv-reference-menu summary').click();
   await page.locator('#gvCloseCompare').click();
-  assert.match(await labelOf('contractual'),/Contractual V2 · Aprobada/);
-  assert.match(await labelOf('planned'),/Planificación V1 · Aprobada/);
+  assert.equal(await originalWithReferences.locator('.gv-reference').count(),0);
   await page.locator('#gPrintButton').click();
   await page.locator('#gpForm > button.light').click();
   const [referencePrint]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);
   const comparisonPDF=fs.readFileSync(await referencePrint.path(),'latin1');
-  assert(comparisonPDF.includes('/Count 1')&&comparisonPDF.includes('contractual V2')&&comparisonPDF.includes('planificada V1'));
+  assert(comparisonPDF.includes('/Count 1')&&!comparisonPDF.includes('contractual V2')&&!comparisonPDF.includes('planificada V1'));
   assert(!comparisonPDF.includes('contractual V3'));
   await page.locator('#closeTask').click();
   assert.deepEqual(await planFromDB(calendarTarget),currentVersions,'Comparison and PDF never rewrite saved versions or activities');
