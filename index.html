@@ -1954,6 +1954,13 @@ function setStartMuted(work,off){
  try{localStorage.setItem(startNoticeKey(work),off?'off':'on');renderTaskResults()}
  catch{statusMessage('No se pudo guardar la preferencia del dispositivo.',true)}
 }
+// The browser already shares this preference between its tabs. Refresh the
+// visible list without recreating the editor or resetting search and filters.
+window.addEventListener?.('storage',event=>{
+ if(mode!=='tasks'||!session?.user?.id||!$('taskResults')||!event.key)return;
+ if(event.storageArea&&event.storageArea!==localStorage)return;
+ if(NATIVE_WORKS.some(w=>!w.archived_at&&event.key===startNoticeKey(w.id)))renderTaskResults();
+});
 function startNotices(today=madridDay()){
  if(!session?.user?.id||!window.tcCalendarForWork)return [];
  const cards=new Map();
