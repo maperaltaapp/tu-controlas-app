@@ -1,0 +1,13 @@
+name: Recorridos de la beta
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+      - run: CHROME_BIN=$(command -v google-chrome) node test-four-qa.cjs
