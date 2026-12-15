@@ -30,7 +30,16 @@ create policy tc_cost_reconciliations_owner_insert on public.tc_cost_reconciliat
  for insert to authenticated with check((select auth.uid())=user_id);
 create function elite_private.tc_cost_reconciliation_immutable()
 returns trigger language plpgsql security invoker set search_path='' as $$
-begin raise exception 'El historial de conciliación es inmutable.';end $$;
+begin
+ -- A normal edit or delete is forbidden. When an authorized removal has already
+ -- deleted the owning work, its existing foreign-key cascade must not be blocked.
+ if tg_op='DELETE' then
+  if pg_catalog.pg_trigger_depth()>1 then
+   if not exists(select 1 from public.elite_works w where w.id=old.work_id and w.user_id=old.user_id) then return old;end if;
+  end if;
+ end if;
+ raise exception 'El historial de conciliación es inmutable.';
+end $$;
 revoke all on function elite_private.tc_cost_reconciliation_immutable() from public,anon,authenticated,service_role;
 create trigger tc_cost_reconciliations_immutable before update or delete on public.tc_cost_reconciliations
  for each row execute function elite_private.tc_cost_reconciliation_immutable();
@@ -76,6 +85,11 @@ create function elite_private.tc_cost_reconciliation_adjustment_guard()
 returns trigger language plpgsql security invoker set search_path='' as $$
 declare uid uuid:=auth.uid(); parent public.tc_cost_reconciliations; prior public.tc_cost_reconciliation_adjustments; original jsonb;
 begin
+ if tg_op='DELETE' then
+  if pg_catalog.pg_trigger_depth()>1 then
+   if not exists(select 1 from public.tc_cost_reconciliations r where r.id=old.reconciliation_id and r.work_id=old.work_id and r.user_id=old.user_id) then return old;end if;
+  end if;
+ end if;
  if tg_op<>'INSERT' then raise exception 'El historial de conciliación es inmutable.';end if;
  if uid is null or new.user_id<>uid then raise exception 'La corrección no pertenece a tu cuenta.';end if;
  select * into parent from public.tc_cost_reconciliations r

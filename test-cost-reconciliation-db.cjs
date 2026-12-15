@@ -32,5 +32,15 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
  await db.exec('reset role');
  const schema=(await db.query(`select column_name from information_schema.columns where table_schema='public' and table_name='tc_cost_reconciliations'`)).rows.map(r=>r.column_name);
  assert(!schema.some(name=>/file_bytes|raw_file|document_blob/i.test(name)),'Source document bytes are not persisted');
+ await db.query('insert into public.tc_cost_reconciliations(user_id,work_id,as_of,source_fingerprint,source_name,comparison) values($1,$2,$3,$4,$5,$6)',[B,WB,seed.as_of,'b'.repeat(64),'other.csv','[]']);
+ await db.exec('begin');
+ await db.query('delete from public.elite_works where id=$1',[WA]);
+ assert.equal((await db.query('select count(*)::int as n from public.tc_cost_reconciliation_adjustments where work_id=$1',[WA])).rows[0].n,0);
+ await db.exec('rollback');
+ assert.equal((await db.query('select count(*)::int as n from public.tc_cost_reconciliation_adjustments where work_id=$1',[WA])).rows[0].n,2);
+ await db.query('delete from public.elite_works where id=$1',[WA]);
+ assert.deepEqual((await db.query('select work_id from public.tc_cost_reconciliations')).rows,[{work_id:WB}]);
+ assert.equal((await db.query('select count(*)::int as n from public.tc_cost_reconciliation_adjustments where work_id=$1',[WA])).rows[0].n,0);
+ console.log('PASS: the authorized work cascade removes only A’s reconciliation and adjustment chain; rollback and B preserved.');
  console.log('PASS: immutable comparison snapshots, idempotency key, appended correction chain, source/justification, owner RLS and no raw document bytes.');
 }finally{await db.close()}})().catch(e=>{console.error(e);process.exitCode=1});
