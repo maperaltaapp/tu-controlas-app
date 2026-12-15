@@ -442,8 +442,19 @@ async function testLocalPush(){
  finally{button.disabled=false}
 }
 async function testPush(){try{$('testPush').disabled=true;const sub=await currentSubscription();if(!sub)throw Error('Activa los avisos primero');await eliteRequest('/functions/v1/elite-notifications',{method:'POST',body:JSON.stringify({action:'test',endpoint:sub.endpoint})});pushMessage('Aviso de prueba enviado. Comprueba las notificaciones de este dispositivo.')}catch(e){pushMessage(e.message,true)}finally{if($('testPush'))$('testPush').disabled=false}}
-async function unsubscribeOwn(){if(!pushSupport())return;const sub=await currentSubscription();if(sub){await eliteRequest('/rest/v1/elite_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE'});await sub.unsubscribe()}}
-async function disablePush(){try{await unsubscribeOwn();await refreshPushStatus()}catch(e){pushMessage(e.message,true)}}
+async function unsubscribeOwn(current){
+ if(!pushSupport()||!current())return;
+ const sub=await currentSubscription();
+ if(!current()||!sub)return;
+ await eliteRequest('/rest/v1/elite_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE'});
+ if(current())await sub.unsubscribe();
+}
+async function disablePush(){
+ const epoch=sessionEpoch, status=$('pushStatus');
+ const active=()=>epoch===sessionEpoch, visible=()=>active()&&status===$('pushStatus');
+ try{await unsubscribeOwn(active);if(visible())await refreshPushStatus()}
+ catch(error){if(visible())pushMessage(error.message,true)}
+}
 async function logoutElite(){const previous=session;localStorage.removeItem(TCAuth.storageKey);sessionViewEnded('Sesión cerrada.');
  try{const sub=await currentSubscription();if(session?.access_token)return;if(sub){await sub.unsubscribe();if(previous?.access_token)await fetch(BASE+'/rest/v1/elite_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE',headers:{apikey:KEY,Authorization:'Bearer '+previous.access_token}})}}catch{/* Local sign-out is complete even when push cleanup is unavailable. */}
 }
@@ -1388,7 +1399,13 @@ async function completeNativeTask(t,view=null){
  }
 }
 async function changeOwnTask(data){lockOwnForm(true);try{await patchNativeTask(editingTask,data);await fetchOwnTasks();closeTaskDialog();render();statusMessage(data.deleted_at?'Tarea archivada. Puedes restaurarla desde Archivo.':'Tarea restaurada.')}catch(e){$('ownFormStatus').textContent=e.message;lockOwnForm(false)}}
-async function showHistory(id){try{const rows=await eliteRequest('/rest/v1/elite_history?select=*&entity_id=eq.'+id+'&order=created_at.desc&limit=100');dialogForm(`<div class="top"><h2>Historial</h2><button id="closeTask" class="light">✕</button></div><p class="small">Últimos 100 cambios guardados en TU CONTROLAS.</p>${rows.map(r=>`<div class="history-row"><b>${esc(r.action)}</b> · ${esc(new Date(r.created_at).toLocaleString('es-ES'))}<div class="small">${esc(r.title)}</div><div class="small">${esc((r.fields||[]).map(f=>FIELD_NAMES[f]||f).join(' · '))}</div></div>`).join('')||'<p class="small">Sin cambios registrados.</p>'}`)}catch(e){statusMessage(e.message,true)}}
+async function showHistory(id){const epoch=sessionEpoch;try{const rows=await eliteRequest('/rest/v1/elite_history?select=*&entity_id=eq.'+id+'&order=created_at.desc&limit=100');if(epoch!==sessionEpoch)return;const d=dialogForm(`<div class="top"><h2>Historial</h2><button id="closeTask" class="light" aria-label="Cerrar">✕</button></div><p class="small">Últimos 100 cambios guardados en TU CONTROLAS.</p>${rows.map(r=>`<div class="history-row"><b>${esc(r.action)}</b> · ${esc(new Date(r.created_at).toLocaleString('es-ES'))}<div class="small">${esc(r.title)}</div><div class="small">${esc((r.fields||[]).map(f=>FIELD_NAMES[f]||f).join(' · '))}</div></div>`).join('')||'<p class="small">Sin cambios registrados.</p>'}`);
+ d.addEventListener('click',e=>{
+  if(e.target!==d)return;
+  const r=d.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.remove();
+ });
+ }catch(e){if(epoch===sessionEpoch)statusMessage(e.message,true)}}
 function showNotificationSettings(){
  closeTaskDialog();const d=document.createElement('dialog');d.id='taskDialog';d.className='task-dialog';
  d.innerHTML='<div class="top"><h2>Recordatorios</h2><button class="light" id="closeTask" aria-label="Cerrar">✕</button></div><div class="form-actions"><button type="button" class="dark" role="switch" aria-checked="false" id="enablePush" disabled>Avisos en este dispositivo</button><button id="testLocalPush" class="light">Probar aviso</button></div><div id="pushStatus" class="status" role="status">Comprobando…</div>';
