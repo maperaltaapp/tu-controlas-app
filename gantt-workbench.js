@@ -63,6 +63,9 @@ function companyGroups(companies,linked,selected){
  ];
 }
 function capacitySignature(c,plans){const relevant=plans.filter(p=>c.works.includes(p.work_id)).flatMap(plan=>(plan.phases||[]).filter(p=>p.contractor_id===c.contractor_id&&p.start<=c.end&&p.end>=c.start).map(p=>[plan.work_id,p.id,p.start,p.end])).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));return JSON.stringify([c.contractor_id,c.capacity,[...c.works].sort(),c.start,c.end,relevant])}
+function mondayOffset(start,date){
+ return (8-new Date(date(start)+'T00:00:00Z').getUTCDay())%7;
+}
 function ticks(lo,hi,px,scale,date,day){
  const out=[],min=Math.max(1,Math.ceil(72/px));
  if(scale==='month'){
@@ -75,10 +78,8 @@ function ticks(lo,hi,px,scale,date,day){
    d.setUTCMonth(d.getUTCMonth()+1);
   }
  }else if(scale==='week'){
-  const dayOfWeek=new Date(date(lo)+'T00:00:00Z').getUTCDay();
-  const monday=lo-((dayOfWeek+6)%7);
   const step=Math.ceil(min/7)*7;
-  for(let n=monday+Math.ceil((lo-monday)/7)*7;n<hi;n+=step)out.push(n);
+  for(let n=lo+mondayOffset(lo,date);n<hi;n+=step)out.push(n);
  }else{
   for(let n=lo;n<hi;n+=min)out.push(n);
  }
@@ -129,7 +130,7 @@ gTimeline=function(rows,critical){if(!rows.length)return '<div class="g-empty"><
  const axis=ticks(lo,hi,px,G2.scale,gDate,gDay).map((n,i,a)=>{const d=new Date(gDate(n)+'T12:00:00Z'),text=d.toLocaleDateString('es-ES',G2.scale==='month'?{month:'short',year:'2-digit',timeZone:'UTC'}:{day:'numeric',month:'short',timeZone:'UTC'}),w=Math.min((a[i+1]??hi)-n,hi-n)*px;return `<span style="left:${(n-lo)*px}px;width:${Math.max(0,w)}px" title="${gDate(n)}">${text}</span>`}).join('');
  const seen=new Map(rows.map(p=>[p.id,p])),shown=rows.filter(p=>!G2.criticalOnly||critical.get(p.id)===0);
  const head=['N.º · Actividad','Inicio','Fin','Días'].map((name,i)=>`<span>${name}<i class="g-column-resize" data-column="${i}" role="separator" aria-label="Ancho ${name}" tabindex="0" aria-orientation="vertical"></i></span>`).join('');
- let html=`<div id="gBoard" class="g-desktop g-board" data-work-id="${esc(G2.work)}" tabindex="0" aria-label="Cronograma desplazable, horizontal y vertical"><div class="g-sheet" style="--timeline:${width}px;--grid-step:${Math.max(72,px*7)}px" data-px="${px}" data-start-day="${lo}"><div class="g-grid-head"><div class="g-table g-table-head">${head}</div><div class="g-axis">${axis}</div></div>`;
+ let html=`<div id="gBoard" class="g-desktop g-board" data-work-id="${esc(G2.work)}" tabindex="0" aria-label="Cronograma desplazable, horizontal y vertical"><div class="g-sheet" style="--timeline:${width}px;--grid-step:${Math.max(72,px*7)}px${G2.scale==='week'?';--week-step:'+(px*7)+'px;--week-offset:'+(mondayOffset(lo,gDate)*px)+'px':''}" data-px="${px}" data-start-day="${lo}" data-time-scale="${esc(G2.scale)}"><div class="g-grid-head"><div class="g-table g-table-head">${head}</div><div class="g-axis">${axis}</div></div>`;
  for(const p of shown){const group=isGroup(rows,p),progress=gProgress(p),contractor=CONTRACTORS.find(c=>c.id===p.contractor_id),duration=root.tcCalendarForWork?.(G2.work)?(group?TCWorkCalendar.count(p.start,p.end,root.tcCalendarForWork(G2.work)):TCWorkCalendar.duration(p,root.tcCalendarForWork(G2.work))):gDay(p.end)-gDay(p.start)+1,original=baseline.find(r=>r.id===p.id),state=gState(p),isSelected=G2.selected===p.id;html+=`<div class="g-grid-row ${contractor?'has-contractor ':''}${group?'g-container ':''}${isSelected?'is-delete-selected':''}" data-row="${p.id}" role="row" tabindex="0" aria-label="${esc(p.name)}" aria-selected="${isSelected}"><div class="g-table"><div class="g-activity-cell"><div class="g-title-line"><button type="button" class="g-drag-handle" aria-label="Mover ${esc(p.name)}" title="Arrastrar actividad completa">⠿</button><button type="button" class="g-name" data-inline-edit="${p.id}" title="${esc(p.name)}" style="padding-left:${Math.max(0,(Number(p.level||1)-1)*9)}px"><b>${group?'▾ ':p.milestone?'◆ ':''}${esc(label(p))}</b></button></div></div><input ${!isSelected||group?'disabled':''} aria-label="Inicio de ${esc(p.name)}" type="date" value="${p.start}" onchange="gChange('${p.id}','start',this.value)"><input ${!isSelected||group?'disabled':''} aria-label="Fin de ${esc(p.name)}" type="date" value="${p.end}" onchange="gChange('${p.id}','end',this.value)"><input ${!isSelected||group||p.milestone?'disabled':''} aria-label="Duración de ${esc(p.name)}" type="number" min="1" value="${duration}" onchange="gChange('${p.id}','duration',this.value)"></div><div class="g-track" data-track="${p.id}" style="width:${width}px">${original?`<div class="g-original" style="left:${pos(original.start)}px;width:${(gDay(original.end)-gDay(original.start)+1)*px}px" title="Original: ${original.start} → ${original.end}"></div>`:''}<button class="g-bar ${state} ${group?'g-summary-bar':''} ${p.milestone?'milestone':''}" data-bar="${p.id}" style="left:${pos(p.start)}px;width:${p.milestone?16:Math.max(6,(gDay(p.end)-gDay(p.start)+1)*px)}px" title="${esc(p.name)} · ${p.start} → ${p.end}" aria-label="${esc(p.name)}" onkeydown="gBarKey(event,'${p.id}')">${!group&&!p.milestone?'<i data-edge="start" class="g-handle start"></i><i data-edge="end" class="g-handle end"></i>':''}</button>${pos(planningToday())>=0&&pos(planningToday())<=width?`<i class="g-today" style="left:${pos(planningToday())}px"></i>`:''}</div></div>`}
  return html+'</div></div>';
 };

@@ -67,3 +67,11 @@ body:has(.g-clean) #content{overflow:hidden}
 
 /* Only warn about stored Gantt rows without a canonical task; do not auto-create duplicates. */
 .g-clean .g-link-warning{font-size:12px;line-height:1.4;padding:8px 10px;margin:8px 0;color:#744917;background:#fff7e9;border:1px solid #eddec5;border-radius:8px}
+
+/* Weekly separators follow calendar Mondays, not the first displayed day or label density. */
+.g-clean .g-sheet[data-time-scale="week"] .g-track{
+ background-image:linear-gradient(to right,#edf1f7 0,#edf1f7 1px,transparent 1px);
+ background-size:var(--week-step) 100%;
+ background-position:var(--week-offset) 0;
+ background-repeat:repeat-x;
+}
