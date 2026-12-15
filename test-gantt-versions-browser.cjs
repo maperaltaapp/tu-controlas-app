@@ -270,13 +270,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   if(await page.locator('.gv-reference-menu[open]').count())await page.locator('.gv-reference-menu summary').click();
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
-   const compact=await page.evaluate(()=>{
+   // Resize, details toggle and planning fetches can redraw together. Assert the settled
+   // row without measuring controls from different or temporarily expanded renders.
+   await page.waitForFunction(()=>{
+    const bar=document.querySelector('.g-clean.gv-compact-updated .gv-controls');
+    if(!bar||bar.querySelector(':scope > details[open]'))return false;
     const keys=['#gvKind','.gv-reference-menu summary','#gPrintButton','#gvMoreTools summary'];
-    const rects=keys.map(key=>document.querySelector(key).getBoundingClientRect()),first=rects[0];
-    const secondary=document.querySelector('#gvProgressSwitch');
-    return {sameRow:rects.every(r=>Math.abs(r.top-first.top)<=2),visible:rects.every(r=>r.width>0&&r.left>=0&&r.right<=innerWidth),secondaryHidden:!secondary.getClientRects().length};
+    const rects=keys.map(key=>bar.querySelector(key)?.getBoundingClientRect()),first=rects[0];
+    const secondary=bar.querySelector('#gvProgressSwitch');
+    return !!first&&!!secondary&&rects.every(r=>r&&Math.abs(r.top-first.top)<=2&&r.width>0&&r.left>=0&&r.right<=innerWidth)&&!secondary.getClientRects().length;
+   },null,{timeout:5000}).catch(async e=>{
+    console.error('Compact Gantt measurements at '+width,await page.evaluate(()=>{const bar=document.querySelector('.g-clean.gv-compact-updated .gv-controls');return bar&&{display:getComputedStyle(bar).display,available:bar.clientWidth,controls:[...bar.children].map(c=>{const r=(c.querySelector('summary')||c).getBoundingClientRect();return [c.id||c.className,c.hasAttribute('open'),r.top,r.width]})}}));
+    throw e;
    });
-   assert.deepEqual(compact,{sameRow:true,visible:true,secondaryHidden:true},'Primary controls compact at '+width);
    await page.screenshot({path:path.join(dir,'gantt-toolbar-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:900});
@@ -480,7 +486,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(work=>openPlanning(work),workForWeights);
   await page.evaluate(id=>gSelectRow(id),created.id);await page.click('[data-g-action=delete]');await page.waitForFunction(id=>!gRows().some(p=>p.id===id),created.id);await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(id=>gRows().some(p=>p.id===id),created.id);assert.equal(await page.evaluate(id=>gRows().find(p=>p.id===id).task_id,created.id),created.task_id);
   await page.locator('[data-gv-collapse]').first().click();assert(await page.locator('.g-grid-row[hidden]').count()>0);
-  await page.click('#gPrintButton');await page.waitForSelector('#gpForm');await page.fill('#gpTitle','QA Gantt completo');await page.click('#gpForm > button.light');await page.waitForSelector('#gpDownload');const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);const file=path.join(dir,'gantt.pdf');await download.saveAs(file);const pdf=fs.readFileSync(file,'latin1');assert(pdf.includes('/Count 1'));assert(pdf.includes('QA Gantt completo'));assert(pdf.includes('Actividad insertada QA'));assert(pdf.includes('contractual V0'));assert(pdf.includes('planificada V1'));await page.evaluate(()=>closeTaskDialog());
+  await page.click('#gPrintButton');await page.waitForSelector('#gpForm');await page.fill('#gpTitle','QA Gantt completo');await page.click('#gpForm > button.light');await page.waitForSelector('#gpDownload');const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);const file=path.join(dir,'gantt.pdf');await download.saveAs(file);const pdf=fs.readFileSync(file,'latin1');assert(pdf.includes('/Count 1'));assert(pdf.includes('QA Gantt completo'));assert(pdf.includes('Actividad insertada QA'));assert(pdf.includes('contractual V0'));assert(pdf.includes('planificada V1'));assert.equal(await page.locator('#gpLinks').isChecked(),false);assert(!pdf.includes('0.32 0.40 0.48 RG'));assert(!/\(\d+ %\)/.test(pdf));
+  await page.locator('#gpLinks').check();await page.click('#gpForm > button.light');await page.waitForSelector('#gpDownload');
+  const [linkedPdf]=await Promise.all([page.waitForEvent('download'),page.locator('#gpDownload').click()]);
+  assert(fs.readFileSync(await linkedPdf.path(),'latin1').includes('0.32 0.40 0.48 RG'),'Enabled PDF draws task dependencies');
+  await page.evaluate(()=>closeTaskDialog());
   await page.locator('[data-gv-collapse]').first().click();for(const width of [320,360,390,768,850,1366,1920,2560,3440]){await page.setViewportSize({width,height:900});await page.waitForTimeout(250);const box=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,board:document.querySelector('#gBoard').getBoundingClientRect().height}));if(box.overflow>1)console.error('Overflow details',width,box,await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.right>document.documentElement.clientWidth+1&&getComputedStyle(e).position!=='absolute'&&!e.closest('#gBoard')}).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,20)));assert(box.overflow<=1,'Horizontal page overflow at '+width);assert(box.board>=100,'Gantt too short at '+width);const compact=await page.locator('.g-grid-row:not([hidden])').first().evaluate(row=>({height:row.getBoundingClientRect().height,wrap:getComputedStyle(row.querySelector('.g-name b')).whiteSpace}));assert(compact.height<=42,'Planning row expanded at '+width);assert.equal(compact.wrap,'nowrap');const frozen=await page.evaluate(()=>{const board=document.querySelector('#gBoard'),head=board.querySelector('.g-grid-head'),top=head.getBoundingClientRect().top;board.scrollTop=180;board.scrollLeft=40;return Math.abs(head.getBoundingClientRect().top-top)});assert(frozen<=2,'Date header moved at '+width);await page.screenshot({path:path.join(dir,'gantt-'+width+'.png')})}
   await page.setViewportSize({width:390,height:900});
   await page.evaluate(()=>eliteNavigate('tasks'));
