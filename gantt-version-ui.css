@@ -117,12 +117,12 @@
 
 /* Closed primary toolbar is one stable row at narrow phone widths, independent of font metrics. */
 @media(max-width:360px){
- #app .g-clean.gv-compact-updated .gv-controls:not(:has(details[open])){
+ #app .g-clean.gv-compact-updated .gv-controls:not(:has(>details[open])){
   display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1.10fr) minmax(0,1fr) minmax(0,.70fr);align-items:start;
  }
- #app .g-clean.gv-compact-updated .gv-controls:not(:has(details[open])) :is(#gvKind,#gPrintButton,.gv-reference-menu,.gv-more-tools,summary){
+ #app .g-clean.gv-compact-updated .gv-controls:not(:has(>details[open])) :is(#gvKind,#gPrintButton,.gv-reference-menu,.gv-more-tools,summary){
   box-sizing:border-box;width:100%;max-width:none;min-width:0;margin:0;
  }
- #app .g-clean.gv-compact-updated .gv-controls:not(:has(details[open])) :is(#gvKind,#gPrintButton,summary){height:36px;min-height:36px}
- #app .g-clean.gv-compact-updated .gv-controls:not(:has(details[open])) :is(#gPrintButton,summary){padding-inline:3px;text-align:center;justify-content:center}
+ #app .g-clean.gv-compact-updated .gv-controls:not(:has(>details[open])) :is(#gvKind,#gPrintButton,summary){height:36px;min-height:36px}
+ #app .g-clean.gv-compact-updated .gv-controls:not(:has(>details[open])) :is(#gPrintButton,summary){padding-inline:3px;text-align:center;justify-content:center}
 }

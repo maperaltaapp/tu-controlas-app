@@ -270,13 +270,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   if(await page.locator('.gv-reference-menu[open]').count())await page.locator('.gv-reference-menu summary').click();
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
-   const compact=await page.evaluate(()=>{
+   // Resize, details toggle and planning fetches can redraw together. Assert the settled
+   // row without measuring controls from different or temporarily expanded renders.
+   await page.waitForFunction(()=>{
+    const bar=document.querySelector('.g-clean.gv-compact-updated .gv-controls');
+    if(!bar||bar.querySelector(':scope > details[open]'))return false;
     const keys=['#gvKind','.gv-reference-menu summary','#gPrintButton','#gvMoreTools summary'];
-    const rects=keys.map(key=>document.querySelector(key).getBoundingClientRect()),first=rects[0];
-    const secondary=document.querySelector('#gvProgressSwitch');
-    return {sameRow:rects.every(r=>Math.abs(r.top-first.top)<=2),visible:rects.every(r=>r.width>0&&r.left>=0&&r.right<=innerWidth),secondaryHidden:!secondary.getClientRects().length};
+    const rects=keys.map(key=>bar.querySelector(key)?.getBoundingClientRect()),first=rects[0];
+    const secondary=bar.querySelector('#gvProgressSwitch');
+    return !!first&&!!secondary&&rects.every(r=>r&&Math.abs(r.top-first.top)<=2&&r.width>0&&r.left>=0&&r.right<=innerWidth)&&!secondary.getClientRects().length;
+   },null,{timeout:5000}).catch(async e=>{
+    console.error('Compact Gantt measurements at '+width,await page.evaluate(()=>{const bar=document.querySelector('.g-clean.gv-compact-updated .gv-controls');return bar&&{display:getComputedStyle(bar).display,available:bar.clientWidth,controls:[...bar.children].map(c=>{const r=(c.querySelector('summary')||c).getBoundingClientRect();return [c.id||c.className,c.hasAttribute('open'),r.top,r.width]})}}));
+    throw e;
    });
-   assert.deepEqual(compact,{sameRow:true,visible:true,secondaryHidden:true},'Primary controls compact at '+width);
    await page.screenshot({path:path.join(dir,'gantt-toolbar-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:900});
