@@ -4231,7 +4231,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     Object.defineProperty(navigator,'share',{configurable:true,value:async({files})=>{window.qaSharedBackup={name:files[0].name,content:await files[0].text()}}});
    });
    const downloading=backupPage.waitForEvent('download');
-   await backupPage.getByRole('button',{name:'Exportar mis datos',exact:true}).click();
+   await backupPage.getByRole('button',{name:'Guardar copia',exact:true}).click();
    const download=await downloading,localFile=path.join(dir,download.suggestedFilename());
    await download.saveAs(localFile);
    const rawBackup=fs.readFileSync(localFile,'utf8');
@@ -4255,7 +4255,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const verificationRequests=[];
    const duringVerification=request=>{if(new URL(request.url()).pathname.startsWith('/rest/v1/'))verificationRequests.push(request.url())};
    backupPage.on('request',duringVerification);
-   await choose('Verificar copia');await status('Huella SHA-256 correcta');
+   await choose('Recuperar copia');await status('Huella SHA-256 correcta');
    const scope=backupPage.getByRole('combobox',{name:'Ver obra en la copia'});
    const preview=backupPage.locator('#tcBackupWorks > p[role=status]').first();
    await scope.selectOption({label:'Cimentación de prueba âé'});
@@ -4275,18 +4275,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(recoveryRequests,0,'Checking one work cannot restore');
    backupPage.off('request',duringVerification);
    assert.deepEqual(verificationRequests,[],'Verifying and viewing a work never sends the file or reads Supabase');
-   await choose('Simular recuperación');await status('Cuenta CON DATOS');
-   assert.equal(recoveryReads.size,23);assert.equal(recoveryRequests,0);
-   await choose('Recuperar copia');await status('ya contiene datos');
+   const restoreAll=backupPage.getByRole('button',{name:'Recuperar todos mis datos',exact:true});
+   await restoreAll.click();await status('ya contiene datos');
+   assert.equal(recoveryReads.size,23);
    assert.equal(recoveryRequests,0);assert.equal(restorePrompts,0);
    destinationOccupied=false;
-   await choose('Simular recuperación');await status('Cuenta sin datos');
    assert.equal(recoveryRequests,0);
    restoreText='CANCELAR';
-   await choose('Recuperar copia');await status('Recuperación cancelada');
+   await restoreAll.click();await status('Recuperación cancelada');
    assert.equal(recoveryRequests,0);assert.equal(restorePrompts,1);
    restoreText='RESTAURAR';
-   await choose('Recuperar copia');await status('Recuperación confirmada: 4 registros de 23 tablas');
+   await restoreAll.click();await status('Recuperación confirmada: 4 registros de 23 tablas');
    assert.equal(recoveryRequests,1);assert.equal(restorePrompts,2);
   }finally{await backupPage.close();}
   assert.deepEqual(backupErrors,[]);
