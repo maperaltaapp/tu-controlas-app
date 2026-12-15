@@ -19,6 +19,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.match(await request.getAttribute('href'),/^mailto:maperaltaapp@gmail\.com\?subject=/);
   }
   await page.setViewportSize({width:1366,height:900});
+  const openSecondary=async(target,selector)=>{
+   const control=target.locator(selector).first(),more=target.locator('#gvMoreTools:not([open]) > summary');
+   if(!await control.isVisible()&&await more.isVisible())await more.click();
+   return control.click();
+  };
   const chooseReportCompanyField=async(field,value)=>{
    if(!await field.locator('option').evaluateAll((options,id)=>options.some(option=>option.value===id),value))await field.selectOption('__expand_companies__');
    return field.selectOption(value);
@@ -259,19 +264,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await plannedToggle.click();
   await page.locator('.gv-reference-menu summary').click();
   assert.equal(await page.evaluate(()=>tcGanttPrintContext().references.length),2,'Closing the disclosure preserves explicit choices');
-  assert.equal(await page.locator('.g-grid-row .g-name b').first().evaluate(el=>getComputedStyle(el).userSelect),'none');
+  await page.waitForFunction(()=>{const el=document.querySelector('.g-grid-row .g-name b');return !!el?.isConnected&&getComputedStyle(el).userSelect==='none'});
   await page.setViewportSize({width:390,height:900});
+  if(await page.locator('#gvMoreTools[open]').count())await page.locator('#gvMoreTools > summary').click();
+  if(await page.locator('.gv-reference-menu[open]').count())await page.locator('.gv-reference-menu summary').click();
   for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:900});
    const compact=await page.evaluate(()=>{
-    const compare=document.querySelector('.gv-reference-menu summary'),progress=document.querySelector('#gvProgressSwitch');
-    const a=compare.getBoundingClientRect(),b=progress.getBoundingClientRect();
-    return {sameRow:Math.abs(a.top-b.top),height:Math.abs(a.height-b.height),width:b.width,available:progress.parentElement.clientWidth,weight:getComputedStyle(progress).fontWeight,compareWeight:getComputedStyle(compare).fontWeight};
+    const keys=['#gvKind','.gv-reference-menu summary','#gPrintButton','#gvMoreTools summary'];
+    const rects=keys.map(key=>document.querySelector(key).getBoundingClientRect()),first=rects[0];
+    const secondary=document.querySelector('#gvProgressSwitch');
+    return {sameRow:rects.every(r=>Math.abs(r.top-first.top)<=2),visible:rects.every(r=>r.width>0&&r.left>=0&&r.right<=innerWidth),secondaryHidden:!secondary.getClientRects().length};
    });
-   assert(compact.sameRow<=2,'Comparison and progress share one toolbar row at '+width);
-   assert(compact.height<=3,'Secondary actions have coherent height at '+width);
-   assert(compact.width<compact.available-20,'Progress action is compact at '+width);
-   assert.equal(compact.weight,compact.compareWeight);
+   assert.deepEqual(compact,{sameRow:true,visible:true,secondaryHidden:true},'Primary controls compact at '+width);
    await page.screenshot({path:path.join(dir,'gantt-toolbar-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:900});
@@ -285,7 +290,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('#gWeights,#phaseWeight0,[data-gv-weight]').count(),0,'Gantt does not expose a duplicate weight editor');
   assert.doesNotMatch(await page.locator('.g-clean').innerText(),/Ponderación de partidas|Ponderación:/,'Weight editing and source labels stay in Control de Avance');
   const pre=await page.evaluate(()=>gRows().filter(p=>!TCGantt.isGroup(gRows(),p))[1].id),before=await page.evaluate(()=>({rev:planOf(G2.work).revision,count:gRows().length,ids:OWN_TASKS.map(t=>t.id)}));
-  await page.click('button[onclick="gNew()"]');await page.fill('#gvName','Actividad insertada QA');await page.selectOption('#gvPre',pre);await page.fill('#gvLag','-1');await page.click('#gvNewActivity button.dark');await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
+  await openSecondary(page,'button[onclick="gNew()"]');await page.fill('#gvName','Actividad insertada QA');await page.selectOption('#gvPre',pre);await page.fill('#gvLag','-1');await page.click('#gvNewActivity button.dark');await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
   const created=await page.evaluate(()=>gRows().find(p=>p.name==='Actividad insertada QA'));assert.equal(created.dependency_links[0].lag,-1);
   await page.getByLabel('Deshacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count,before.count);
   await page.getByLabel('Rehacer',{exact:true}).click();await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,before.count);
@@ -298,7 +303,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const plan=planOf(G2.work);
    return {weights:Object.fromEntries(TCGantt.leaves(plan.phases).filter(p=>!p.milestone).map(p=>[p.id,p.weight])),refs:JSON.stringify(plan.reference_versions),revision:plan.revision,count:plan.phases.length};
   });
-  await page.click('button[onclick="gNew()"]');
+  await openSecondary(page,'button[onclick="gNew()"]');
   await page.fill('#gvName','Actividad manual QA');
   await page.click('#gvNewActivity button.dark');
   await page.waitForFunction(count=>planOf(G2.work).phases.length===count+1,beforeMilestone.count);
@@ -311,7 +316,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.match(await page.evaluate(()=>G2.message),/conservar las ponderaciones manuales/i);
   await page.getByLabel('Deshacer',{exact:true}).click();
   await page.waitForFunction(count=>gRows().length===count, beforeMilestone.count);
-  await page.click('button[onclick="gNew()"]');
+  await openSecondary(page,'button[onclick="gNew()"]');
   await page.fill('#gvName','Hito contractual de control QA');
   await page.selectOption('#gvPre',created.id);
   await page.selectOption('#gvNext','');
@@ -334,7 +339,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   const position=await page.locator('#gBoard').evaluate(board=>{board.scrollLeft=40;board.scrollTop=25;return {left:board.scrollLeft,top:board.scrollTop}});
   assert.equal(await page.locator('#gWeights,.g-contractor,.tc-row-progress,.g-fill').count(),0);
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   await page.locator('#gvProgressList').waitFor();
   await page.locator('[data-gv-activate="'+created.id+'"]').click();
   assert.equal(await page.locator('.gv-progress-bar.is-editing').count(),1);
@@ -370,12 +375,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await slider.press('ArrowRight');await slider.press('Tab');
   await page.waitForFunction(rev=>planOf(G2.work).revision===rev+2,confirmed.revision);
   assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),starting+5);
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   const returned=await page.locator('#gBoard').evaluate(board=>({left:board.scrollLeft,top:board.scrollTop}));
   assert.deepEqual(returned,position);
 
   // The actual RPC writes to the isolated database, then Chromium loses its response.
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   const progressRpc='**/rest/v1/rpc/elite_save_gantt';
   const progressRead=url=>url.pathname.endsWith('/rest/v1/elite_work_plans')&&url.searchParams.get('work_id')==='eq.'+progressWork;
   const progressWork=await page.evaluate(()=>G2.work);
@@ -408,7 +413,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const beforeLost=await currentMeasurements();
   await submitProgress(71);
   assert.deepEqual(await currentMeasurements(),beforeLost);
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   await page.locator('#gvProgressList').waitFor();
   assert.equal(progressWrites,1,'Returning must not silently retry');
   blockProgressRead=false;
@@ -432,12 +437,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(await currentMeasurements(),{rev:beforeLost.rev+3,percent:83,observations:[{date:measurementDay,percent:83}]});
   await page.unroute(progressRead);await page.unroute(progressRpc);
   console.log('PASS Gantt progress recovery: no duplicate after lost response and read; exact retry when not written; concurrent progress survives discard.');
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
 
   const protectedBefore=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
   await page.selectOption('#gvKind','planned');
   const protectedView=await page.locator('#gvVersion').inputValue();
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   const outsideRevision=await page.evaluate(()=>planOf(G2.work).revision);
   await page.locator('[data-gv-activate="'+created.id+'"]').click();
   await page.evaluate(id=>{const input=document.querySelector('[data-gv-progress="'+id+'"]');input.value='45';input.dispatchEvent(new Event('input',{bubbles:true}))},created.id);
@@ -446,7 +451,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.evaluate(id=>gProgress(planOf(G2.work).phases.find(p=>p.id===id)),created.id),45);
   await page.locator('.gv-progress-bar.is-editing').waitFor({state:'detached'});
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),protectedBefore);
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   assert.equal(await page.locator('#gvKind').inputValue(),'planned');
   assert.equal(await page.locator('#gvVersion').inputValue(),protectedView);
   await page.selectOption('#gvKind','updated');
@@ -1143,7 +1148,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   const activityPlan=await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions));
   await page.setViewportSize({width:390,height:900});
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   const companyCell=page.locator('[data-gv-resources="'+selectedActivity+'"]');
   assert.equal(await companyCell.innerText(),'Aridos QA','A directory name is not duplicated by the legacy activity');
   await companyCell.click();await page.locator('#ganttNewResource').click();
@@ -1167,7 +1172,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(fromList.same.notes,linkedResource.notes);
   assert(fromList.people.includes(anotherCompany.id));
   assert.equal(await page.evaluate(()=>JSON.stringify(planOf(G2.work).reference_versions)),activityPlan);
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   assert.equal(await page.locator('.g-grid-row [data-gv-resources]').count(),0);
   // An assignment saved in another session can be absent from an old local cache.
   await page.evaluate(({work,activity,company})=>{
@@ -1181,7 +1186,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   };
   await page.route(activeResourceReads,assignmentRead);
   try{
-   await page.click('#gvProgressSwitch');
+   await openSecondary(page,'#gvProgressSwitch');
    const retry=page.getByRole('button',{name:'Reintentar asignaciones',exact:true});
    await retry.waitFor({timeout:3000});
    assert(!(await companyCell.innerText()).includes(anotherCompany.name));
@@ -1194,7 +1199,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await slider.getAttribute('data-qa-original'),'yes','Updating companies must not recreate the active range input');
    assert.equal(assignmentReads,2);
    await slider.press('Escape');
-   await page.click('#gvProgressSwitch');
+   await openSecondary(page,'#gvProgressSwitch');
   }finally{releaseAssignmentRead();await page.unroute(activeResourceReads,assignmentRead)}
   console.log('PASS Avances y Subcontratas: refresh linked companies after a failed read without replacing the open progress slider.');
 
@@ -1215,12 +1220,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(renameResult.cached.updated_at,renameResult.stored.updated_at,'Future edits use the revision issued by the directory update');
   assert.deepEqual(renameResult.stored,{...fromList.same,name:renameQA,updated_at:renameResult.stored.updated_at});
   await page.evaluate(work=>openPlanning(work),linkedResource.work_id);
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   assert((await companyCell.innerText()).includes(renameQA));
   await companyCell.click();
   assert.match(await page.locator('[data-gantt-resource="'+reviewed.id+'"]').innerText(),/^Áridos del registro QA/);
   await page.locator('#closeTask').click();
-  await page.click('#gvProgressSwitch');
+  await openSecondary(page,'#gvProgressSwitch');
   await page.evaluate(work=>openContractors(work),linkedResource.work_id);
   const checklistRow=page.locator('.control-name[onclick*="'+reviewed.id+'"]');
   assert.match(await checklistRow.innerText(),/^Áridos del registro QA/);
@@ -3930,7 +3935,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(frozenCosts[0].activity_id,null);
   await page.locator('#closeTask').click();
   await page.evaluate(work=>openPlanning(work),fourDayWork);
-  await page.locator('button[onclick="gNew()"]').first().click();
+  await openSecondary(page,'button[onclick="gNew()"]');
   const newPart='Partida incorporada después del contrato QA';
   await page.fill('#gvName',newPart);
   await page.locator('#gvNewActivity button.dark').click();
@@ -4010,7 +4015,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    return id;
   };
   const createCalendarTask=async (work,name)=>{
-   await page.locator('button[onclick="gNew()"]').first().click();
+   await openSecondary(page,'button[onclick="gNew()"]');
    await page.locator('#gvName').fill(name);
    await page.locator('#gvNewActivity button.dark').click();
    try{await page.locator('#gvNewActivity').waitFor({state:'detached',timeout:8000})}
@@ -5089,7 +5094,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await invoicePage.locator('#workForm').waitFor({state:'detached'});
    const work=await invoicePage.evaluate(name=>NATIVE_WORKS.find(w=>w.name===name).id,invoiceWorkName),cut='2026-11-26';
    await invoicePage.evaluate(id=>openPlanning(id),work);
-   await invoicePage.locator('button[onclick="gNew()"]').first().click();
+   await openSecondary(invoicePage,'button[onclick="gNew()"]');
    await invoicePage.fill('#gvName','Partida para las facturas QA');
    await invoicePage.click('#gvNewActivity button.dark');
    await invoicePage.waitForFunction(id=>planOf(id)?.phases?.some(p=>p.name==='Partida para las facturas QA'),work);
@@ -5126,8 +5131,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   }finally{await invoicePage.close()}
 
   await page.evaluate(work=>openPlanning(work),daily.work);
-  await page.waitForSelector('#gvProgressSwitch');
-  await page.click('#gvProgressSwitch');
+  await page.waitForSelector('#gvProgressSwitch',{state:'attached'});
+  await openSecondary(page,'#gvProgressSwitch');
   const resourcePanel=page.locator('[data-resource-panel]');
   await resourcePanel.waitFor();
   await resourcePanel.locator(':scope > summary').click();
