@@ -1,0 +1,23 @@
+name: Recuperación individual aislada
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/restore-isolation.yml'
+      - 'drafts/*work-restore*'
+      - 'proposals/beta-f8-work-restore/**'
+      - 'client-work-restore.js'
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: bash drafts/run-work-restore-isolated.sh
