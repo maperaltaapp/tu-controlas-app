@@ -126,3 +126,6 @@
  #app .g-clean.gv-compact-updated .gv-controls:not(:has(>details[open])) :is(#gvKind,#gPrintButton,summary){height:36px;min-height:36px}
  #app .g-clean.gv-compact-updated .gv-controls:not(:has(>details[open])) :is(#gPrintButton,summary){padding-inline:3px;text-align:center;justify-content:center}
 }
+
+/* Match the light PDF links without reducing their pointer hit area. */
+.g-clean .g-link-line{stroke:#516579;stroke-width:1.15}
