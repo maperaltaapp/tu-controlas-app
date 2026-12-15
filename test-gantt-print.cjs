@@ -43,3 +43,25 @@ assert(red.start<orange.start&&orange.start<blueX&&red.end<blueX+blueWidth&&oran
 assert.equal(blueHeight,8);
 const cOnly=new TextDecoder().decode(pdf({name:'QA'},comparison,{...cOpts,references:refs.slice(0,1)}));
 assert(!cOnly.includes('0.83 0.42 0.07 RG')&&!cOnly.includes('Naranja: planificada'));
+
+const sample=[
+ {id:'a',name:'Tarea parcial',start:'2026-11-06',end:'2026-11-10',progress:60,contractor_name:'SUBCONTRATA QA'},
+ {id:'b',name:'Tarea completa',start:'2026-11-11',end:'2026-11-16',progress:100},
+ {id:'c',name:'Tarea pendiente',start:'2026-11-17',end:'2026-11-21',progress:0},
+ {id:'d',name:'Tarea sin medicion',start:'2026-11-22',end:'2026-11-26',progress:null}
+];
+const approvedOpts={scale:'fit',paper:'A3',progress:true,contractors:true,references:[]};
+const approved=pdf({name:'Prensas QA'},sample,approvedOpts);
+const raw=new TextDecoder().decode(approved);
+assert(raw.includes('Prensas QA')&&raw.includes('Planificaci\\363n Actualizada'));
+assert(raw.includes('Fecha de Inicio: 06/11/2026')&&raw.includes('13/01/2027')===false&&raw.includes('26/11/2026'));
+assert(!raw.includes('2026-11-06')&&!raw.includes('TU CONTROLAS')&&!raw.includes('Sin costes'));
+assert(raw.includes('(60 %)')&&raw.includes('(100 %)')&&raw.includes('(0 %)'));
+assert(raw.includes('Avance realizado')&&raw.includes('(Pendiente)'));
+assert(raw.split('\n').some(x=>x.startsWith('0.36 0.41 0.45 rg')&&x.includes('SUBCONTRATA QA')));
+assert.equal(raw.split('\n').filter(x=>x.startsWith('0.16 0.41 0.29 rg')&&x.endsWith('re f')).length,3,'Two advance bars and one legend swatch');
+const hidden=new TextDecoder().decode(pdf({name:'Prensas QA'},sample,{...approvedOpts,contractors:false,progress:false}));
+assert(!hidden.includes('SUBCONTRATA QA')&&!hidden.includes('Avance realizado')&&!hidden.includes('(60 %)'));
+assert(!hidden.includes('contractual V')&&!hidden.includes('planificada V'));
+fs.writeFileSync('/tmp/tc-print-qa/gantt-aprobado-qa.pdf',approved);
+console.log('PASS: approved header, date format, contractor visibility, and accurate advance legend.');
