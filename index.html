@@ -735,9 +735,10 @@ function tcPrepareWorkRestoreV1({file,userId,workId,expectedHash,guard}){
 }
 async function inspectBackupFile(input){
  const file=input?.files?.[0];if(!file)return;
- const owner=session?.user?.id,epoch=sessionEpoch,scope=$('tcBackupWorks');
+ const owner=session?.user?.id,epoch=sessionEpoch,scope=$('tcBackupWorks'),complete=$('tcBackupComplete');
  const current=()=>epoch===sessionEpoch&&owner===session?.user?.id&&TCAuth.readSession(localStorage)?.user?.id===owner;
  if(scope)scope.textContent='';
+ complete?.replaceChildren();
  input.disabled=true;
  try{
   if(!owner||!nativeReady)throw Error('Accede a tu cuenta antes de verificar la copia.');
@@ -751,7 +752,18 @@ async function inspectBackupFile(input){
    (workId,guard)=>TCBackupPreview.buildWorkCopy({file,userId:owner,exportApi:api,workId,expectedHash:result.sha256,guard}),
    [4,5].includes(result.version)?(workId,guard)=>TCBackupPreview.checkWorkRecovery({file,userId:owner,exportApi:api,workId,expectedHash:result.sha256,guard,read:(table,q)=>eliteRequest('/rest/v1/'+table+'?'+q)}):null,
    restore?(workId,guard)=>restore({file,userId:owner,workId,expectedHash:result.sha256,guard}):null,mountRecovery);
-  statusMessage('Copia verificada localmente: '+result.records+' registros en '+result.table_count+' tablas. Huella SHA-256 correcta.'+(result.issue_count?' Aviso: '+result.issue_count+' incoherencias en referencias o claves (ejemplos: '+result.warnings.slice(0,2).join('; ')+').':' Sin incoherencias detectadas en las relaciones comprobadas.')+(result.version>=3?' Recuperación posible solamente en una cuenta vacía, desde «Recuperar copia».':' Las copias antiguas V2 solo se pueden comprobar.'),!!result.issue_count);
+  if([3,4,5].includes(result.version)&&result.references_consistent&&complete&&complete===$('tcBackupComplete')){
+   const button=document.createElement('button');
+   button.type='button';button.className='light';button.textContent='Recuperar todos mis datos';
+   button.onclick=async()=>{
+    if(!current()||button.disabled||!button.isConnected||complete!==$('tcBackupComplete'))return;
+    button.disabled=true;input.disabled=true;
+    try{await restoreOwnDataFile({files:[file]})}
+    finally{if(button.isConnected)button.disabled=false;if(input.isConnected)input.disabled=false}
+   };
+   complete.append(button);
+  }
+  statusMessage('Copia verificada localmente: '+result.records+' registros en '+result.table_count+' tablas. Huella SHA-256 correcta.'+(result.issue_count?' Aviso: '+result.issue_count+' incoherencias en referencias o claves (ejemplos: '+result.warnings.slice(0,2).join('; ')+').':' Sin incoherencias detectadas en las relaciones comprobadas.')+(result.version>=3?' Para recuperar todos tus datos, la cuenta debe estar vacía.':' Las copias antiguas V2 solo se pueden comprobar.'),!!result.issue_count);
  }catch(error){if(epoch===sessionEpoch)statusMessage('No se pudo comprobar la copia: '+error.message,true)}
  finally{input.value='';input.disabled=false}
 }
@@ -2014,7 +2026,7 @@ function toolButton([section,label,path],showLabel){
 $('tcNav').innerHTML=tcTools.slice(0,-1).map(tool=>toolButton(tool,true)).join('');
 $('tcHead').innerHTML=tcTools.slice(-1).map(tool=>toolButton(tool,true)).join('');
 
-function openSettings(){if(!session?.access_token||!nativeReady)return;mode='settings';selectSection('settings');workDetailId=null;$('content').innerHTML=`<section class="panel"><h2>Ajustes</h2><h3>Copias de mis datos</h3><div class="tc-settings-actions"><button class="light" id="exportClientData" onclick="exportOwnData()" title="Descargar JSON de datos estructurados propios">Exportar mis datos</button><button class="light" type="button" onclick="document.getElementById('backupCheckInput').click()">Verificar copia</button><input id="backupCheckInput" type="file" accept=".json,application/json" hidden onchange="inspectBackupFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreSimulateInput').click()" title="Comprobar la copia y la cuenta sin modificar datos">Simular recuperación</button><input id="restoreSimulateInput" type="file" accept=".json,application/json" hidden onchange="simulateRestoreFile(this)"><button class="light" type="button" onclick="document.getElementById('restoreApplyInput').click()" title="Recuperar copias V3 o V4 en una cuenta vacía">Recuperar copia</button><input id="restoreApplyInput" type="file" accept=".json,application/json" hidden onchange="restoreOwnDataFile(this)"></div><div id="tcBackupShare"></div><div id="tcBackupWorks"></div>${NATIVE_WORKS.some(w=>w.archived_at&&!workFinalized(w))?'<h3>Historial de obras</h3><button class="light" type="button" onclick="workReview=false;workArchive=true;works()">Obras archivadas anteriormente</button>':''}<h3>Avisos</h3><button class="light" onclick="showNotificationSettings()">Configurar recordatorios</button><h3>Cuenta y privacidad</h3><a href="privacidad.html" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:8px 0;color:#164d7b;text-underline-offset:3px">Privacidad y solicitud de baja</a><section id="tcBetaVersion" class="tc-beta-version"></section></section>`;const betaHost=$('tcBetaVersion'),epoch=sessionEpoch,owner=session?.user?.id;if(typeof TCBetaStatus!=='undefined')TCBetaStatus.mount(betaHost,{guard:()=>betaHost===$('tcBetaVersion')&&epoch===sessionEpoch&&owner===session?.user?.id});else betaHost.textContent='Datos de versión no disponibles.';}
+function openSettings(){if(!session?.access_token||!nativeReady)return;mode='settings';selectSection('settings');workDetailId=null;$('content').innerHTML=`<section class="panel"><h2>Ajustes</h2><h3>Copias de mis datos</h3><div class="tc-settings-actions"><button class="light" id="exportClientData" onclick="exportOwnData()" title="Descargar JSON de datos estructurados propios">Guardar copia</button><button class="light" type="button" onclick="document.getElementById('backupCheckInput').click()">Recuperar copia</button><input id="backupCheckInput" type="file" accept=".json,application/json" hidden onchange="inspectBackupFile(this)"></div><div id="tcBackupShare"></div><div id="tcBackupWorks"></div><div id="tcBackupComplete"></div>${NATIVE_WORKS.some(w=>w.archived_at&&!workFinalized(w))?'<h3>Historial de obras</h3><button class="light" type="button" onclick="workReview=false;workArchive=true;works()">Obras archivadas anteriormente</button>':''}<h3>Avisos</h3><button class="light" onclick="showNotificationSettings()">Configurar recordatorios</button><h3>Cuenta y privacidad</h3><a href="privacidad.html" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:8px 0;color:#164d7b;text-underline-offset:3px">Privacidad y solicitud de baja</a><section id="tcBetaVersion" class="tc-beta-version"></section></section>`;const betaHost=$('tcBetaVersion'),epoch=sessionEpoch,owner=session?.user?.id;if(typeof TCBetaStatus!=='undefined')TCBetaStatus.mount(betaHost,{guard:()=>betaHost===$('tcBetaVersion')&&epoch===sessionEpoch&&owner===session?.user?.id});else betaHost.textContent='Datos de versión no disponibles.';}
 $('tcHead').insertAdjacentHTML('beforeend','<button type="button" data-section="settings" aria-label="Ajustes" title="Ajustes" onclick="openSettings()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h10m6 0h2"/><circle cx="10" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg><span>Ajustes</span></button>');
 
 

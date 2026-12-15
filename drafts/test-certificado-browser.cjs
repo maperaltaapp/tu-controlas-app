@@ -81,7 +81,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    backupFixtures={format:'tu-controlas-structured-export',version:5,owner_id:fixture.owner,exported_at:'2026-12-09T08:00:00Z',tables,counts:Object.fromEntries(sources.map(n=>[n,tables[n].length]))};
    await certPage.evaluate(()=>{localStorage.setItem(TCAuth.storageKey,JSON.stringify(session));openSettings();});
    const downloaded=certPage.waitForEvent('download');
-   await certPage.getByRole('button',{name:'Exportar mis datos',exact:true}).click();
+   await certPage.getByRole('button',{name:'Guardar copia',exact:true}).click();
    const download=await downloaded,copy=path.join(dir,download.suggestedFilename());
    await download.saveAs(copy);const bytes=JSON.parse(fs.readFileSync(copy,'utf8'));
    assert.equal(bytes.version,5);assert.deepEqual(bytes.tables.tc_certification_checkpoints,rows);
@@ -91,7 +91,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await (await chooser).setFiles(copy);
     await certPage.waitForFunction(value=>document.querySelector('#sync')?.textContent.includes(value),message);
    };
-   await selectFile('Verificar copia','Huella SHA-256 correcta');
+   await selectFile('Recuperar copia','Huella SHA-256 correcta');
    await certPage.getByRole('combobox',{name:'Ver obra en la copia',exact:true}).selectOption({label:'Copia certificación QA'});
    await certPage.getByText('Certificaciones por fecha: 1. No se ha restaurado ningún dato.',{exact:true}).waitFor();
    const workDownload=certPage.waitForEvent('download');
@@ -102,9 +102,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    const one=JSON.parse(fs.readFileSync(workFilePath,'utf8'));
    assert.equal(one.restoration_supported,false);assert.equal(one.source_version,5);
    assert.deepEqual(one.tables.tc_certification_checkpoints,rows);
-   await selectFile('Simular recuperación','Cuenta sin datos');
    assert.equal(restoredDraft,0);
-   await selectFile('Recuperar copia','Recuperación confirmada: 2 registros de 24 tablas');
+   await certPage.getByRole('button',{name:'Recuperar todos mis datos',exact:true}).click();
+   await certPage.waitForFunction(()=>document.querySelector('#sync')?.textContent.includes('Recuperación confirmada: 2 registros de 24 tablas'));
    assert.equal(restoredDraft,1);
 
    assert.deepEqual(errors,[]);
