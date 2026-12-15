@@ -1,0 +1,21 @@
+name: Ensayo F11 PostgreSQL
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --prefix /tmp/f11 --ignore-scripts pg@8.16.3
+          export POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          docker run -d --rm -p 127.0.0.1:54329:5432 -e POSTGRES_PASSWORD --name tc-f11 postgres:17.11
+          trap 'docker rm -f tc-f11' EXIT
+          for i in {1..30}; do
+            if docker exec tc-f11 pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          NODE_PATH=/tmp/f11/node_modules QA_PASSWORD="$POSTGRES_PASSWORD" node drafts/f11-qa.cjs
