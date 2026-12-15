@@ -1,0 +1,31 @@
+name: Auth local con dos cuentas
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: |
+          set -eu
+          src="$PWD"
+          cd "$(mktemp -d)"
+          supabase init
+          trap 'supabase stop --no-backup' EXIT
+          supabase start -x studio,storage-api,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta > /dev/null
+          supabase status -o env > local.env
+          source local.env
+          [[ "$API_URL" == http://127.0.0.1:* ]]
+          for f in tasks-schema.sql native-schema.sql drafts/f11-qa.sql; do
+            psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$src/$f" >/dev/null
+          done
+          psql "$DB_URL" -c "notify pgrst, 'reload schema';"
+          sleep 2
+          API_URL="$API_URL" ANON_KEY="$ANON_KEY" node "$src/drafts/auth-local.cjs"
