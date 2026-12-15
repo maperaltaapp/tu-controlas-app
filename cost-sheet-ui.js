@@ -299,7 +299,7 @@ function reconcileImport(rows,header,formulas,scope){
  }
  return lines;
 }
-async function reconciliationFingerprint(file,scope){
+async function reconciliationFingerprint(file,scope,comparison){
  if(!file?.arrayBuffer||file.size>8*1024*1024)throw Error('Selecciona de nuevo un archivo de hasta 8 MB.');
  if(!scope?.workId||!/^\d{4}-\d{2}-\d{2}$/.test(scope.date))throw Error('No se pudo verificar la obra y la fecha de corte.');
  if(!root.crypto?.subtle)throw Error('Este navegador no permite identificar de forma segura el archivo.');
@@ -310,7 +310,7 @@ async function reconciliationFingerprint(file,scope){
  const sourceHash=await digest(await file.arrayBuffer());
  const reports=(scope.reports||[]).slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
  const assignments=(scope.assignments||[]).slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
- return digest(JSON.stringify({version:1,sourceHash,work:scope.workId,date:scope.date,reports,assignments}));
+ return digest(JSON.stringify({version:2,sourceHash,work:scope.workId,date:scope.date,reports,assignments,comparison}));
 }
 function importDialog(input,{live,allowNew,apply,readScope}){
  const library=root.TCEconomicImport;
@@ -413,28 +413,32 @@ function importDialog(input,{live,allowNew,apply,readScope}){
    section.querySelector('[data-open-reconciliation-history]').onclick=showHistory;
    trigger.onclick=async()=>{
     if(!active()||trigger.disabled)return;
-    const current=source,at=header;trigger.disabled=true;output.textContent='Consultando partes…';
+    const current=source,at=header,file=sourceFile,request=ticket;
+    const samePreview=()=>active()&&section.isConnected&&source===current&&header===at&&sourceFile===file&&request===ticket;
+    trigger.disabled=true;output.textContent='Consultando partes…';
     try{
      const scope=await readScope();
-     if(!active()||!section.isConnected||source!==current||header!==at||!sourceFile)return;
+     if(!samePreview()||!file)return;
      const lines=reconcileImport(source,header,formulaRows,scope);
      const previewHTML=lines.length?lines.map(line=>'<details><summary>'+esc(line.label)+'</summary>'+line.info.map(v=>'<div>'+esc(v)+'</div>').join('')+'</details>').join(''):'Sin costes reales para comparar.';
      output.innerHTML='<p>Corte '+esc(scope.date)+' · Comparación del archivo con Partes y contratos. Guardar aquí no registra gastos ni modifica costes.</p>'+previewHTML+
       (lines.length?'<button type="button" class="dark" data-save-reconciliation>Guardar comparación</button>':'');
      const save=output.querySelector('[data-save-reconciliation]');if(save)save.onclick=async()=>{
-      if(!active()||save.disabled)return;
+      if(!samePreview()||!save.isConnected||save.disabled)return;
       save.disabled=true;const original=save.textContent;save.textContent='Guardando…';
       try{
-       const fingerprint=await reconciliationFingerprint(sourceFile,scope);
-       const result=await eliteRequest('/rest/v1/tc_cost_reconciliations?on_conflict=user_id,work_id,as_of,source_fingerprint',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({work_id:scope.workId,as_of:scope.date,source_fingerprint:fingerprint,source_name:String(sourceFile.name||'Archivo importado').slice(0,200),comparison:lines.map(line=>({label:line.label,info:line.info,source_values:line.source_values}))})});
+       const comparison=lines.map(line=>({label:line.label,info:line.info,source_values:line.source_values}));
+       const fingerprint=await reconciliationFingerprint(file,scope,comparison);
+       if(!samePreview()||!save.isConnected)return;
+       const result=await eliteRequest('/rest/v1/tc_cost_reconciliations?on_conflict=user_id,work_id,as_of,source_fingerprint',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({work_id:scope.workId,as_of:scope.date,source_fingerprint:fingerprint,source_name:String(file.name||'Archivo importado').slice(0,200),comparison})});
        let record=Array.isArray(result)?result[0]:result;
        if(!record){
         const found=await readAll('tc_cost_reconciliations','work_id=eq.'+encodeURIComponent(scope.workId)+'&as_of=eq.'+encodeURIComponent(scope.date)+'&source_fingerprint=eq.'+encodeURIComponent(fingerprint)+'&order=created_at.desc');
         record=found[0];
        }
        if(!record||record.user_id!==scope.owner||record.work_id!==scope.workId||record.source_fingerprint!==fingerprint)throw Error('No se pudo verificar el registro guardado.');
-       if(active())await openSaved(record,Array.isArray(result)&&result.length?'':'Esta comparación ya estaba guardada; se ha abierto el registro existente.');
-      }catch(error){if(active()){output.insertAdjacentHTML('beforeend','<p class="status err">'+esc(error.message||'No se pudo guardar la comparación.')+'</p>');save.disabled=false;save.textContent=original}}
+       if(samePreview()&&save.isConnected)await openSaved(record,Array.isArray(result)&&result.length?'':'Esta comparación ya estaba guardada; se ha abierto el registro existente.');
+      }catch(error){if(samePreview()&&save.isConnected){output.insertAdjacentHTML('beforeend','<p class="status err">'+esc(error.message||'No se pudo guardar la comparación.')+'</p>');save.disabled=false;save.textContent=original}}
      };
     }catch(error){if(active()&&section.isConnected&&header===at)output.textContent=error.message}
     finally{trigger.disabled=false}
@@ -636,5 +640,5 @@ function importDialog(input,{live,allowNew,apply,readScope}){
  }
  button.onclick=()=>{if(!active()||button.disabled||needsFormulaCheck()&&!find('[data-import-confirm-formulas]')?.checked)return;try{const changes=[],draft=result(changes);if(changes.length&&(!find('[data-replace-check]')?.checked||find('[data-replace-notice]').dataset.review!==JSON.stringify(changes))){checkTargets();return}apply(draft);closeTaskDialog()}catch(e){status.textContent=e.message}};
 }
-root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog,reconcileImport};
+root.TCCostSheetUI={mount,sameInput,historyHTML,importDialog,reconcileImport,reconciliationFingerprint};
 })(window);
