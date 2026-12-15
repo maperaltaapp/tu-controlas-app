@@ -487,7 +487,7 @@ function openDailyBatch(){
   const field=event.target;
   if(!current()||busy||!field.matches('select[data-batch-field]'))return;
   const {batchDate,batchIndex,batchField}=field.dataset;
-  if(batchField==='contractor_id'&&field.value===expandCompaniesOption){const row=entries.get(batchDate).activities[Number(batchIndex)];field.value=row.contractor_id||'';collectDays();row[expandedCompanyRows]=true;renderDays();return;}
+  if(batchField==='contractor_id'&&field.value===expandCompaniesOption){const row=entries.get(batchDate).activities[Number(batchIndex)];field.value=row.contractor_id||'';collectDays();row[expandedCompanyRows]=true;renderDays();form.querySelector('select[data-batch-date="'+batchDate+'"][data-batch-index="'+batchIndex+'"][data-batch-field="contractor_id"]')?.focus({preventScroll:true});return;}
   collectDays();error.textContent='';renderDays();
   form.querySelector('select[data-batch-date="'+batchDate+'"][data-batch-index="'+batchIndex+'"][data-batch-field="'+batchField+'"]')?.focus({preventScroll:true});
  });
