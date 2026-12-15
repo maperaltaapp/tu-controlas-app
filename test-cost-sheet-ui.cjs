@@ -3,7 +3,7 @@ const {window}=parseHTML('<html><body><main id="host"></main></body></html>'),do
 Object.defineProperty(window.HTMLSelectElement.prototype,'value',{get(){return this.querySelector('option[selected]')?.value||this.querySelector('option')?.value||''},set(v){this.querySelectorAll('option').forEach(o=>o.toggleAttribute('selected',o.value===String(v)))}});
 const A='11111111-1111-4111-8111-111111111111',work='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',context={work:'v1',plan:'p1',entries:'e1',snapshots:'s1'},host=document.getElementById('host');
 let valid=true,calls=[],saved=null,success=0,busy=[];
-const ctx=vm.createContext({document,console,crypto,Date,Map,Set,JSON,Intl,CustomEvent:window.CustomEvent,confirm:()=>true});ctx.window=ctx;
+const ctx=vm.createContext({document,console,crypto,TextEncoder,Date,Map,Set,JSON,Intl,CustomEvent:window.CustomEvent,confirm:()=>true});ctx.window=ctx;
 ctx.eliteRequest=async(path,options)=>{const body=JSON.parse(options.body);if(path.endsWith('/tc_cost_sheet_context'))return context;calls.push(body);saved={id:body.operation_id,user_id:A,work_id:work,snapshot_type:'worksheet',as_of:body.cutoff,created_at:'2026-11-24T12:00:00Z',worksheet_meta:{input:body.sheet_input,...ctx.TCCostSheet.calculation(body.sheet_input,[],body.cutoff)}};return saved};
 ctx.readAll=async(table,query)=>table==='tc_cost_forecast_snapshots'&&query.startsWith('id=')?[saved]:[];
 ctx.dialogForm=html=>{document.getElementById('taskDialog')?.remove();const d=document.createElement('dialog');d.id='taskDialog';d.innerHTML=html;document.body.append(d);return d};ctx.closeTaskDialog=()=>document.getElementById('taskDialog')?.remove();
@@ -12,6 +12,13 @@ const find=s=>host.querySelector(s),tick=()=>new Promise(r=>setTimeout(r,0)),mou
 function type(selector,value){const input=find(selector);input.value=value;input.oninput({target:input})}
 function fill(){for(const [k,n] of [['offer','90000'],['initial','94000'],['updated','99000']])type('[data-sheet-column="'+k+'"]',n);find('[data-sheet-mode]').value='manual';find('[data-sheet-mode]').onchange({target:find('[data-sheet-mode]')});type('[data-sheet-actual]','63500')}
 (async()=>{
+ const bytes=new TextEncoder().encode('Libro con dos hojas');const fingerprintFile={size:bytes.length,arrayBuffer:async()=>bytes.buffer};
+ const scope={workId:work,date:'2026-11-24',reports:[{id:'p2'},{id:'p1'}],assignments:[]};
+ const left=[{label:'Hoja 1',source_values:{actual:100},info:[]}],right=[{label:'Hoja 2',source_values:{actual:200},info:[]}];
+ const fingerprint=ctx.TCCostSheetUI.reconciliationFingerprint;
+ assert.equal(await fingerprint(fingerprintFile,scope,left),await fingerprint(fingerprintFile,{...scope,reports:[...scope.reports].reverse()},left));
+ assert.notEqual(await fingerprint(fingerprintFile,scope,left),await fingerprint(fingerprintFile,scope,right));
+ assert.notEqual(await fingerprint(fingerprintFile,scope,left),await fingerprint(fingerprintFile,{...scope,date:'2026-11-25'},left));
  await mount();assert(find('form'));assert.equal(find('[data-sheet-save]').textContent,'Guardar');assert.equal(find('[data-sheet-total="offer"]').textContent,'');fill();assert.match(find('[data-sheet-remaining]').textContent,/35.500/);
  await find('form').onsubmit({preventDefault(){}});assert.equal(calls.length,1);assert.equal(success,1);assert.equal(calls[0].sheet_input.manual_actual,63500);assert.equal(calls[0].sheet_input.rows[0].updated,99000);assert.equal(busy.join(','),'true,false');assert.deepEqual(Object.keys(calls[0]).sort(),['cutoff','expected_context','operation_id','sheet_input','target_work']);
  // A response can disappear after commit. Confirm by the original ID, without a repeated write.
