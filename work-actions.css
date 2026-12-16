@@ -59,3 +59,27 @@
 #tcNav button[data-section=followup]>span{white-space:normal;line-height:1.05;max-width:76px}
 .tc-incident-filters input{width:100%;min-width:0;max-width:100%;padding:8px;border:1px solid #dce5ef;border-radius:8px;font:14px system-ui;background:white;color:#21354b}.tc-incident-search{grid-column:1/-1}.tc-incident-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px}.tc-incident-summary p{margin:0}.tc-incident-summary button[hidden]{display:none}
 @media(min-width:800px){.tc-incident-filters{grid-template-columns: minmax(0,2fr) repeat(4,minmax(0,1fr))}.tc-incident-search{grid-column:auto}}
+
+/* A compact toolbar only for the two site journals. */
+#app .tc-journal-history .tc-journal-nav{margin-bottom:6px;gap:6px}
+#app .tc-journal-history .tc-journal-nav button{min-height:34px;padding:5px 8px;font-size:13px}
+#app .tc-journal-history .tc-tool-sticky{padding-block:3px}
+#app .tc-journal-toolbar{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px;align-items:center}
+#app .tc-journal-toolbar .tc-search{min-width:0;margin:0}
+#app .tc-journal-toolbar .tc-search input{width:100%;min-width:0;min-height:36px;margin:0}
+#app .tc-journal-toolbar>button,#app .tc-journal-toolbar .tc-journal-export>button{min-height:36px;padding:4px 8px;font-size:12px;white-space:nowrap;margin:0}
+#app .tc-journal-export{position:relative}
+#app .tc-journal-export-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:2;min-width:118px;padding:4px;border:1px solid #dfe5ec;border-radius:10px;background:#fff;box-shadow:0 3px 12px #18365226}
+#app .tc-journal-export-menu button{display:block;width:100%;min-height:36px;text-align:left;white-space:nowrap;font-size:13px;margin:0}
+#app .tc-journal-filter-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:6px;margin-top:6px;padding:7px;background:#f4f6f8;border-radius:8px}
+#app .tc-journal-filter-fields label{min-width:0;font-size:12px}
+#app .tc-journal-filter-fields :is(select,input){width:100%;min-width:0;min-height:36px;margin:2px 0 0;padding:4px;font-size:13px}
+#app .tc-journal-history .tc-journal-status{margin:4px 0 2px;padding:0;min-height:0;font-size:12px;line-height:1.35}
+#app .tc-journal-company-scope{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px}
+#app .tc-journal-resource-group b{display:block;color:#34465e;line-height:1.3}
+#app .tc-journal-resource-group>div{line-height:1.35}
+#app .tc-journal-incident-state{text-align:right}
+#app .tc-journal-incident-state b{display:inline-block;font-size:11px;line-height:1.25;color:#253f5a;background:#edf3f9;border-radius:8px;padding:3px 5px}
+#app .tc-journal-incident-state b[data-state="resolved"]{background:#e8f4ee;color:#275641}
+#app .tc-journal-incident-state b[data-state="doing"]{background:#fff1df;color:#71471d}
+#app .tc-journal-history [hidden]{display:none!important}

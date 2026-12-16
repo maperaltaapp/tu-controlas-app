@@ -1,5 +1,17 @@
 /* Real browser + local PostgreSQL only. No account credentials or customer data. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,spawnSync}=require('node:child_process'),{chromium}=require('playwright');
+const {DOMParser}=require('linkedom'),{xlsxRows}=require('./economic-import.js');
+const exportedXlsx=async(page,button,item)=>{
+ await page.locator(button).click();
+ const [download]=await Promise.all([page.waitForEvent('download'),page.locator(item).click()]);
+ assert.match(download.suggestedFilename(),/^TU-CONTROLAS-(?:partes|incidencias)-.*\.xlsx$/);
+ const bytes=fs.readFileSync(await download.path());
+ return xlsxRows(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),DOMParser);
+};
+const openJournalFilters=async(page,prefix)=>{
+ const filter=page.locator('#'+prefix+'Filter');
+ if(await filter.getAttribute('aria-expanded')!=='true')await filter.click();
+};
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tc-gantt-versions-')),port=Number(process.env.TC_GANTT_QA_PORT)||4173;
  const prepared=spawnSync(process.execPath,['qa-gantt-prepare.cjs'],{cwd:__dirname,encoding:'utf8'});assert.equal(prepared.status,0,prepared.stderr);
@@ -684,7 +696,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
   await company.click();
   await page.locator('#companyIncidents').click();
-  await page.locator('#incNew').click();
+  await page.locator('#tcCreateActions [data-create="incident"]').click();
   const companyId=await page.locator('#incCompany').inputValue();
   assert(companyId);
   assert.equal(await page.locator('#incFormWork').inputValue(),'');
@@ -732,7 +744,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(incidentPatches,1,'A retry confirms the committed edit by ID without patching it twice');
   await page.unroute(thisIncident);
   console.log('PASS incident create and edit recover exact committed records after lost responses without duplicate writes.');
-  await page.locator('#incNew').click();
+  await page.locator('#tcCreateActions [data-create="incident"]').click();
   await page.selectOption('#incCompany',companyId);
   await page.selectOption('#incFormWork',{label:'Obra de prueba A'});
   await page.selectOption('#incActivity',{label:'Actividad de prueba 1'});
@@ -767,6 +779,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.fill('#incSearch','aridós fin incidencia');
   await page.locator('#incSummary').getByText('1 incidencia',{exact:true}).waitFor();
   assert.equal(await generalIncident.count(),0,'Search matches the full text and company name without accents');
+  await openJournalFilters(page,'inc');
   await page.fill('#incFrom',incidentDay);await page.fill('#incTo',incidentDay);
   await page.selectOption('#incState','resolved');
   assert.equal(await page.locator('[data-incident]').count(),0);
@@ -776,18 +789,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert((await page.locator('#incSummary').innerText()).includes('debe ser anterior'));
   assert.equal(await page.locator('#incExport').isVisible(),false);
   await page.fill('#incTo',incidentDay);
-  assert(await page.locator('.tc-incident-filters').evaluate(el=>[...el.querySelectorAll('input,select')].every(input=>input.getBoundingClientRect().right<=innerWidth+2)));
-  const downloadedIncident=page.waitForEvent('download');
-  await page.locator('#incExport').click();
-  const incidentCsv=fs.readFileSync(await (await downloadedIncident).path(),'utf8');
-  assert(incidentCsv.includes(longIncident));assert(incidentCsv.includes('Aridos QA'));assert(!incidentCsv.includes('Entrega incompleta QA'));assert.equal(incidentCsv.split('\r\n').length,3);
+  assert(await page.locator('#incFilters').evaluate(el=>[...el.querySelectorAll('input,select')].every(input=>input.getBoundingClientRect().right<=innerWidth+2)));
+  const incidentSheet=await exportedXlsx(page,'#incExport','#incExportXlsx');
+  assert.equal(incidentSheet.length,2);
+  assert(incidentSheet[1].includes(longIncident));assert(incidentSheet[1].includes('Aridos QA'));assert(!JSON.stringify(incidentSheet).includes('Entrega incompleta QA'));
   assert.equal(await page.locator('#incSearch').inputValue(),'aridós fin incidencia');
   await page.fill('#incSearch','');await page.fill('#incFrom','');await page.fill('#incTo','');await page.selectOption('#incState','all');
-  console.log('PASS Incidencias: search, dates, status and CSV share the same scope and preserve the original long description at 320px');
+  console.log('PASS Incidencias: search, dates, status and Excel share the same scope and preserve the original long description at 320px');
   await page.selectOption('#incWork',{label:'Obra de prueba A'});await workIncident.waitFor();
   const incidentWork=await page.locator('#incWork').inputValue();
   await journalNav.getByRole('button',{name:'Partes',exact:true}).click();
-  await page.locator('#reportWork').waitFor();
+  await page.locator('#reportWork').waitFor({state:'attached'});
   assert.equal(await page.locator('#reportWork').inputValue(),incidentWork);
   assert.equal(await journalNav.getByRole('button',{name:'Partes',exact:true}).getAttribute('aria-pressed'),'true');
   await journalNav.getByRole('button',{name:'Incidencias',exact:true}).click();
@@ -1376,6 +1388,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(report.activities[0].concept_name,'Bomba estacionaria QA');
   assert.equal(report.activities[0].actual_quantity,2.5);
   assert.equal(await page.locator('#reportWork').inputValue(),daily.work,'Saving a report keeps its work selected in the history');
+  await openJournalFilters(page,'report');
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await page.locator('[data-report-id]').count(),1);
   assert((await page.locator('[data-report-id]').innerText()).includes('Aridos QA'));
@@ -1384,7 +1397,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await historyNote.innerText(),'Seguimiento del parte QA');
   assert.equal(await historyNote.evaluate(el=>getComputedStyle(el).webkitLineClamp),'2');
   await page.setViewportSize({width:390,height:900});
-  const search=page.locator('#reportSearch'),csvButton=page.locator('#reportExportCsv');
+  const search=page.locator('#reportSearch'),csvButton=page.locator('#reportExport');
   await search.focus();
   await page.evaluate(()=>{window.originalHistoryInput=document.querySelector('#reportSearch')});
   await search.fill('sin coincidencia QA');
@@ -1402,13 +1415,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(await page.locator('[data-report-id]').count(),1);
   await search.fill('bomba estacionaria 2,5 h');
   assert.equal(await page.locator('[data-report-id]').count(),1);
-  const pendingCsv=page.waitForEvent('download');
-  await page.getByRole('button',{name:'Descargar CSV',exact:true}).click();
-  const csvDownload=await pendingCsv;
-  assert.match(csvDownload.suggestedFilename(),/^TU-CONTROLAS-partes-.*\.csv$/);
-  const exported=fs.readFileSync(await csvDownload.path(),'utf8');
-  assert(exported.includes('Aridos QA'));
-  assert(exported.includes('"Bomba estacionaria QA";"2,5";"h"'));
+  const exported=await exportedXlsx(page,'#reportExport','#reportExportXlsx');
+  assert(exported.some(row=>row[3]==='Aridos QA'&&row[7]==='Bomba estacionaria QA'&&row[8]===2.5&&row[9]==='h'));
   assert((await page.locator('.tc-report-resources').innerText()).includes('2,5 h'));
   assert.equal(await page.getByText('Totales de recursos',{exact:true}).count(),0);
   assert.deepEqual(await page.locator('.tc-report-table th').allTextContents(),['Fecha','Descripción','Recursos']);
@@ -1421,6 +1429,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(fit.columns,3);assert(fit.right<=fit.viewport+2);assert(fit.overflow<=2);
   }
   await search.fill('');
+  await openJournalFilters(page,'report');
   await page.selectOption('#reportWork',daily.work);
   await page.locator('[data-report-id]').waitFor();
   assert.equal(await page.locator('.tc-report-work').count(),0);
@@ -1916,7 +1925,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#dailyBatchForm').waitFor({state:'detached'});
   assert.equal(batchEdits,2,'Confirmed edit recovers without a third write');
   await page.unroute(batchEditRoute);
-  await page.waitForSelector('#reportWork');
+  await page.waitForSelector('#reportWork',{state:'attached'});
   assert.equal(await page.locator('#reportWork').inputValue(),noGanttWork,'Saving a batch opens the history of the same work');
   let editedLot=await page.evaluate(work=>readAll('elite_daily_reports','work_id=eq.'+work+'&order=report_date.asc'),noGanttWork);
   assert.equal(editedLot.length,2);
@@ -3838,6 +3847,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const mondayNotes=historyPart(savedFour[0].id).locator('.tc-report-observations');
   await mondayNotes.waitFor();
   assert.equal(await mondayNotes.innerText(),'Jornada 1 · Solo el lunes');
+  await openJournalFilters(page,'report');
   await page.selectOption('#reportCompany',companyId);
   assert.equal(await mondayNotes.innerText(),'Jornada 1','Hide the other company’s activity notes while filtered');
   await page.selectOption('#reportCompany',anotherCompany.id);
@@ -4342,13 +4352,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(text.includes('1 máquina × 1 día · Grúa oruga anterior QA (registro anterior)'));
    assert(text.includes('3 jornales (registro anterior)'));
    assert(!text.includes('Mano de obra'));
-   const file=historicalPage.waitForEvent('download');
-   await historicalPage.getByRole('button',{name:'Descargar CSV',exact:true}).click();
-   const csv=fs.readFileSync(await (await file).path(),'utf8');
-   assert(csv.includes('"Ferrallistas anteriores QA";"2";"operario";"Registro anterior · 7,5 h por operario"'));
-   assert(csv.includes('"Grúa oruga anterior QA";"1";"máquina";"Registro anterior · 1 día por máquina"'));
-   assert(csv.includes('Cimentación antigua QA'));
-   assert.equal(csv.trim().split('\r\n').length,5,'General row and separate resource rows');
+   const legacySheet=await exportedXlsx(historicalPage,'#reportExport','#reportExportXlsx');
+   assert(legacySheet.some(row=>row[7]==='Ferrallistas anteriores QA'&&row[8]===2&&row[9]==='operario'&&row[10]==='Registro anterior · 7,5 h por operario'));
+   assert(legacySheet.some(row=>row[7]==='Grúa oruga anterior QA'&&row[8]===1&&row[9]==='máquina'&&row[10]==='Registro anterior · 1 día por máquina'));
+   assert(JSON.stringify(legacySheet).includes('Cimentación antigua QA'));
+   assert.equal(legacySheet.length,5,'General row and separate resource rows');
    assert.deepEqual(await historicalPage.evaluate(async id=>(await readAll('elite_daily_reports','id=eq.'+id))[0],historical.id),historical);
    console.log('PASS previous-format reports: legacy labor, equipment, units and duration visible and exported, unchanged in PostgreSQL.');
    await historicalPage.evaluate(async work=>{
@@ -4491,10 +4499,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert(await pager.getByRole('button',{name:'Siguientes'}).isDisabled());
    await historicalPage.evaluate(()=>openFollowup());
    assert.equal(await info.innerText(),'101–125 de 125 partes','Refresh retains the same active page');
-   const full=historicalPage.waitForEvent('download');await historicalPage.getByRole('button',{name:'Descargar CSV',exact:true}).click();
-   const all=fs.readFileSync(await (await full).path(),'utf8');
-   assert(all.includes('Jornada ficticia 124')&&all.includes('Cimentación antigua QA'));
-   assert.equal(all.trim().split('\r\n').length,129,'CSV includes all filtered rows and legacy resources, not just page');
+   const all=await exportedXlsx(historicalPage,'#reportExport','#reportExportXlsx');
+   assert(JSON.stringify(all).includes('Jornada ficticia 124')&&JSON.stringify(all).includes('Cimentación antigua QA'));
+   assert.equal(all.length,129,'Excel includes all filtered rows and legacy resources, not just page');
    await pager.getByRole('button',{name:'Anteriores'}).click();
    assert.equal(await info.innerText(),'51–100 de 125 partes');
    await search.fill('ferrallistas anteriores');
@@ -4504,7 +4511,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await search.fill('');
    assert.equal(await info.innerText(),'1–50 de 125 partes','Changing text resets the page');
    assert.equal(await rows.count(),50);
-   console.log('PASS report pagination: 125 results, bounded DOM, stable refresh, cross-page search and complete CSV.');
+   console.log('PASS report pagination: 125 results, bounded DOM, stable refresh, cross-page search and complete Excel.');
 
    await historicalPage.unrouteAll();
    const scopedHistory=await historicalPage.evaluate(async active=>{
@@ -4523,6 +4530,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await route.continue();
    });
    await historicalPage.evaluate(()=>openFollowup());
+   await openJournalFilters(historicalPage,'report');
    const workChoice=historicalPage.locator('#reportWork');
    assert.equal(await workChoice.inputValue(),scopedHistory.active);
    assert.equal(await rows.count(),3);
@@ -4549,7 +4557,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    try{
     await reportDay.evaluate(el=>{el.value='2021-06-11';el.dispatchEvent(new Event('change',{bubbles:true}))});
     await info.filter({hasText:'Cargando partes'}).waitFor();
-    assert(await historicalPage.locator('#reportExportCsv').isHidden(),'Pending scope cannot export old results');
+    assert(await historicalPage.locator('#reportExport').isHidden(),'Pending scope cannot export old results');
     await search.fill('histórico archivado');
     await search.evaluate(el=>el.setSelectionRange(10,10));
    }finally{releaseDate()}
@@ -4557,7 +4565,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await rows.count(),1);
    assert.deepEqual(await search.evaluate(el=>[document.activeElement===el,el.value,el.selectionStart]),[true,'histórico archivado',10]);
    assert.equal(await reportDay.inputValue(),'2021-06-11');
-   assert(await historicalPage.locator('#reportExportCsv').isVisible());
+   assert(await historicalPage.locator('#reportExport').isVisible());
    await historicalPage.unroute(slowDate);
    console.log('PASS scoped date history hides stale results and keeps the filters and search cursor alive during the request.');
    // Fail an actual work change, keep filtering, then retry the exact selected scope.
@@ -4570,7 +4578,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await reportDay.inputValue(),'2021-06-11');
     assert.equal(await search.inputValue(),'histórico archivado');
     assert.equal(await rows.count(),0);
-    assert(await historicalPage.locator('#reportExportCsv').isHidden());
+    assert(await historicalPage.locator('#reportExport').isHidden());
     await search.fill('sin coincidencia');
    }finally{await historicalPage.unroute(failedWork)}
    await info.getByRole('button',{name:'Reintentar'}).click();
@@ -4592,7 +4600,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert(await historicalPage.locator('#reportFrom').isVisible());
     assert(await historicalPage.locator('#reportTo').isVisible());
     assert.equal(await rows.count(),0);
-    assert(await historicalPage.locator('#reportExportCsv').isHidden());
+    assert(await historicalPage.locator('#reportExport').isHidden());
     await dateKind.selectOption('day');
     await rows.filter({hasText:'Parte histórico archivado QA'}).waitFor();
     assert.equal(await reportDay.inputValue(),'2021-06-11');
@@ -4815,6 +4823,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await route.continue();
    });
    await incidentPage.evaluate(({work,company})=>openIncidents(work,company),fixture);
+   await openJournalFilters(incidentPage,'inc');
    const incidentRows=incidentPage.locator('[data-incident]'),workFilter=incidentPage.locator('#incWork');
    const shownIds=()=>incidentRows.evaluateAll(rows=>rows.map(row=>row.dataset.incident));
    assert.equal(scopedReads.length,2);

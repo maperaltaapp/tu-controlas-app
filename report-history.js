@@ -3,7 +3,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const PAGE_SIZE=50;
-let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0,historyPage=0,pageKey='',reportedWorks=new Set(),companyLabel='',loadedScope='';
+let filters={kind:'all',day:'',from:'',to:'',company:''},query='',generation=0,navigation=0,historyPage=0,pageKey='',reportedWorks=new Set(),companyLabel='',loadedScope='',filtersOpen=false;
 function bounds(f){
  const start=f.kind==='day'?f.day:f.kind==='range'?f.from:'',end=f.kind==='day'?f.day:f.kind==='range'?f.to:'';
  if(start&&end&&start>end)return {error:'La fecha Desde debe ser anterior o igual a Hasta.'};
@@ -52,7 +52,7 @@ function historicalResources(report,company){
 }
 const durationLabel=({duration,unit})=>String(duration).replace('.',',')+' '+unit;
 const hasRecordedResource=activity=>!!(activity.concept_id||activity.concept_name||activity.concept_unit);
-function reportsCsv(rows,works,company=''){
+function reportExportRows(rows,works,company=''){
  const byWork=new Map(works.map(work=>[work.id,work.name]));
  const table=[['Fecha','Obra','Actividad','Empresa ejecutora','Avance acumulado (%)','Operarios de la actividad','Máquinas de la actividad','Recurso utilizado','Cantidad real','Unidad','Observaciones','Notas generales del parte']];
  for(const row of rows){
@@ -70,6 +70,10 @@ function reportsCsv(rows,works,company=''){
   for(const item of historical)
    table.push([...base,'','','','','',item.name,item.count,item.kind,'Registro anterior · '+durationLabel(item)+' por '+item.kind,'']);
  }
+ return table.map(row=>row.map(value=>value??null));
+}
+function reportsCsv(rows,works,company=''){
+ const table=reportExportRows(rows,works,company);
  const quote=value=>{
   const raw=typeof value==='number'?String(value).replace('.',','):String(value??'');
   const safe=typeof value!=='number'&&/^[\s\u200b\ufeff]*[=+@-]/.test(raw)?"'"+raw:raw;
@@ -100,7 +104,7 @@ const resourceNumber=new Intl.NumberFormat('es-ES',{maximumFractionDigits:3});
 const jornalUnit=unit=>/^jornal(?:es)?$/i.test(String(unit||'').trim());
 const jornalLabel=count=>count===1?'jornal':'jornales';
 const conciseLaborName=name=>/^mano de obra$/i.test(String(name||'').trim())?'':name;
-function reportResources(report,company='',showCompany=false){
+function reportResources(report,company='',showCompany=false,includeLegacy=true){
  const current=reportActivities(report,company).map(a=>{
   const parts=[];
   if(Number.isFinite(a.actual_quantity)&&a.actual_quantity>=0&&a.concept_unit){
@@ -112,7 +116,7 @@ function reportResources(report,company='',showCompany=false){
   const activity=showCompany?[a.contractor_name,a.activity_name].filter(Boolean).join(' · '):a.activity_name||'';
   return {activity,text:parts.join(' · ')};
  }).filter(row=>row.text);
- return current.concat(historicalResources(report,company).map(item=>{
+ return current.concat((includeLegacy?historicalResources(report,company):[]).map(item=>{
   if(item.kind==='operario'&&item.unit==='día'&&item.duration===1){
    const name=conciseLaborName(item.name);
    return {activity:'',text:resourceNumber.format(item.count)+' '+jornalLabel(item.count)+(name?' · '+name:'')+' (registro anterior)'};
@@ -125,13 +129,18 @@ function reportTable(rows,works,workId,company){
  const workById=new Map(works.map(work=>[work.id,work]));
  return '<table class="tc-report-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Descripción</th><th scope="col">Recursos</th></tr></thead><tbody>'+rows.map(r=>{
   const work=workById.get(r.work_id),activities=reportActivities(r,company);
-  const companies=new Set(activities.map(a=>a.contractor_id||a.contractor_name||''));
-  const showCompany=!company&&companies.size>1;
-  const names=[...new Set(activities.map(a=>a.contractor_name).filter(Boolean))].join(', ');
+  const groups=new Map();
+  for(const a of activities){
+   const key=a.contractor_id||a.contractor_name||'';
+   if(!groups.has(key))groups.set(key,{name:a.contractor_name||'',activities:[]});
+   const group=groups.get(key);
+   if(!group.name&&a.contractor_name)group.name=a.contractor_name;
+   group.activities.push(a);
+  }
   const note=String(r.notes||'').trim()||String(r.progress_note||'').trim();
   const workDone=activities.map(a=>String(a.activity_name||'').trim());
   const description=[...new Set(workDone.filter(Boolean))].join(' · ')||'Parte de obra';
-  const summary=[names,description].filter(Boolean).join(' · '),resources=reportResources(r,company,showCompany);
+  const summary=description;
   const known=new Set(workDone.filter(Boolean).map(text=>text.replace(/\s+/g,' ')));
   const notes=[];
   for(const value of [note,...activities.map(activity=>activity.observations)]){
@@ -141,17 +150,24 @@ function reportTable(rows,works,workId,company){
   }
   const noteText=notes.join(' · ');
   const observations=noteText?'<small class="tc-report-observations">'+esc(noteText)+'</small>':'';
-  const resourceView=resources.map(item=>'<div>'+((showCompany||resources.length>1)&&item.activity?'<small>'+esc(item.activity)+'</small>':'')+esc(item.text)+'</div>').join('')||'—';
+  const resourceGroup=({name,activities})=>{
+   const resources=reportResources({activities},'',false,false);
+   if(!name&&!resources.length)return '';
+   return '<div class="tc-journal-resource-group">'+(name?'<b>'+esc(name)+'</b>':'')+resources.map(item=>'<div>'+esc(item.text)+'</div>').join('')+'</div>';
+  };
+  const legacy=reportResources({...r,activities:[]},company);
+  const resourceView=([...groups.values()].map(resourceGroup).join('')+legacy.map(item=>'<div>'+esc(item.text)+'</div>').join(''))||'—';
   return '<tr data-hold-kind="report" data-hold-id="'+esc(r.id)+'" data-report-id="'+esc(r.id)+'" tabindex="0" aria-label="'+esc('Abrir parte del '+shortDate(r.report_date)+' de '+(work?.name||'Obra'))+'"><td><time datetime="'+esc(r.report_date)+'">'+shortDate(r.report_date)+'</time></td><td>'+(!workId?'<b class="tc-report-work">'+esc(work?.name||'Obra')+'</b>':'')+'<span>'+esc(summary)+'</span>'+observations+'</td><td class="tc-report-resources">'+resourceView+'</td></tr>';
  }).join('')+'</tbody></table>'+(rows.length?'':'<p class="small">No hay partes para estos filtros.</p>');
 }
 
 root.TCReportHistory={bounds,historyScope,filter:filterReports,companies:companiesInReports,csv:reportsCsv,resourceTotals,resources:reportResources,shortDate};
 const previousSelect=selectSection;selectSection=function(...args){navigation++;return previousSelect(...args)};
-const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';historyPage=0;pageKey='';reportedWorks.clear();companyLabel='';loadedScope='';filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
+const previousEnd=sessionViewEnded;sessionViewEnded=function(...args){generation++;followWork='';query='';historyPage=0;pageKey='';reportedWorks.clear();companyLabel='';loadedScope='';filtersOpen=false;filters={kind:'all',day:'',from:'',to:'',company:''};return previousEnd(...args)};
 openFollowup=async function({focusWork=false,keepFilters=false,focusDate='',refreshControls=false}={}){
  if(!session?.access_token||!nativeReady)return;
  const epoch=sessionEpoch,owner=session?.user?.id||null,request=++generation;
+ if(selectedSection!=='followup'&&!keepFilters)filtersOpen=false;
  mode='followup';workDetailId=null;selectSection('followup');
  const nav=navigation,current=()=>!!owner&&!!session?.access_token&&owner===session?.user?.id&&epoch===sessionEpoch&&request===generation&&nav===navigation&&mode==='followup'&&selectedSection==='followup';
  $('title').textContent='Partes';
@@ -175,7 +191,7 @@ openFollowup=async function({focusWork=false,keepFilters=false,focusDate='',refr
    renderFollowup({pending:true});
    $(focusDate)?.focus();
   }
-  $('reportResults').innerHTML='';$('reportExportCsv').hidden=true;$('reportPages').hidden=true;
+  $('reportResults').innerHTML='';$('reportExport').hidden=true;$('reportExportMenu').hidden=true;$('reportExport').setAttribute?.('aria-expanded','false');$('reportPages').hidden=true;
   const stat=$('followError');stat.className='status';stat.textContent='Cargando partes…';
  }else $('content').innerHTML=`<section class="panel">${root.tcJournalNav?.('partes')??''}<p role="status">Cargando partes…</p></section>`;
  try{
@@ -215,8 +231,19 @@ renderFollowup=function({pending=false}={}){
  const works=NATIVE_WORKS.filter(w=>!w.archived_at||reportedWorks.has(w.id)||w.id===followWork),workById=new Map(works.map(work=>[work.id,work]));
  const work=followWork,candidates=filterReports(DAILY_REPORTS,work,filters),error=bounds(filters).error,company=filters.company;
  let index=null,shown=candidates,rendered=null;
- $('content').innerHTML=`<section class="panel tc-parts tc-parts-history"><div id="reportHistoryContent" tabindex="-1">${root.tcJournalNav?.('partes')??''}<div class="tc-tool-sticky"><div class="tc-filter-bar"><select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar obra o parte…" value="${esc(query)}"></label><select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select>${companies.length?`<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select>`:''}</div><div class="tc-report-dates">${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}</div><div class="tc-report-export-row"><button id="reportExportCsv" type="button" class="light" hidden>Descargar CSV</button><div id="followError" role="status" class="status ${error?'err':''}"></div></div></div><nav id="reportPages" aria-label="Páginas del historial" hidden><div class="form-actions"><button type="button" class="light" id="reportPrevious">Anteriores</button><button type="button" class="light" id="reportNext">Siguientes</button></div></nav><div class="tc-report-history" id="reportResults"></div></div></section>`;
- const results=$('reportResults'),exportButton=$('reportExportCsv'),status=$('followError'),search=$('reportSearch');
+ $('content').innerHTML=`<section class="panel tc-parts tc-parts-history tc-journal-history"><div id="reportHistoryContent" tabindex="-1">${root.tcJournalNav?.('partes')??''}
+  <div class="tc-tool-sticky">
+   <div class="tc-journal-toolbar"><label class="tc-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="reportSearch" type="search" aria-label="Buscar obra o parte" placeholder="Buscar…" value="${esc(query)}"></label><button id="reportFilter" class="light" type="button" aria-controls="reportFilters" aria-expanded="${filtersOpen}">Filtrar</button><div class="tc-journal-export"><button id="reportExport" type="button" class="light" aria-label="Exportar historial" aria-controls="reportExportMenu" aria-expanded="false" hidden>Exportar</button><div id="reportExportMenu" class="tc-journal-export-menu" hidden><button type="button" id="reportExportPdf" class="light">PDF</button><button type="button" id="reportExportXlsx" class="light">Excel (.xlsx)</button></div></div></div>
+   <div id="reportFilters" class="tc-journal-filter-fields" ${filtersOpen?'':'hidden'}>
+    <label>Obra<select id="reportWork" aria-label="Filtrar por obra"><option value="">Todas las obras</option>${works.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')}</select></label>
+    <label>Fechas<select id="reportDateKind" aria-label="Filtrar fechas"><option value="all">Todas las fechas</option><option value="day">Un día</option><option value="range">Intervalo</option></select></label>
+    ${companies.length?`<label>Empresa<select id="reportCompany" aria-label="Filtrar por empresa ejecutora"><option value="">Todas las empresas</option>${companies.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select></label>`:''}
+    ${filters.kind==='day'?`<label>Día<input id="reportDay" type="date" value="${filters.day}"></label>`:filters.kind==='range'?`<label>Desde<input id="reportFrom" type="date" value="${filters.from}"></label><label>Hasta<input id="reportTo" type="date" value="${filters.to}"></label>`:''}
+   </div>
+   <div id="followError" role="status" class="status tc-journal-status ${error?'err':''}"></div>
+  </div>
+  <nav id="reportPages" aria-label="Páginas del historial" hidden><div class="form-actions"><button type="button" class="light" id="reportPrevious">Anteriores</button><button type="button" class="light" id="reportNext">Siguientes</button></div></nav><div class="tc-report-history" id="reportResults"></div></div></section>`;
+ const results=$('reportResults'),exportButton=$('reportExport'),status=$('followError'),search=$('reportSearch');
  const pager=$('reportPages'),previous=$('reportPrevious'),next=$('reportNext');
  const owner=session?.user?.id,epoch=sessionEpoch,renderedGeneration=generation;
  const alive=()=>epoch===sessionEpoch&&owner===session?.user?.id&&$('reportResults')===results;
@@ -248,6 +275,7 @@ renderFollowup=function({pending=false}={}){
   const start=historyPage*PAGE_SIZE,visible=shown.slice(start,start+PAGE_SIZE);
   pager.hidden=last===0;previous.disabled=historyPage===0;next.disabled=historyPage>=last;
   exportButton.hidden=!shown.length;
+  if(exportButton.hidden)closeExport();
   status.textContent=error||(last?((start+1)+'–'+(start+visible.length)+' de '+shown.length+' partes'):(shown.length+' '+(shown.length===1?'parte':'partes')));
   if(rendered&&rendered.length===visible.length&&visible.every((row,i)=>row===rendered[i]))return;
   results.innerHTML=reportTable(visible,works,work,company);rendered=visible;
@@ -260,19 +288,18 @@ renderFollowup=function({pending=false}={}){
  }
  previous.onclick=()=>move(-1);
  next.onclick=()=>move(1);
- draw();
  $('reportWork').value=followWork;
  $('reportWork').onchange=e=>{const workId=e.target.value;if(workId===followWork)return;followWork=workId;return openFollowup({focusWork:true,keepFilters:true})};
  $('reportDateKind').value=filters.kind;
- exportButton.onclick=()=>{
-  if(!owner||pending||!current()||!session?.access_token||exportButton.hidden)return;
-  const url=URL.createObjectURL(new Blob([reportsCsv(shown,works,company)],{type:'text/csv;charset=utf-8'}));
-  const link=document.createElement('a');
-  link.href=url;link.download='TU-CONTROLAS-partes-'+planningToday()+'.csv';
-  document.body.append(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ const closeExport=()=>{const menu=$('reportExportMenu');if(menu)menu.hidden=true;exportButton.setAttribute?.('aria-expanded','false')};
+ $('reportFilter').onclick=()=>{
+  if(!alive())return;
+  filtersOpen=!filtersOpen;$('reportFilters').hidden=!filtersOpen;$('reportFilter').setAttribute('aria-expanded',String(filtersOpen));closeExport();
  };
-
+ root.tcBindJournalExport?.({button:exportButton,menu:$('reportExportMenu'),pdf:$('reportExportPdf'),xlsx:$('reportExportXlsx'),container:$('reportHistoryContent'),
+  canExport:()=>!!owner&&!pending&&current()&&!!session?.access_token&&!!shown.length&&!exportButton.hidden,
+  data:()=>({title:'Historial de partes',filename:'TU-CONTROLAS-partes-'+planningToday(),rows:reportExportRows(shown,works,company)})});
+ draw();
  if($('reportCompany')){
   $('reportCompany').value=filters.company;
   $('reportCompany').onchange=e=>{if(!alive())return;filters.company=e.target.value;companyLabel=companies.find(([id])=>id===filters.company)?.[1]||'';if(!pending&&current()){renderFollowup();$('reportCompany')?.focus()}};
