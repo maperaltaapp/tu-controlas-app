@@ -77,6 +77,37 @@ const openJournalFilters=async(page,prefix)=>{
     console.log('PASS desktop Gantt column resize: four drag handles, keyboard and reload');
    } finally {await resized.close()}
   }
+  // On-screen progress, not the print renderer: partial, complete, zero and unmeasured.
+  {
+   const progressPage=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES'});
+   try {
+    await progressPage.goto('http://127.0.0.1:'+port);
+    await progressPage.waitForFunction(()=>window.qaState&&nativeReady&&qaState().plans>0);
+    await progressPage.evaluate(()=>openPlanningWorks());await progressPage.locator('#gBoard .g-bar').first().waitFor();
+    const ids=await progressPage.evaluate(()=>{
+     const item=gRows().find(p=>!p.is_group&&!p.milestone&&!gRows().some(q=>q.parent_id===p.id));
+     const values=[40,100,0,null];
+     G2.draft=values.map((percent,i)=>({...item,id:'qa-progress-'+i,name:'Avance QA '+i,parent_id:null,depends_on:[],weight:25,activity_status:percent===100?'done':'pending',observations:percent==null?[]:[{date:planningToday(),percent}]}));
+     gRender();return G2.draft.map(p=>p.id);
+    });
+    const check=async()=>{
+     const got=await progressPage.evaluate(ids=>ids.map(id=>{
+      const bar=document.querySelector('[data-bar="'+id+'"]'),fill=bar?.querySelector('.g-actual-fill');
+      return {fill:fill?.style.width??null,paint:fill?getComputedStyle(fill).backgroundColor:null,bar:bar?getComputedStyle(bar).backgroundColor:null,text:bar?.textContent.trim()};
+     }),ids);
+     assert.deepEqual(got.map(x=>x.fill),['40%','100%',null,null]);
+     for(const x of got.slice(0,2)){assert.notEqual(x.paint,x.bar);assert.equal(x.text,'')}
+     assert.match(await progressPage.locator('.g-footer').innerText(),/Verde: avance real · Azul: pendiente/);
+    };
+    await check();await progressPage.setViewportSize({width:390,height:850});await check();
+    const referenceWithProgress=await progressPage.evaluate(()=>{
+     const id=window.tcGanttViewIdentity;window.tcGanttViewIdentity=()=> 'planned:qa';
+     try{return gTimeline(gRows(),new Map()).includes('g-actual-fill')}finally{window.tcGanttViewIdentity=id}
+    });
+    assert.equal(referenceWithProgress,false);
+    console.log('PASS on-screen Gantt actual progress: 40%, 100%, 0% and unmeasured; distinct paint, no bar text, and references untouched');
+   } finally {await progressPage.close()}
+  }
   await page.waitForTimeout(300);
   {
    const phone=await browser.newPage({viewport:{width:390,height:850},timezoneId:'Europe/Madrid'});
