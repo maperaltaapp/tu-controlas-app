@@ -295,19 +295,17 @@ function reconcileImport(rows,header,formulas,scope){
 }
 function importDialog(input,{live,allowNew,apply,readScope}){
  const library=root.TCEconomicImport;
- const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><button type="button" class="light" data-import-template>Descargar plantilla CSV</button><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
+ const dialog=dialogForm('<div class="tc-catalog"><div class="top"><h2>Importar Excel/PDF</h2><button id="closeTask" type="button" class="light">Volver</button></div><input type="file" accept=".xlsx,.csv,.tsv,.txt,.pdf" data-sheet-file><button type="button" class="light" data-import-template>Descargar plantilla Excel</button><p class="small">El archivo se procesa en el navegador. Revisa columnas, partidas, moneda, IVA y subtotales antes de aplicar. Los cambios se guardan con Guardar en la planilla.</p><div data-import-options></div><div data-import-preview></div><div data-import-formulas></div><p data-import-status role="status" class="status err"></p><button class="dark" data-import-apply type="button" disabled>Aplicar a la planilla</button></div>');
  const active=()=>live()&&dialog.isConnected&&dialog===document.getElementById('taskDialog');
  const find=s=>dialog.querySelector(s),status=find('[data-import-status]'),preview=find('[data-import-preview]'),options=find('[data-import-options]'),formulaNotice=find('[data-import-formulas]'),button=find('[data-import-apply]');
  let tables=[],source=null,formulaRows=[],mapping=null,header=0,candidates=[],ticket=0;
  find('#closeTask').onclick=()=>{if(active())closeTaskDialog()};
  find('[data-import-template]').onclick=()=>{
   if(!active())return;
-  const quote=value=>{const s=String(value);return '"'+(/^[\s\u200b\ufeff]*[=+@-]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"'};
-  const rows=[['ID partida','Partida','Oferta','Plan inicial','Plan actualizado'],...input.rows.map(r=>[r.id,r.name,'','',''])];
-  const csv='\ufeff'+rows.map(row=>row.map(quote).join(';')).join('\r\n')+'\r\n';
-  const a=document.createElement('a');a.download='Costes-directos.csv';
-  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
-  a.href=url;try{a.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1500)}
+  const rows=[['ID partida','Partida','Oferta','Plan inicial','Plan actualizado'],...input.rows.map(r=>[r.id,r.name,null,null,null])];
+  try{
+   root.TCJournalHistoryExport.download({format:'xlsx',title:'Costes directos',filename:'Costes-directos',rows});
+  }catch(error){if(active())status.textContent=error.message||'No se pudo descargar la plantilla Excel.'}
  };
  find('[data-sheet-file]').onchange=async event=>{
   const request=++ticket,file=event.target.files?.[0];tables=[];source=null;preview.innerHTML='';formulaNotice.innerHTML='';options.innerHTML='';button.disabled=true;if(!file)return;
