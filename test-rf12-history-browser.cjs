@@ -15,11 +15,35 @@ async function toolbar(page, search) {
  assert(Math.max(...centers)-Math.min(...centers)<10,'Los tres controles comparten una fila');
  const width=page.viewportSize().width;
  assert(locations.every(x=>x.x>=0&&x.x+x.width<=width+1),'La barra cabe en el ancho disponible');
+ const decoration=()=>filter.evaluate(el=>({
+  fill:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,
+  chevron:getComputedStyle(el,'::after').transform,outline:getComputedStyle(el).outlineStyle,
+  radius:getComputedStyle(el).borderRadius,font:getComputedStyle(el).fontSize
+ }));
+ const geometry=await search.evaluate(input=>{
+  const bounds=input.getBoundingClientRect(),icon=input.parentElement.querySelector('svg').getBoundingClientRect();
+  return {centerDelta:Math.abs((bounds.top+bounds.height/2)-(icon.top+icon.height/2)),
+   startsBeforeText:icon.left>=bounds.left&&icon.right<=bounds.left+parseFloat(getComputedStyle(input).paddingInlineStart),
+   radius:getComputedStyle(input).borderRadius,font:getComputedStyle(input).fontSize,
+   controls:[...input.closest('.tc-journal-toolbar').querySelectorAll('button[aria-controls]')].map(button=>({
+    height:button.getBoundingClientRect().height,radius:getComputedStyle(button).borderRadius,font:getComputedStyle(button).fontSize
+   })),height:bounds.height};
+ });
+ assert(geometry.centerDelta<1&&geometry.startsBeforeText,'Lupa centrada y antes del texto');
+ assert(geometry.controls.every(x=>x.height===geometry.height&&x.radius===geometry.radius&&x.font===geometry.font),'Formato común en los tres controles: '+JSON.stringify(geometry));
  assert.notEqual(await filter.getAttribute('aria-expanded'),'true');
- await filter.click();
+ const closed=await decoration();
+ await search.focus();await page.keyboard.press('Tab');
+ assert(await filter.evaluate(el=>el===document.activeElement));
+ assert.equal((await decoration()).outline,'solid');
+ await page.keyboard.press('Enter');
  assert.equal(await filter.getAttribute('aria-expanded'),'true');
- await filter.click();
+ const opened=await decoration();
+ assert.equal(opened.fill,'rgb(24, 54, 82)');assert.equal(opened.ink,'rgb(255, 255, 255)');
+ assert.notEqual(opened.chevron,'none');assert.notEqual(opened.chevron,closed.chevron);
+ await page.keyboard.press('Space');
  assert.notEqual(await filter.getAttribute('aria-expanded'),'true');
+ assert.equal((await decoration()).chevron,closed.chevron);
  return exportBtn;
 }
 async function download(page,btn,option,ext,magic,{include,exclude,rows}) {

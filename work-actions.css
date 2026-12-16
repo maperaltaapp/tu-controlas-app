@@ -64,10 +64,17 @@
 #app .tc-journal-history .tc-journal-nav{margin-bottom:6px;gap:6px}
 #app .tc-journal-history .tc-journal-nav button{min-height:34px;padding:5px 8px;font-size:13px}
 #app .tc-journal-history .tc-tool-sticky{padding-block:3px}
-#app .tc-journal-toolbar{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px;align-items:center}
-#app .tc-journal-toolbar .tc-search{min-width:0;margin:0}
-#app .tc-journal-toolbar .tc-search input{width:100%;min-width:0;min-height:36px;margin:0}
-#app .tc-journal-toolbar>button,#app .tc-journal-toolbar .tc-journal-export>button{min-height:36px;padding:4px 8px;font-size:12px;white-space:nowrap;margin:0}
+#app .tc-journal-history .tc-journal-toolbar{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px;align-items:center}
+#app .tc-journal-history .tc-journal-toolbar .tc-search{position:relative;display:flex;align-items:center;min-width:0;margin:0}
+#app .tc-journal-history .tc-journal-toolbar .tc-search>svg{inset-inline-start:10px;inset-inline-end:auto;top:50%;width:17px;height:17px;transform:translateY(-50%)}
+#app .tc-journal-history .tc-journal-toolbar .tc-search input,#app .tc-journal-history .tc-journal-toolbar>button,#app .tc-journal-history .tc-journal-toolbar .tc-journal-export>button{box-sizing:border-box;height:36px;min-height:36px;margin:0;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;line-height:1.2}
+#app .tc-journal-history .tc-journal-toolbar .tc-search input{width:100%;min-width:0;padding:4px 8px;padding-inline-start:34px;background:#fff}
+#app .tc-journal-history .tc-journal-toolbar>button,#app .tc-journal-history .tc-journal-toolbar .tc-journal-export>button{padding:4px 8px;white-space:nowrap}
+#app .tc-journal-history .tc-journal-toolbar>button[aria-controls]{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#fff;color:#203450}
+#app .tc-journal-history .tc-journal-toolbar>button[aria-controls]::after{content:"";box-sizing:border-box;width:7px;height:7px;margin-top:-3px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+#app .tc-journal-history .tc-journal-toolbar>button[aria-expanded="true"]{border-color:#183652;background:#183652;color:#fff}
+#app .tc-journal-history .tc-journal-toolbar>button[aria-expanded="true"]::after{margin-top:3px;transform:rotate(225deg)}
+#app .tc-journal-history .tc-journal-toolbar :is(input,button):focus-visible{outline:2px solid #3273b3;outline-offset:1px}
 #app .tc-journal-export{position:relative}
 #app .tc-journal-export-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:2;min-width:118px;padding:4px;border:1px solid #dfe5ec;border-radius:10px;background:#fff;box-shadow:0 3px 12px #18365226}
 #app .tc-journal-export-menu button{display:block;width:100%;min-height:36px;text-align:left;white-space:nowrap;font-size:13px;margin:0}
