@@ -205,7 +205,7 @@ function detect(rows,kind='budget',names=[]){
 }
 // Preserve empty cells by using the PDF's visible heading positions, not the
 // ordinal position of each extracted token. Reject uncertain layouts.
-function pdfColumnTable(pages){
+function pdfColumnTable(pages,columns={}){
  const invalid=()=>Error('No se pudieron distinguir con seguridad las columnas del PDF. Usa Excel o CSV, o introduce los importes en la planilla.');
  const cells=items=>{
   const out=[];
@@ -216,8 +216,8 @@ function pdfColumnTable(pages){
   }
   return out;
  };
- const nameColumn=c=>/^(partida|descripcion|actividad|concepto)( |$)/.test(key(c.str));
- const costColumn=c=>/^(oferta|contractual|plan inicial|planificacion inicial|coste planificado|planificado|plan actualizado|actualizado|prevision|previsto actualizado)( |$)/.test(key(c.str));
+ const nameColumn=c=>columns.name?columns.name(c.str):/^(partida|descripcion|actividad|concepto)( |$)/.test(key(c.str));
+ const costColumn=c=>columns.amount?columns.amount(c.str):/^(oferta|contractual|plan inicial|planificacion inicial|coste planificado|planificado|plan actualizado|actualizado|prevision|previsto actualizado)( |$)/.test(key(c.str));
  let headings=null,labels=[],nameIndex=-1;
  const records=[];
  const place=(cell,edges)=>{

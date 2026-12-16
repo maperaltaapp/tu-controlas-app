@@ -71,6 +71,12 @@ function selectOne(tables,assignment,validate){
 }
 async function inspect(file,assignment,validate,allowPdf=false){
  if(!file||!readers?.readTables||typeof validate!=='function')throw Error('No se puede leer el archivo de contrato.');
+ if(file.name?.toLowerCase().endsWith('.pdf')){
+  const pages=await readers.readPdfPages(file,allowPdf);
+  if(!pages.some(page=>page.length))throw Error('El PDF no contiene texto seleccionable. Los escaneados no se pueden leer; usa Excel o un PDF con texto.');
+  const rows=readers.pdfColumnTable(pages,{name:value=>labels(value)==='company',amount:value=>labels(value)==='price'});
+  return selectOne([{label:file.name,rows}],assignment,validate);
+ }
  return selectOne(await readers.readTables(file,allowPdf),assignment,validate);
 }
 const batchAliases={
