@@ -406,6 +406,7 @@ renderChecklist=function(){
  $('content').innerHTML=`<section class="panel control-panel tc-sheet"><div class="tc-tool-sticky">${supplier?supplierTabs('checklist'):''}${header()}</div>
  ${matches.length?`<div class="tc-sheet-tools">${matches.map(other=>`<button class="light" data-found-work="${other.id}">${E(other.name)}</button>`).join('')}</div>`:''}
  <div class="tc-sheet-tools"><button class="dark" id="sheetAddRow">${retryRow?'Comprobar fila':'+ Fila'}</button><button class="light" onclick="tcSheetAddColumn()">+ Columna</button>${supplier?'':`<button class="light" onclick="tcSheetAddType()">+ Plantilla</button><button type="button" class="light" onclick="tcSheetEditType()">Editar plantilla</button>${Object.keys(layout(w).archived_checklist_types||{}).length?'<button class="light" onclick="tcSheetRestoreTypes()">Recuperar plantillas</button>':''}` }${recover?'<button class="light" onclick="tcSheetRestoreColumns()">Recuperar columnas</button>':''}</div>
+ <details id="sheetExport"><summary>Exportar planilla</summary><button type="button" class="light" data-format="pdf">PDF</button><button type="button" class="light" data-format="xlsx">Excel (.xlsx)</button></details>
  <p class="tc-sheet-save-status" id="sheetSaveStatus" role="status" aria-live="polite"></p>${sheetMatrix(rows,cfg,providers)}
 </section>`;
 
@@ -413,6 +414,23 @@ renderChecklist=function(){
  $('sheetWork').onchange=e=>{query='';openChecklist(null,e.target.value,supplier)};
  $('sheetSearch').oninput=e=>{const pos=e.target.selectionStart;query=e.target.value;renderChecklist();$('sheetSearch').focus();$('sheetSearch').setSelectionRange(pos,pos)};
  document.querySelectorAll('[data-found-work]').forEach(b=>b.onclick=()=>{query='';openChecklist(null,b.dataset.foundWork,supplier)});document.querySelectorAll('[data-column-menu]').forEach(b=>b.onclick=()=>tcSheetColumn(b.dataset.columnMenu));document.querySelectorAll('[data-sheet-delete]').forEach(b=>b.onclick=()=>removeRow(b.dataset.sheetDelete));$('sheetAddRow').onclick=()=>providers?editWorkContractor():addRow();bindTable(cfg,left,top);
+ const exportScope=ctx(),exportMenu=$('sheetExport'),table=document.querySelector('.tc-sheet-table');
+ for(const control of exportMenu.querySelectorAll('summary,button'))control.addEventListener('mousedown',event=>event.preventDefault());
+ for(const button of exportMenu.querySelectorAll('button[data-format]'))button.onclick=()=>{
+  if(!live(exportScope)||!table.isConnected||!['checklist','supplierChecklist'].includes(mode))return;
+  try{
+   const header=Array.from(table.tHead.rows[0].cells).slice(0,-1).map(cell=>cell.querySelector('[data-column-menu]').textContent);
+   const rows=Array.from(table.tBodies[0].rows,row=>Array.from(row.cells).slice(0,-1).map(cell=>{
+    const input=cell.querySelector('input[data-sheet-field]');
+    if(input?.type==='checkbox')return cell.querySelector('label span')?.textContent||'';
+    if(input)return input.type==='date'?input.value.split('-').reverse().join('/'):input.value;
+    return Array.from(cell.querySelector('button').childNodes,node=>node.textContent.trim()).filter(Boolean).join(' · ');
+   }));
+   const title=sections()[checkSection]+' · '+w.name;
+   root.TCJournalHistoryExport.download({format:button.dataset.format,title,filename:'Planilla - '+title,rows:[header,...rows]});
+   exportMenu.open=false;
+  }catch(error){statusMessage(error.message||'No se pudo exportar la planilla.',true);}
+ };
  const pendingCopy=pendingTemplateCopies.get(templateCopyKey(ctx())),pending=!providers&&pendingChecklistEdits.get(checklistRowKey(ctx()));if(pendingCopy)showTemplateCopy(ctx(),pendingCopy);else if(pending)showPendingChecklistEdit(ctx(),pending);
 };
 function sheetRevisionConflict(){const error=Error('La fila cambió en otro dispositivo. Actualiza antes de guardar.');error.code='TC_CHECKLIST_REVISION';return error}
