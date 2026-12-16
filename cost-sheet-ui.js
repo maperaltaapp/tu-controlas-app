@@ -2,6 +2,20 @@
 (function(root){'use strict';
 const model=root.TCCostSheet,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),labels={offer:'Oferta',initial:'Plan inicial',updated:'Plan actualizado'};
 const euro=n=>n===null||n===undefined?'':new Intl.NumberFormat('es-ES',{maximumFractionDigits:2}).format(n)+' €';
+function commercialRows(input,cut,totals){
+ const stamp=cut.split('-').reverse().join('/');
+ return [['Fecha de corte',stamp,null,null],['Partida',...model.columns.map(k=>labels[k]+' (€)')],
+  ...input.rows.map(row=>[row.name,...model.columns.map(k=>model.number(row[k]))]),
+  ['Total',...model.columns.map(k=>totals[k]??null)]];
+}
+function matchesSavedSheet(input,saved,cut){
+ const previous=saved?.worksheet_meta?.input;
+ if(!previous||saved.as_of!==cut||input.rows.length!==previous.rows.length)return false;
+ return input.rows.every((row,i)=>{
+  const prior=previous.rows[i];
+  return row.id===prior.id&&row.name===prior.name&&model.columns.every(k=>model.number(row[k])===model.number(prior[k]));
+ });
+}
 const rpc=async(name,payload)=>eliteRequest('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(payload)});
 async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},onDirty=()=>{}}){
  const token=crypto.randomUUID();host.dataset.sheetToken=token;
@@ -16,7 +30,7 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
   if(plans.length>1||[...plans,...entries,...records,...assignments].some(r=>r.user_id!==owner||r.work_id!==workId))throw Error('No se pudieron verificar los datos de esta obra.');
   const after=await rpc('tc_cost_sheet_context',{target_work:workId});if(!live())return;
   if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Los datos cambiaron durante la carga. Vuelve a cargar.');
-  const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),pending:null,busy:false,contractCut:null,contractUndo:new Map()};
+  const plan=plans[0]||{phases:[]},prepared=model.seed({plan,entries,records,date}),state={input:prepared.input,date:prepared.date,context:after,operation:crypto.randomUUID(),pending:null,busy:false,exportDirty:false,contractCut:null,contractUndo:new Map()};
   const initialSeedDate=prepared.initialAvailableFrom;
   const initialSeed=initialSeedDate?new Map(prepared.input.rows.map(row=>[row.id,row.initial])):new Map();
   const seededIndirects=prepared.input.includes_indirect.initial;
@@ -44,9 +58,30 @@ async function mount(host,{workId,owner,date,guard,onSaved=()=>{},onBusy=()=>{},
   render();
   function render(){
    if(!live())return;
-   host.innerHTML=`<form class="ec-cost-sheet" novalidate><fieldset class="ec-sheet-fields"><legend class="sr-only">Planilla de costes directos</legend><div class="ec-sheet-top"><label>Fecha de corte<input data-sheet-date type="date" min="1900-01-01" max="${esc(date)}" value="${esc(state.date)}" required></label><div><span class="ec-sheet-label">Precio de venta</span><strong data-sheet-sale></strong></div></div><div class="ec-sheet-tools"><button type="button" class="light" data-sheet-import>Importar Excel/PDF</button>${assignments.some(a=>needsReportCheck(a)||a.economic_terms?.some(t=>t.activity_allocations?.length))?'<button type="button" class="light" data-sheet-contracts>Revisar contratos</button>':''}${model.leaves(plan.phases).length?'':'<button type="button" class="light" data-sheet-add>+ Partida</button>'}</div><div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Partida</span></th>${model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')}</tr></thead><tbody>${state.input.rows.map((r,i)=>`<tr><th scope="row">${r.activity_id?esc(r.name):`<input data-sheet-name="${i}" aria-label="Nombre de partida ${i+1}" maxlength="500" value="${esc(r.name)}">${state.input.rows.length>1?`<button type="button" class="ec-sheet-remove" data-sheet-remove="${i}">Quitar</button>`:''}`}</th>${model.columns.map(k=>`<td><input data-sheet-row="${i}" data-sheet-column="${k}" type="text" inputmode="decimal" aria-label="${labels[k]} · ${esc(r.name)}" value="${r[k]===null?'':esc(r[k])}" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr><th>Total</th>${model.columns.map(k=>'<td data-sheet-total="'+k+'"></td>').join('')}</tr></tfoot></table></div><div class="ec-sheet-actual"><label>Coste real acumulado<select data-sheet-mode><option value="records"${state.input.actual_mode==='records'?' selected':''}>De los registros al corte</option><option value="manual"${state.input.actual_mode==='manual'?' selected':''}>Acumulado manual al corte</option></select></label><label>Real acumulado (€)<input data-sheet-actual type="text" inputmode="decimal" autocomplete="off"></label><div><span class="ec-sheet-label">Pendiente estimado</span><strong data-sheet-remaining></strong></div></div>${prepared.warnings.length?'<p class="small">'+prepared.warnings.map(esc).join(' ')+'</p>':''}<p class="ec-sheet-cutoff-warning" data-sheet-cutoff-warning role="status" hidden></p><p class="status err" data-sheet-status role="status" aria-live="polite"></p><button class="dark" data-sheet-save type="submit">Guardar</button></fieldset></form><details class="ec-sheet-history"><summary>Historial de costes</summary>${historyHTML(records)}</details>`;
+   host.innerHTML=`<form class="ec-cost-sheet" novalidate><fieldset class="ec-sheet-fields"><legend class="sr-only">Planilla de costes directos</legend><div class="ec-sheet-top"><label>Fecha de corte<input data-sheet-date type="date" min="1900-01-01" max="${esc(date)}" value="${esc(state.date)}" required></label><div><span class="ec-sheet-label">Precio de venta</span><strong data-sheet-sale></strong></div></div><div class="ec-sheet-tools"><button type="button" class="light" data-sheet-import>Importar Excel/PDF</button><button type="button" class="light" data-sheet-export aria-expanded="false" aria-controls="ecSheetExportOptions">Exportar</button><span id="ecSheetExportOptions" hidden><button type="button" class="light" data-sheet-export-format="pdf">PDF</button> <button type="button" class="light" data-sheet-export-format="xlsx">Excel (.xlsx)</button></span>${assignments.some(a=>needsReportCheck(a)||a.economic_terms?.some(t=>t.activity_allocations?.length))?'<button type="button" class="light" data-sheet-contracts>Revisar contratos</button>':''}${model.leaves(plan.phases).length?'':'<button type="button" class="light" data-sheet-add>+ Partida</button>'}</div><div class="ec-sheet-scroll"><table class="ec-sheet-table"><thead><tr><th><span class="ec-sheet-heading">Partida</span></th>${model.columns.map(k=>'<th><span class="ec-sheet-heading">'+labels[k]+'</span></th>').join('')}</tr></thead><tbody>${state.input.rows.map((r,i)=>`<tr><th scope="row">${r.activity_id?esc(r.name):`<input data-sheet-name="${i}" aria-label="Nombre de partida ${i+1}" maxlength="500" value="${esc(r.name)}">${state.input.rows.length>1?`<button type="button" class="ec-sheet-remove" data-sheet-remove="${i}">Quitar</button>`:''}`}</th>${model.columns.map(k=>`<td><input data-sheet-row="${i}" data-sheet-column="${k}" type="text" inputmode="decimal" aria-label="${labels[k]} · ${esc(r.name)}" value="${r[k]===null?'':esc(r[k])}" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr><th>Total</th>${model.columns.map(k=>'<td data-sheet-total="'+k+'"></td>').join('')}</tr></tfoot></table></div><div class="ec-sheet-actual"><label>Coste real acumulado<select data-sheet-mode><option value="records"${state.input.actual_mode==='records'?' selected':''}>De los registros al corte</option><option value="manual"${state.input.actual_mode==='manual'?' selected':''}>Acumulado manual al corte</option></select></label><label>Real acumulado (€)<input data-sheet-actual type="text" inputmode="decimal" autocomplete="off"></label><div><span class="ec-sheet-label">Pendiente estimado</span><strong data-sheet-remaining></strong></div></div>${prepared.warnings.length?'<p class="small">'+prepared.warnings.map(esc).join(' ')+'</p>':''}<p class="ec-sheet-cutoff-warning" data-sheet-cutoff-warning role="status" hidden></p><p class="status err" data-sheet-status role="status" aria-live="polite"></p><button class="dark" data-sheet-save type="submit">Guardar</button></fieldset></form><details class="ec-sheet-history"><summary>Historial de costes</summary>${historyHTML(records)}</details>`;
    const form=host.querySelector('form'),find=s=>form.querySelector(s);
-   const dirty=()=>{state.operation=crypto.randomUUID();onDirty()};
+   const exportButton=find('[data-sheet-export]'),exportMenu=find('#ecSheetExportOptions');
+   const closeExport=()=>{exportMenu.hidden=true;exportButton.setAttribute('aria-expanded','false')};
+   const dirty=()=>{state.exportDirty=true;closeExport();state.operation=crypto.randomUUID();onDirty()};
+   const exportable=()=>live()&&form.isConnected&&!state.busy&&!state.pending&&!state.exportDirty&&matchesSavedSheet(state.input,prepared.saved,state.date);
+   exportButton.onclick=()=>{
+    if(!live()||!form.isConnected||state.busy)return;
+    const status=find('[data-sheet-status]');
+    if(!exportable()){closeExport();status.textContent='Guarda la planilla visible antes de exportarla.';return}
+    const show=exportMenu.hidden;
+    exportMenu.hidden=!show;exportButton.setAttribute('aria-expanded',String(show));status.textContent='';
+   };
+   exportMenu.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeExport();exportButton.focus()}};
+   for(const button of exportMenu.querySelectorAll('button'))button.onclick=()=>{
+    closeExport();if(!exportable())return;
+    const status=find('[data-sheet-status]');
+    try{
+     const values=model.calculation(state.input,entries,state.date);
+     root.TCJournalHistoryExport.download({format:button.dataset.sheetExportFormat,title:'Costes directos · '+state.date.split('-').reverse().join('/'),filename:'Costes-directos-'+state.date,rows:commercialRows(state.input,state.date,values.totals)});
+     status.textContent='';
+    }catch(error){status.textContent=error.message||'No se pudo exportar la planilla.';}
+    exportButton.focus();
+   };
    form.querySelectorAll('[data-sheet-row]').forEach(input=>input.oninput=()=>{
     dirty();
     const row=state.input.rows[+input.dataset.sheetRow],column=input.dataset.sheetColumn;

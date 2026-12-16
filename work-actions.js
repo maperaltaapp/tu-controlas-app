@@ -254,6 +254,31 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   <p id="incPlanningStatus" class="small" role="status"></p><div id="incError" role="status" class="status err"></div><button id="incSave" class="dark">Guardar incidencia</button></form>`);
  const form=$('incForm'),active=()=>current()&&$('incForm')===form;
  const linkButton=$('incLinkCompany'),companyField=$('incCompany'),workField=$('incFormWork'),save=$('incSave'),error=$('incError');
+ let incidentEdited=false,incidentSaving=false,outsidePress=false;
+ form.addEventListener('input',()=>{incidentEdited=true});
+ form.addEventListener('change',()=>{incidentEdited=true});
+ const leaveIncident=()=>{
+  if(!active()||incidentSaving)return;
+  if(incidentEdited&&!confirm('¿Descartar los cambios de la incidencia?'))return;
+  closeTaskDialog();
+ };
+ incidentDialog.querySelector('#closeTask').onclick=leaveIncident;
+ incidentDialog.addEventListener('cancel',event=>{
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  leaveIncident();
+ },true);
+ const outsideIncident=event=>{
+  const bounds=incidentDialog.getBoundingClientRect();
+  return event.target===incidentDialog&&(event.clientX<bounds.left||event.clientX>bounds.right||
+    event.clientY<bounds.top||event.clientY>bounds.bottom);
+ };
+ incidentDialog.addEventListener('pointerdown',event=>{outsidePress=outsideIncident(event)});
+ incidentDialog.addEventListener('click',event=>{
+  const outside=outsidePress&&outsideIncident(event);
+  outsidePress=false;
+  if(outside)leaveIncident();
+ });
  const canLink=()=>!reportsLoading&&!planningLoading&&!planContext.unavailable&&!save.disabled&&
   works.some(w=>w.id===workField.value&&w.user_id===owner&&!w.archived_at)&&
   companies.some(c=>c.id===companyField.value&&c.user_id===owner&&!c.archived_at)&&
@@ -392,7 +417,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
   if(data.report_id&&!reports.some(r=>r.id===data.report_id&&r.work_id===data.work_id)){
    error.textContent='El parte vinculado no pertenece a esta obra. Actualiza la selección.';return;
   }
-  save.disabled=true;refreshLink();
+  incidentSaving=true;save.disabled=true;refreshLink();
   try{
    let confirmed=null;
    if(pendingIncident){
@@ -424,6 +449,7 @@ root.tcEditIncident=async function(id=null,workId=null,companyId=null,activityId
    incidentState='all';
    await openIncidents(returnCompany?null:data.work_id,returnCompany);
   }catch(failure){if(active()){error.textContent=failure.message;save.disabled=false;refreshLink()}}
+  finally{incidentSaving=false}
  };
 };
 async function loadCompanyIncidents(companies){

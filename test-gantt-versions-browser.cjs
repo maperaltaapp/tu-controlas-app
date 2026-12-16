@@ -175,6 +175,25 @@ const openJournalFilters=async(page,prefix)=>{
     console.log('PASS Excel Gantt with actual displayed workday durations',viewportWidth,rows.length-1);
    }finally{await gExcel.close()}
   }
+  {
+   for(const width of [320,390,1366]){
+    const p=await browser.newPage({viewport:{width,height:900}});let ask=0,discard=false;
+    p.on('dialog',async d=>{assert.equal(d.message(),'¿Descartar los cambios de la incidencia?');ask++;await (discard?d.accept():d.dismiss())});
+    try{
+     await p.goto('http://127.0.0.1:'+port);await p.waitForFunction(()=>window.qaState&&nativeReady);
+     const open=async()=>{await p.evaluate(()=>tcEditIncident());await p.locator('#incForm').waitFor()};
+     const outside=async()=>{const r=await p.locator('#taskDialog').boundingBox();assert(r.x>0||r.y>0);await p.mouse.click(0,0)};
+     await open();await outside();await p.locator('#incForm').waitFor({state:'detached'});assert.equal(ask,0);
+     await open();await p.locator('#incDescription').fill('Borrador ficticio de incidencia');
+     await p.locator('#incForm #closeTask').click();assert.equal(ask,1);
+     assert.equal(await p.locator('#incDescription').inputValue(),'Borrador ficticio de incidencia');
+     await p.keyboard.press('Escape');assert.equal(ask,2);assert(await p.locator('#incForm').isVisible());
+     await outside();assert.equal(ask,3);assert(await p.locator('#incForm').isVisible());
+     discard=true;await p.keyboard.press('Escape');await p.locator('#incForm').waitFor({state:'detached'});assert.equal(ask,4);
+     console.log('PASS Incidencia protect draft via X/Escape/outside',width);
+    }finally{await p.close()}
+   }
+  }
   await page.waitForTimeout(300);
   {
    const phone=await browser.newPage({viewport:{width:390,height:850},timezoneId:'Europe/Madrid'});
@@ -4874,7 +4893,9 @@ const openJournalFilters=async(page,prefix)=>{
    await incidentPage.selectOption('#incFormWork',fixture.withoutPlan);
    await link.waitFor();
    assert(await incidentPage.locator('#incActivityField').isHidden(),'An unplanned work can still be linked');
+   incidentPage.once('dialog',async dialog=>{assert.equal(dialog.message(),'¿Descartar los cambios de la incidencia?');await dialog.accept()});
    await incidentPage.locator('#closeTask').click();
+   await incidentPage.locator('#incForm').waitFor({state:'detached'});
    const row=incidentPage.locator('[data-incident="'+fixture.id+'"]');
    const exactReads=url=>url.pathname.endsWith('/rest/v1/elite_incidents')&&url.searchParams.get('id')==='eq.'+fixture.id;
    let exactIncidentReads=0;
