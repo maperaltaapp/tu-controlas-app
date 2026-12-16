@@ -55,6 +55,28 @@ const openJournalFilters=async(page,prefix)=>{
    addEventListener('resize',check);
   });
   await page.goto('http://127.0.0.1:'+port);await page.waitForFunction(()=>window.qaState&&qaState().plans>0);await page.evaluate(()=>{const open=TCCompanyTerms.open;TCCompanyTerms.open=(row,options)=>open(row,{...options,readOnly:false});});await page.evaluate(()=>openPlanningWorks());await page.waitForFunction(()=>document.querySelector('#gvKind')&&document.querySelector('#gBoard'));
+  // Desktop resize updates the rendered grid, persists after redraw/reload,
+  // and can also be performed using the separator's keyboard controls.
+  {
+   const resized=await browser.newPage({viewport:{width:1366,height:900},locale:'es-ES'});
+   try {
+    const open=async()=>{await resized.goto('http://127.0.0.1:'+port);await resized.waitForFunction(()=>window.qaState&&nativeReady&&qaState().plans>0);await resized.evaluate(()=>openPlanningWorks());await resized.locator('#gBoard .g-table-head').waitFor()};
+    const handle=i=>resized.locator('.g-table-head .g-column-resize[data-column="'+i+'"]');
+    const widths=()=>resized.locator('#gBoard .g-table-head > span').evaluateAll(nodes=>nodes.map(el=>Math.round(el.getBoundingClientRect().width)));
+    await open();
+    const expected=await widths();assert.equal(expected.length,4);
+    for(let i=0;i<4;i++){
+     const {x,y,width,height}=await handle(i).boundingBox();const px=x+Math.min(width/2,2),py=y+height/2;
+     await resized.mouse.move(px,py);await resized.mouse.down();await resized.mouse.move(px+24,py,{steps:4});
+     expected[i]+=24;assert.deepEqual(await widths(),expected,'Actual column width must change while dragging column '+i);
+     await resized.mouse.up();assert.deepEqual(await widths(),expected,'Widths must survive mouseup and redraw');
+    }
+    await handle(0).focus();await resized.keyboard.press('ArrowLeft');expected[0]-=8;
+    assert.deepEqual(await widths(),expected,'Keyboard resize must update just the chosen column');
+    await open();assert.deepEqual(await widths(),expected,'Desktop widths must survive reloading');
+    console.log('PASS desktop Gantt column resize: four drag handles, keyboard and reload');
+   } finally {await resized.close()}
+  }
   await page.waitForTimeout(300);
   {
    const phone=await browser.newPage({viewport:{width:390,height:850},timezoneId:'Europe/Madrid'});

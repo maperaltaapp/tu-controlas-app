@@ -12,6 +12,7 @@
 .g-clean .g-table{display:grid;grid-template-columns:var(--g-columns);position:sticky;left:0;width:var(--table-width);background:#fff;z-index:10;min-width:0;align-items:center;border-right:1px solid #d8e1e9}
 .g-clean .g-table-head>span{position:relative;display:flex;align-items:center;justify-content:flex-start;font-size:10px;padding:0 6px;height:38px;min-width:0}
 .g-column-resize{position:absolute;right:-3px;top:0;height:100%;width:8px;cursor:col-resize;z-index:22;touch-action:none}.g-column-resize:hover,.g-column-resize:focus{background:#2b78ba55}
+@media(min-width:701px){.g-clean .g-column-resize{right:0;width:10px}.g-clean .g-column-resize::after{content:"";position:absolute;right:2px;top:10px;bottom:10px;border-right:1px solid #879cb0}}
 .g-clean .g-grid-row{min-height:51px;height:auto}.g-clean .g-grid-row.has-contractor{min-height:76px}.g-clean .g-track{height:100%;min-height:51px}.g-clean .g-grid-row.has-contractor .g-track{min-height:76px}
 .g-clean .g-table>input{display:block;min-width:0;width:100%;padding:5px 3px;font-size:11px;margin:0;border:1px solid transparent;background:transparent;border-radius:3px;height:34px}
 .g-clean .g-table>input:disabled{pointer-events:none;opacity:1;color:#52697d}.g-clean .is-delete-selected .g-table>input:not(:disabled){background:white;border-color:#d6dfe6}
