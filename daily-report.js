@@ -63,6 +63,20 @@ function confirmDraftExit(dialog,leave){
  dialog.addEventListener('cancel',event=>{
   event.preventDefault();event.stopImmediatePropagation();leave();
  },true);
+ // A backdrop tap must start and end outside the dialog; dragging from a
+ // form control or selecting text must not trigger the discard prompt.
+ const isOutside=event=>{
+  if(event.target!==dialog)return false;
+  const r=dialog.getBoundingClientRect();
+  return event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom;
+ };
+ let outsideStart=false;
+ dialog.addEventListener('pointerdown',event=>{outsideStart=event.isPrimary&&event.button===0&&isOutside(event)});
+ dialog.addEventListener('pointercancel',()=>{outsideStart=false});
+ dialog.addEventListener('click',event=>{
+  const dismiss=outsideStart&&isOutside(event);outsideStart=false;
+  if(dismiss)leave();
+ });
 }
 const oldSection=selectSection;selectSection=function(...args){navigation++;return oldSection(...args)};
 const oldEnd=sessionViewEnded;sessionViewEnded=function(...args){request++;draft=plan=original=followDraft=pendingSave=priorReport=null;partBookings=undefined;batchUnavailable=priorUnavailable=false;busy=followBusy=false;return oldEnd(...args)};
