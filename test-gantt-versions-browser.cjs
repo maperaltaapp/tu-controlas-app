@@ -274,8 +274,12 @@ const openJournalFilters=async(page,prefix)=>{
   await page.locator('.gv-reference-menu summary').click();
   await page.locator('[data-gv-toggle="contractual"]').click();
   await plannedToggle.click();
-  await page.locator('.gv-reference-menu summary').click();
-  assert.equal(await page.evaluate(()=>tcGanttPrintContext().references.length),2,'Closing the disclosure preserves explicit choices');
+  const closedDuringRedraw=await page.evaluate(()=>{
+   document.querySelector('.gv-reference-menu summary').click();
+   gRender();
+   return {open:document.querySelector('.gv-reference-menu').open,references:tcGanttPrintContext().references.length};
+  });
+  assert.deepEqual(closedDuringRedraw,{open:false,references:2},'Closing the disclosure during a redraw preserves explicit choices and keeps it closed');
   await page.waitForFunction(()=>{const el=document.querySelector('.g-grid-row .g-name b');return !!el?.isConnected&&getComputedStyle(el).userSelect==='none'});
   await page.setViewportSize({width:390,height:900});
   if(await page.locator('#gvMoreTools[open]').count())await page.locator('#gvMoreTools > summary').click();

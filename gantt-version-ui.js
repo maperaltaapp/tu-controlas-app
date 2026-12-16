@@ -171,8 +171,16 @@ const baseRender=gRender;gRender=function(){const s=context();baseRender();const
   s.menuOpen=true;
  };
  if(menu){
+ const summary=menu.querySelector('summary');
  const closeComparison=()=>{s.menuOpen=false;gRender();document.querySelector('.gv-reference-menu summary')?.focus({preventScroll:true})};
- menu.ontoggle=()=>{if(!menu.isConnected)return;if(menu.open){captureComparison();menu.querySelector('summary').textContent='Comparación abierta'}else if(s.menuOpen)closeComparison()};
+ // Update the state before an asynchronous refresh replaces this disclosure.
+ // The native toggle event can arrive after the previous menu is disconnected.
+ summary.onclick=event=>{
+  event.preventDefault();
+  if(menu.open){closeComparison();return;}
+  s.menuOpen=true;menu.open=true;summary.textContent='Comparación abierta';
+ };
+ menu.ontoggle=()=>{if(!menu.isConnected)return;if(menu.open){captureComparison();summary.textContent='Comparación abierta'}else if(s.menuOpen)closeComparison()};
  $('gvCloseCompare').onclick=()=>{s.contractual=s.planned=false;remember();closeComparison()};
 }$('gvKind').onchange=e=>setView(e.target.value);if($('gvVersion'))$('gvVersion').onchange=e=>setView(s.kind,e.target.value);if($('gvNew'))$('gvNew').onclick=()=>revisionForm();if($('gvApprove'))$('gvApprove').onclick=()=>revisionForm(true);
  controls.querySelectorAll('[data-gv-toggle]').forEach(el=>el.onclick=()=>{captureComparison();const kind=el.dataset.gvToggle;s[kind]=!s[kind];remember();gRender();document.querySelector(`[data-gv-toggle="${kind}"]`)?.focus({preventScroll:true})});controls.querySelectorAll('[data-gv-reference]').forEach(el=>el.onchange=()=>{captureComparison();s[el.dataset.gvReference==='planned'?'planId':'contractId']=el.value||null;remember();gRender()});
