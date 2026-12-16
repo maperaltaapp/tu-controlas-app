@@ -35,14 +35,14 @@ const formControls=()=>({
  extra1:{value:task.extra_remind_at[1]?.slice(0,16)||''}
 });
 function modal(content){
- const controls=formControls(),fields=[{disabled:false},{disabled:false}],close={onclick:null},remove={onclick:null},complete={onclick:null},cancel={onclick:null},error={textContent:''},customRow={hidden:true};
+ const controls=formControls(),fields=[{disabled:false},{disabled:false}],close={onclick:null},remove={onclick:null},complete={onclick:null},cancel={onclick:null},error={textContent:''},customRow={hidden:true},reminderHint={hidden:true,textContent:''};
  const form={
   elements:controls,onsubmit:null,
-  querySelector(s){return ({'[data-delete]':remove,'[data-complete]':content.includes('data-complete')?complete:null,'[data-cancel]':cancel,'#tcQuickError':error,'#tcQuickCustomRow':customRow})[s]||null},
+  querySelector(s){return ({'[data-delete]':remove,'[data-complete]':content.includes('data-complete')?complete:null,'[data-cancel]':cancel,'#tcQuickError':error,'#tcQuickCustomRow':customRow,'#tcQuickReminderTime':reminderHint})[s]||null},
   querySelectorAll(){return fields},
  };
  const dialog={isConnected:true,querySelector(){return form}};
- lastDialog={content,form,dialog,error,close,remove,complete,cancel,fields};
+ lastDialog={content,form,dialog,error,close,remove,complete,cancel,fields,reminderHint};
  return dialog;
 }
 const sandbox={
@@ -156,6 +156,27 @@ async function main(){
  lastDialog.form.elements.extra0.value='';
  await lastDialog.form.onsubmit({preventDefault(){}});
  assert.equal(task.extra_remind_at.length,0,'Quita el aviso adicional sin quitar el principal');
+ const realCopy=structuredClone(task);
+ sandbox.openQuickTaskEditor(tid);
+ let controls=lastDialog.form.elements;
+ controls.due.value='2099-01-02T18:30';
+ controls.reminder.value='60';controls.reminder.onchange();
+ assert.equal(lastDialog.reminderHint.textContent,'Aviso: 02/01/2099 a las 17:30');
+ controls.extra0.value='2099-01-02T17:00';
+ controls.extra1.value='2099-01-02T17:30';
+ let attemptsBefore=patches.length;
+ await lastDialog.form.onsubmit({preventDefault(){}});
+ assert.equal(patches.length,attemptsBefore);
+ assert.equal(lastDialog.error.textContent,'Aviso 3 coincide con el recordatorio principal (02/01/2099 a las 17:30). Elige otra hora.');
+ controls.extra1.value='2099-01-02T17:00';
+ await lastDialog.form.onsubmit({preventDefault(){}});
+ assert.equal(patches.length,attemptsBefore);
+ assert.match(lastDialog.error.textContent,/Aviso 3 coincide con el aviso 2/);
+ controls.extra1.value='2099-01-02T17:15';
+ await lastDialog.form.onsubmit({preventDefault(){}});
+ assert.deepEqual(Array.from(patches.at(-1).extra_remind_at),['2099-01-02T17:00:00.000Z','2099-01-02T17:15:00.000Z']);
+ assert.equal(patches.length,attemptsBefore+1);
+ Object.assign(task,realCopy);
  const before=patches.length;
  sandbox.openQuickTaskEditor(tid);
  lastDialog.cancel.onclick();

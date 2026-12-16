@@ -20,6 +20,25 @@ function validLocalDateTime(value){
  if(!Number.isFinite(d.getTime())||localDateTime(d.toISOString())!==value)throw Error('Fecha y hora no válidas en el dispositivo.');
  return d.toISOString();
 }
+function mainReminderTime(remindAt,minutes,dueAt){
+ const time=remindAt?Date.parse(remindAt):minutes!=null&&dueAt?Date.parse(dueAt)-minutes*60000:NaN;
+ return Number.isFinite(time)?time:null;
+}
+function reminderLocalLabel(time){
+ const value=localDateTime(new Date(time).toISOString());
+ const [,year,month,day,hour]=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/.exec(value)||[];
+ return hour?day+'/'+month+'/'+year+' a las '+hour:value;
+}
+function duplicateReminderText(primary,extras,fields){
+ const seen=new Map(primary===null?[]:[[primary,'el recordatorio principal']]);
+ for(let i=0;i<extras.length;i++){
+  const time=Date.parse(extras[i]),name='Aviso '+fields[i];
+  if(!Number.isFinite(time))continue;
+  if(seen.has(time))return name+' coincide con '+seen.get(time)+' ('+reminderLocalLabel(time)+'). Elige otra hora.';
+  seen.set(time,'el '+name.toLowerCase());
+ }
+ return '';
+}
 function linkFor(id){
  for(const plan of WORK_PLANS){const row=(plan.phases||[]).find(p=>p.task_id===id);if(row)return {plan,row}}
  return null;
@@ -61,17 +80,32 @@ function edit(id){
  const html='<form id="tcQuickTaskForm" class="tc-quick-form" aria-label="Datos de tarea"><div class="tc-quick-name"><label for="tcQuickName">Nombre</label><button type="button" class="light" id="closeTask" aria-label="Cerrar">✕</button>'
  +'<input id="tcQuickName" name="title" maxlength="240" required value="'+title+'"></div>'
  +'<label>Vencimiento<input name="due" type="'+type+'" value="'+esc(dateValue)+'"></label>'
- +'<label>Recordatorio<select name="reminder">'
+ +'<label>Recordatorio<select name="reminder" aria-describedby="tcQuickReminderTime">'
  +[['none','Sin aviso'],['0','Al vencimiento'],['5','5 minutos antes'],['15','15 minutos antes'],['30','30 minutos antes'],['60','1 hora antes'],['1440','1 día antes'],['custom','Elegir día y hora']].map(row=>'<option value="'+row[0]+'"'+(row[0]===reminder?' selected':'')+'>'+row[1]+'</option>').join('')
- +'</select></label>'
+ +'</select><small id="tcQuickReminderTime" class="small" hidden></small></label>'
  +'<label id="tcQuickCustomRow"'+(reminder==='custom'?'':' hidden')+'>Fecha y hora del recordatorio<input name="custom" type="datetime-local" value="'+esc(localDateTime(task.remind_at))+'"></label>'
  +info+'<details class="tc-quick-options"><summary>Más opciones</summary>'+reminderExtras+'<details class="task-form-section"'+(checklistDraft.length?' open':'')+'><summary>Checklist <span id="tcQuickCheckSummary"></span></summary><div id="tcQuickCheckEditor"></div><button type="button" class="light" id="tcQuickAddChecklist">+ Checklist</button></details></details><div id="tcQuickError" class="status err" role="alert"></div>'
  +'<div class="form-actions tc-quick-actions"><button class="dark" type="submit" data-save>Guardar</button>'+(!task.deleted_at&&!task.completed?'<button class="light" type="button" data-complete aria-label="Marcar como completada">Completar</button>':'')+'<button class="light" type="button" data-cancel>Cancelar</button><button class="tc-quick-delete" type="button" data-delete>'+((task.deleted_at&&task.stage==='Gantt')?'Historial':task.deleted_at?'Restaurar':'Eliminar')+'</button></div></form>';
  const dialog=dialogForm(html),form=dialog.querySelector('#tcQuickTaskForm');
  dialog.setAttribute?.('aria-label','Datos de tarea');
  if(typeof mountTaskChecklists==='function')mountTaskChecklists(form.querySelector('#tcQuickCheckEditor'),form.querySelector('#tcQuickCheckSummary'),checklistDraft,form.querySelector('#tcQuickAddChecklist'));
- const switchCustom=()=>{form.querySelector('#tcQuickCustomRow').hidden=form.elements.reminder.value!=='custom'};
+ const resolveDue=value=>linked?(value?value+'T12:00:00Z':null):(value===localDateTime(task.due_at)?task.due_at||null:validLocalDateTime(value));
+ const showReminderTime=()=>{
+  const hint=form.querySelector('#tcQuickReminderTime');if(!hint)return;
+  const mode=form.elements.reminder.value;
+  let time=null;
+  try{
+   if(mode==='custom')time=mainReminderTime(validLocalDateTime(form.elements.custom.value),null,null);
+   else if(['0','5','15','30','60','1440'].includes(mode))time=mainReminderTime(null,Number(mode),resolveDue(form.elements.due.value));
+  }catch{/* An incomplete date is explained on save. */}
+  hint.hidden=time===null;
+  hint.textContent=time===null?'':'Aviso: '+reminderLocalLabel(time);
+ };
+ const switchCustom=()=>{form.querySelector('#tcQuickCustomRow').hidden=form.elements.reminder.value!=='custom';showReminderTime()};
  form.elements.reminder.onchange=switchCustom;
+ form.elements.due.oninput=showReminderTime;form.elements.due.onchange=showReminderTime;
+ form.elements.custom.oninput=showReminderTime;form.elements.custom.onchange=showReminderTime;
+ showReminderTime();
  form.querySelector('[data-cancel]').onclick=closeTaskDialog;
  const completeButton=form.querySelector('[data-complete]');
  if(completeButton)completeButton.onclick=async()=>{
@@ -110,7 +144,7 @@ function edit(id){
   let planSaved=false,taskSaved=false;
   try{
    if(!title)throw Error('Escribe el nombre de la tarea.');
-   let iso=linked?(selectedDue?selectedDue+'T12:00:00Z':null):(selectedDue===localDateTime(task.due_at)?task.due_at||null:validLocalDateTime(selectedDue));
+   const iso=resolveDue(selectedDue);
    if(!linked&&iso&&task.start_at&&new Date(iso)<new Date(task.start_at))throw Error('El vencimiento no puede ser anterior al inicio.');
    if(!iso&&task.recurrence&&task.recurrence!=='none')throw Error('Las tareas repetitivas necesitan vencimiento.');
    const r=reminderValues(task,reminderMode,form.elements.custom.value,iso),add={};
@@ -120,8 +154,8 @@ function edit(id){
    if(r.remind_minutes!==(task.remind_minutes??null)||r.remind_at!==(task.remind_at||null)){
     add.remind_minutes=r.remind_minutes;add.remind_at=r.remind_at;
    }
+   const entered=[0,1].map(i=>form.elements['extra'+i].value);
    {
-    const entered=[0,1].map(i=>form.elements['extra'+i].value);
     if(entered.some((value,i)=>value!==localDateTime(originalExtras[i]))){
      const extras=entered.flatMap((value,i)=>{
       if(!value)return [];
@@ -133,10 +167,11 @@ function edit(id){
      add.extra_remind_at=extras;
     }
    }
-   const reminderTime=r.remind_at?Date.parse(r.remind_at):r.remind_minutes!=null&&iso?Date.parse(iso)-r.remind_minutes*60000:null;
-   const extraTimes=(add.extra_remind_at||originalExtras).map(value=>Date.parse(value));
-   if(('remind_minutes' in add||'extra_remind_at' in add||'due_at' in add||linked&&selectedDue!==linked.row.end)
-     &&(extraTimes.includes(reminderTime)||new Set(extraTimes).size!==extraTimes.length))throw Error('Los avisos deben tener fechas y horas distintas.');
+   if('remind_minutes' in add||'extra_remind_at' in add||'due_at' in add||linked&&selectedDue!==linked.row.end){
+    const labels=entered.flatMap((value,i)=>value?[i+2]:[]);
+    const conflict=duplicateReminderText(mainReminderTime(r.remind_at,r.remind_minutes,iso),add.extra_remind_at||originalExtras,labels);
+    if(conflict)throw Error(conflict);
+   }
    const dueChanged=!!linked&&selectedDue!==linked.row.end;
    if(!Object.keys(add).length&&!dueChanged){closeTaskDialog();return}
    busy=true;error.textContent='';form.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
