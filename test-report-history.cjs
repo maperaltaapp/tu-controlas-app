@@ -116,9 +116,9 @@ await change('reportTo','2026-11-20');
 assert.deepEqual(reads.findLast(r=>r.select==='*').dates,['gte.2026-11-19','lte.2026-11-20']);
 const queries=reads.length;
 await change('reportTo','2026-11-17');
-assert.equal(reads.length,queries);assert.match(node('followError').textContent,/fecha Desde/);assert(node('reportExportCsv').hidden);
+assert.equal(reads.length,queries);assert.match(node('followError').textContent,/fecha Desde/);assert(node('reportExport').hidden);
 await change('reportDateKind','all');
-node('reportCompany').onchange({target:{value:'b-id'}});assert.match(node('reportResults').innerHTML,/Hormigón[^<]*<\/span><small class="tc-report-observations">Archivada/);assert(!node('reportResults').innerHTML.includes('Intermedia'));
+node('reportCompany').onchange({target:{value:'b-id'}});assert.match(node('reportResults').innerHTML,/<small class="tc-report-observations">Archivada.*<b>Hormigón<\/b>/);assert(!node('reportResults').innerHTML.includes('Intermedia'));
 // The search and the displayed/exported activities honor the same company scope.
 records[1].activities[0].activity_name='Extendido';
 records[1].activities[0].observations='Compactación verificada';
@@ -127,9 +127,9 @@ const typeSearch=value=>node('reportSearch').oninput({target:{value,selectionSta
 node('reportCompany').onchange({target:{value:'a-id'}});
 for(const term of ['2,5 h','bombeo','bomba movil','manguera','hormigon','extendido manguera']){
  typeSearch(term);assert(!node('reportResults').innerHTML.includes('data-report-id="2"'),'Incorrect result for company A / '+term);
- assert.equal(node('reportExportCsv').hidden,true);
+ assert.equal(node('reportExport').hidden,true);
 }
-typeSearch('aridos compactacion');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));assert.equal(node('reportExportCsv').hidden,false);
+typeSearch('aridos compactacion');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));assert.equal(node('reportExport').hidden,false);
 assert(node('reportResults').innerHTML.includes('Extendido'),'The work description must include the recorded activity in addition to general notes');
 assert(!node('reportResults').innerHTML.includes('Bombeo auxiliar'),'Do not show another company’s activity');
 assert(node('reportResults').innerHTML.includes('Actual'),'General report note is preserved');
@@ -140,14 +140,14 @@ typeSearch('manguera');assert(node('reportResults').innerHTML.includes('data-rep
 node('reportCompany').onchange({target:{value:''}});
 for(const term of ['20/11/26 2,5 h','20/11/2026 2.5 h','2026-11-20 bomba']){
  typeSearch(term);
- assert.match(node('reportResults').innerHTML,/<small>Hormigón · Bombeo auxiliar<\/small>2,5 h · Bomba móvil/);
- assert.equal(node('reportExportCsv').hidden,false);
+ assert.match(node('reportResults').innerHTML,/<b>Hormigón<\/b><div>2,5 h · Bomba móvil<\/div>/);
+ assert.equal(node('reportExport').hidden,false);
 }
 typeSearch('bomba movil');assert(node('reportResults').innerHTML.includes('data-report-id="2"'));
 typeSearch('');assert(node('reportResults').innerHTML.includes('Intermedia'));
 // A failed scope change keeps the filters usable and cannot expose the previous results.
 pending=node('reportWork').onchange({target:{value:'b'}});
-assert.equal(node('reportResults').innerHTML,'');assert.equal(node('reportExportCsv').hidden,true);
+assert.equal(node('reportResults').innerHTML,'');assert.equal(node('reportExport').hidden,true);
 assert.match(node('followError').textContent,/Cargando/);
 rejectRead(Error('Sin red'));await pending;
 assert.match(node('followError').innerHTML,/Sin red/);
