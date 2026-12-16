@@ -12,6 +12,47 @@
  function mapping(header){
   return Object.fromEntries(Object.keys(fields).map(field=>[field,header.findIndex(value=>aliases[field].includes(key(value)))]));
  }
+ // Only structured, unambiguous tables; PDF text coordinates are not a spreadsheet.
+ function pdfCompanyRows(pages){
+  const fail=()=>Error('El PDF debe contener una tabla de empresas con texto seleccionable y encabezados claros. Si no, usa Excel o CSV.');
+  let header;
+  const records=[];
+  const names=['empresa','nombre de empresa','razon social'];
+  for(const page of pages){
+   let columns=null,found=0;
+   for(const line of page){
+    const cells=line.filter(cell=>trim(cell.str)).sort((a,b)=>a.x-b.x);
+    if(!cells.length)continue;
+    const values=cells.map(cell=>trim(cell.str));
+    const kinds=values.map(value=>Object.keys(fields).find(field=>(field==='name'?names:aliases[field]).includes(key(value))));
+    if(kinds.includes('name')){
+     if(columns||cells.length<2||kinds.some(field=>!field)||new Set(kinds).size!==cells.length)throw fail();
+     if(header&&header.join()!==kinds.join())throw fail();
+     header=kinds;
+     columns=cells;
+     if(cells.some((cell,i)=>i>0&&cell.x<cells[i-1].x+cells[i-1].width+4))throw fail();
+     continue;
+    }
+    if(!columns)continue;
+    const row=columns.map(()=>null);
+    for(const cell of cells){
+     const idx=columns.findIndex((column,i)=>cell.x>=column.x-3&&(!columns[i+1]||cell.x+cell.width<columns[i+1].x-3));
+     if(idx<0||row[idx]!==null||Math.abs(cell.x-columns[idx].x)>8)throw fail();
+     row[idx]=trim(cell.str);
+    }
+    const name=row[header.indexOf('name')],email=row[header.indexOf('email')],phone=row[header.indexOf('phone')];
+    if(!name||row.filter(Boolean).length<2||/^(?:total(?:es)?|subtotal(?:es)?|página|pagina)\b/i.test(name)||
+       (email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||
+       (phone&&(!/^[+0-9().\s-]+$/.test(phone)||phone.replace(/\D/g,'').length<5)))throw fail();
+    records.push(row);
+    found++;
+    if(records.length>250)throw fail();
+   }
+   if(!found)throw fail();
+  }
+  if(!records.length)throw fail();
+  return [header.map(field=>fields[field]),...records];
+ }
  function preview(rows,columns,previous){
   const known=new Map(),fileNames=new Set();
   for(const company of previous){
@@ -40,7 +81,7 @@
    return {index,data,status,match,patch};
   });
  }
- return {fields,key,mapping,preview};
+ return {fields,key,mapping,preview,pdfCompanyRows};
 });
 if(typeof window!=='undefined'){
  let lastImport=null;
@@ -75,7 +116,7 @@ if(typeof window!=='undefined'){
   if(!session?.user?.id||mode!=='supplierRegistry')return;
   const epoch=sessionEpoch,owner=session.user.id;
   const dialog=dialogForm(`<form id="companyImport"><div class="top"><h2>Importar empresas</h2><button id="closeTask" type="button" class="light" aria-label="Cerrar">✕</button></div>
-   <label>Archivo Excel o CSV<input type="file" id="ciFile" accept=".xlsx,.csv" required></label>
+   <label>Archivo Excel, CSV o PDF con texto<input type="file" id="ciFile" accept=".xlsx,.csv,.pdf" required></label>
    <label id="ciSheetRow" hidden>Hoja<select id="ciSheet"></select></label>
    <label>Registrar nuevas empresas como<select id="ciKind" required><option value="">Seleccionar</option><option value="supplier">Proveedores</option><option value="subcontractor">Subcontratas</option></select></label>
    <p class="small">Para conservar los ceros iniciales, guarda los teléfonos como texto en Excel.</p>
@@ -163,7 +204,12 @@ if(typeof window!=='undefined'){
     }else if(/\.csv$/i.test(file.name)){
      const content=await file.text();
      if(current()&&request===sequence)loadRows(reader.csvRows(content));
-    }else throw Error('Formatos admitidos: XLSX y CSV.');
+    }else if(/\.pdf$/i.test(file.name)){
+     if(!confirm('¿Cargar PDF.js desde cdnjs? El PDF se procesa en este navegador.'))throw Error('No se leyó el PDF. Puedes usar Excel o CSV.');
+     select('ciStatus').textContent='Leyendo PDF…';
+     const pages=await reader.readPdfPages(file,true);
+     if(current()&&request===sequence)loadRows(api.pdfCompanyRows(pages));
+    }else throw Error('Formatos admitidos: XLSX, CSV y PDF con texto.');
    }catch(error){if(current()&&request===sequence)select('ciStatus').textContent=error.message}
   };
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault()});

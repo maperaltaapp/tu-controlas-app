@@ -108,6 +108,73 @@ const openJournalFilters=async(page,prefix)=>{
     console.log('PASS on-screen Gantt actual progress: 40%, 100%, 0% and unmeasured; distinct paint, no bar text, and references untouched');
    } finally {await progressPage.close()}
   }
+  // RF-14: use actual selectable PDFs and the pinned PDF.js with fictitious names.
+  {
+   const tester=await browser.newPage({viewport:{width:390,height:900},locale:'es-ES'});
+   const pdfAssets=process.env.TC_PDF_QA_ASSETS||path.dirname(require.resolve('pdfjs-dist/build/pdf.min.mjs'));
+   const asPdf=stream=>{
+    const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+Buffer.byteLength(stream)+' >>\nstream\n'+stream+'\nendstream'];
+    let out='%PDF-1.4\n';const offsets=['0000000000 65535 f '];
+    objects.forEach((v,i)=>{offsets.push(String(Buffer.byteLength(out)).padStart(10,'0')+' 00000 n ');out+=(i+1)+' 0 obj\n'+v+'\nendobj\n';});
+    const xref=Buffer.byteLength(out);return Buffer.from(out+'xref\n0 6\n'+offsets.join('\n')+'\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');
+   };
+   const cell=(x,y,text)=>'BT /F1 12 Tf '+x+' '+y+' Td ('+text+') Tj ET';
+   const stream=cols=>[...cols.map(([x,txt])=>cell(x,720,txt)),cell(38,695,'Empresa Ficticia PDF'),cell(235,695,'001234567'),cell(370,695,'empresa@example.test')].join('\n');
+   const writeRequests=[];let consent=true;
+   tester.on('request',req=>{if(req.method()!=='GET')writeRequests.push(req.url())});
+   tester.on('dialog',async d=>{if(consent)await d.accept();else await d.dismiss()});
+   await tester.route(url=>url.hostname==='cdnjs.cloudflare.com'&&url.pathname.startsWith('/ajax/libs/pdf.js/4.10.38/'),async route=>{
+    const name=new URL(route.request().url()).pathname.split('/').at(-1);
+    assert(['pdf.min.mjs','pdf.worker.min.mjs'].includes(name));
+    return route.fulfill({path:path.join(pdfAssets,name),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+   });
+   try {
+    await tester.goto('http://127.0.0.1:'+port);
+    await tester.waitForFunction(()=>window.qaState&&nativeReady);
+    await tester.evaluate(()=>eliteNavigate('suppliers'));
+    await tester.getByText('Opciones',{exact:true}).click();
+    await tester.getByRole('button',{name:'Importar Excel, CSV o PDF'}).click();
+    const seen=(name,buffer)=>tester.locator('#ciFile').setInputFiles({name,mimeType:'application/pdf',buffer});
+    const good=asPdf(stream([[38,'Empresa'],[235,'Telefono'],[370,'Correo']]));
+    await seen('empresas-qa.pdf',good);
+    await tester.locator('#ciStatus').filter({hasText:'1 listas'}).waitFor();
+    assert.equal(await tester.locator('#ciPreview input[data-ci-col="1"]').inputValue(),'001234567');
+    assert.equal(await tester.locator('#ciPreview input[data-ci-col="2"]').inputValue(),'empresa@example.test');
+    assert.equal(await tester.evaluate(()=>CONTRACTORS.some(c=>c.name==='Empresa Ficticia PDF')),false);
+    for(const [name,bytes] of [['sin-texto.pdf',asPdf('0.5 w 10 10 m 20 20 l S')],['importe.pdf',asPdf(stream([[38,'Empresa'],[235,'Importe'],[370,'Correo']]))]]){
+     await seen(name,bytes);
+     await tester.locator('#ciStatus').filter({hasText:'tabla de empresas'}).waitFor();
+     assert(await tester.locator('#ciSave').isDisabled());
+     assert.equal(await tester.locator('#ciPreview input').count(),0);
+    }
+    consent=false;await seen('rechazado.pdf',good);
+    await tester.locator('#ciStatus').filter({hasText:'No se leyó el PDF'}).waitFor();
+    assert(await tester.locator('#ciSave').isDisabled());
+    assert.deepEqual(writeRequests.filter(url=>url.includes('elite_contractors')||url.includes('company_import')),[]);
+    console.log('PASS company PDF: real PDF.js, phone leading zeros, no auto-save, safe rejection of missing or ambiguous text and denied consent');
+   } finally {await tester.close()}
+  }
+  // Download an actual XLSX from the selected Gantt and compare with its visible rows.
+  for(const viewportWidth of [390,1366]){
+   const gExcel=await browser.newPage({viewport:{width:viewportWidth,height:900}});
+   try{
+    await gExcel.goto('http://127.0.0.1:'+port);await gExcel.waitForFunction(()=>window.qaState&&nativeReady&&qaState().plans>0);await gExcel.evaluate(()=>openPlanningWorks());await gExcel.locator('#gBoard .g-grid-row').first().waitFor();
+    const expected=await gExcel.evaluate(()=>[...document.querySelectorAll('#gBoard .g-grid-row[data-row]')].map(el=>{
+     const p=gRows().find(p=>p.id===el.dataset.row),progress=gProgress(p);
+     return [p.name,p.start.split('-').reverse().join('/'),p.end.split('-').reverse().join('/'),Number(el.querySelector('input[type=number]').value),progress==null?null:Math.round(progress*100)/100];
+    }));
+    const revision=await gExcel.evaluate(()=>qaState().revision);
+    await gExcel.locator('#gvMoreTools summary').click();
+    const [download]=await Promise.all([gExcel.waitForEvent('download'),gExcel.getByRole('button',{name:'Exportar Excel',exact:true}).click()]);
+    assert.match(download.suggestedFilename(),/^Gantt-.*\.xlsx$/);
+    const bytes=fs.readFileSync(await download.path());
+    const rows=await xlsxRows(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),DOMParser);
+    assert.deepEqual(rows[0],['Actividad','Inicio','Fin','Días','Avance (%)']);
+    assert.deepEqual(rows.slice(1).map(row=>[...row.slice(0,3),Number(row[3]),row[4]===''||row[4]==null?null:Number(row[4])]),expected);
+    assert(await gExcel.locator('#gPrintButton').isVisible());assert.equal(await gExcel.evaluate(()=>qaState().revision),revision);
+    console.log('PASS Excel Gantt with actual displayed workday durations',viewportWidth,rows.length-1);
+   }finally{await gExcel.close()}
+  }
   await page.waitForTimeout(300);
   {
    const phone=await browser.newPage({viewport:{width:390,height:850},timezoneId:'Europe/Madrid'});
@@ -647,7 +714,7 @@ const openJournalFilters=async(page,prefix)=>{
   await page.setViewportSize({width:390,height:900});
   await page.evaluate(()=>eliteNavigate('suppliers'));
   await page.getByText('Opciones',{exact:true}).click();
-  await page.getByRole('button',{name:'Importar Excel/CSV'}).click();
+  await page.getByRole('button',{name:'Importar Excel, CSV o PDF'}).click();
   await page.locator('#ciFile').setInputFiles({
    name:'empresas.csv',mimeType:'text/csv',
    buffer:Buffer.from('Empresa;Especialidad;Teléfono;Correo\nAridos QA;Obra;001234;qa@example.test\nAridos QA;Repetida;345;')
@@ -732,7 +799,7 @@ const openJournalFilters=async(page,prefix)=>{
   await page.locator('#closeTask').click();
   await page.locator('#closeTask').click();
   await page.getByText('Opciones',{exact:true}).click();
-  await page.getByRole('button',{name:'Importar Excel/CSV'}).click();
+  await page.getByRole('button',{name:'Importar Excel, CSV o PDF'}).click();
   await page.locator('#ciFile').setInputFiles({
    name:'empresas.csv',mimeType:'text/csv',buffer:Buffer.from('Empresa;Teléfono\nAridos QA;009876')
   });

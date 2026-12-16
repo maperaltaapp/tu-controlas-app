@@ -33,5 +33,16 @@ assert.deepEqual(catalogOriginPlan([],concept),{state:'new',resource:{...concept
  const csv=[head,row].map(r=>r.join(';')).join('\n');
  const preview=await api.inspect({name:'contrato.csv',size:Buffer.byteLength(csv),text:async()=>csv},assignment,validate);
  assert.equal(preview.price,73.1255);
+ const converter=require('./economic-import.js').pdfColumnTable;
+ const cell=(label,i)=>({x:30+i*165,width:String(label).length*6,str:String(label)});
+ let pdfCalls=0,localPages=[[head.map(cell),row.map(cell)]];
+ const vm=require('node:vm'),source=require('node:fs').readFileSync(require('node:path').join(__dirname,'company-contract-import.js'),'utf8');
+ const context={window:{TCEconomicImport:{readTables:async()=>{throw Error('Uses the economic readTables by mistake')},readPdfPages:async(_file,consent)=>{assert.equal(consent,true);pdfCalls++;return localPages},pdfColumnTable:converter}}};
+ vm.runInNewContext(source,context);
+ const pdf={name:'contrato.pdf'};
+ assert.equal((await context.window.TCCompanyContractImport.inspect(pdf,assignment,validate,true)).price,73.1255);
+ localPages=[[]];
+ await assert.rejects(context.window.TCCompanyContractImport.inspect(pdf,assignment,validate,true),/escaneados/);
+ assert.equal(pdfCalls,2);
  console.log('PASS contract preview: exact company/resource, four decimals, separate fixed/unit modes, no ambiguous import or write.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
