@@ -4,6 +4,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
+const {execFileSync}=require('node:child_process');
 const site=process.env.RF12_URL||'http://127.0.0.1:4197';
 async function toolbar(page, search) {
  const filter=page.getByRole('button',{name:'Filtrar',exact:true});
@@ -21,14 +22,20 @@ async function toolbar(page, search) {
  assert.notEqual(await filter.getAttribute('aria-expanded'),'true');
  return exportBtn;
 }
-async function download(page,btn,option,ext,magic) {
+async function download(page,btn,option,ext,magic,{include,exclude,rows}) {
  await btn.click();
  const action=page.getByRole('button',{name:option}).or(page.getByRole('menuitem',{name:option})).first();
  await action.waitFor();
  const [item]=await Promise.all([page.waitForEvent('download'),action.click()]);
  assert(item.suggestedFilename().endsWith(ext),item.suggestedFilename());
- const bytes=await fs.readFile(await item.path());
+ const path=await item.path();
+ const bytes=await fs.readFile(path);
  assert(bytes.subarray(0,magic.length).equals(magic),'Extensión y formato real deben coincidir');
+ const args=ext==='.pdf'?['-layout',path,'-']:['-p',path,'xl/worksheets/sheet1.xml'];
+ const extract=execFileSync(ext==='.pdf'?'pdftotext':'unzip',args,{encoding:'utf8'}).replace(/\s+/g,' ');
+ assert(extract.includes(include),'El resultado filtrado debe aparecer en '+ext);
+ assert(!extract.includes(exclude),'El resultado excluido no debe aparecer en '+ext);
+ assert.equal(extract.split(include).length-1,rows,'Número inesperado de líneas del resultado en '+ext);
 }
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -76,8 +83,9 @@ async function download(page,btn,option,ext,magic) {
  assert.equal((await reportRow.innerText()).split(fixture.company.name).length-1,1,'Empresa única junto con recursos');
  assert.match(await reportRow.innerText(),/2 jornales/);
  assert.match(await reportRow.innerText(),/3 h/);
- await download(page,reportExport,/Excel/i,'.xlsx',Buffer.from([0x50,0x4b,0x03,0x04]));
- await download(page,reportExport,/PDF/i,'.pdf',Buffer.from('%PDF-'));
+ let fixtureNotes={include:"Parte objetivo RF12 "+width,exclude:"Parte fuera de filtro RF12 "+width,rows:3};
+ await download(page,reportExport,/Excel/i,'.xlsx',Buffer.from([0x50,0x4b,0x03,0x04]),fixtureNotes);
+ await download(page,reportExport,/PDF/i,'.pdf',Buffer.from('%PDF-'),fixtureNotes);
  await reportRow.click();await page.locator('#taskDialog').waitFor();
  await page.keyboard.press('Escape');
  if(await page.locator('#taskDialog').count())await page.evaluate(()=>closeTaskDialog());
@@ -92,8 +100,9 @@ async function download(page,btn,option,ext,magic) {
  assert.deepEqual(await navigation(),originalNav);
  const incExport=await toolbar(page,incSearch);
  const cells=incRow.locator('td'); assert.match(await cells.last().innerText(),/Abierta/i);
- await download(page,incExport,/Excel/i,'.xlsx',Buffer.from([0x50,0x4b,0x03,0x04]));
- await download(page,incExport,/PDF/i,'.pdf',Buffer.from('%PDF-'));
+ fixtureNotes={include:"Incidencia objetivo RF12 "+width,exclude:"Incidencia fuera de filtro RF12 "+width,rows:1};
+ await download(page,incExport,/Excel/i,'.xlsx',Buffer.from([0x50,0x4b,0x03,0x04]),fixtureNotes);
+ await download(page,incExport,/PDF/i,'.pdf',Buffer.from('%PDF-'),fixtureNotes);
  await incRow.click();await page.locator('#taskDialog').waitFor();
  await page.close();
  console.log('PASS RF-12:',width);
