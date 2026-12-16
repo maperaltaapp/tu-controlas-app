@@ -110,7 +110,7 @@ function columnWidths(){const base=Math.max(230,Math.min(360,Math.round((documen
 function mobileColumns(){return document.documentElement.clientWidth<=700}
 function activityWidth(){mobileActivityWidth??=Number(pref('mobile-activity-width',168))||168;return Math.max(120,Math.min(Math.max(120,document.documentElement.clientWidth-96),mobileActivityWidth))}
 function sizeBoard(){const nav=$g('tcNav');if(nav?.getBoundingClientRect)document.body.style?.setProperty('--g-bottom-space',nav.getBoundingClientRect().height+'px')}
-function resizeColumn(index,width){width=Math.max(index?44:120,Math.min(mobileColumns()?Math.max(120,document.documentElement.clientWidth-96):500,width));if(mobileColumns()&&index===0)mobileActivityWidth=width;else columnWidths()[index]=width}
+function resizeColumn(index,width){width=Math.max(index?44:120,Math.min(mobileColumns()?Math.max(120,document.documentElement.clientWidth-96):500,width));if(mobileColumns()&&index===0)mobileActivityWidth=width;else{widths=columnWidths();widths[index]=width}}
 function updateActivityLabels(){document.querySelectorAll('.g-name[data-inline-edit]').forEach(el=>{const p=gRows().find(p=>p.id===el.dataset.inlineEdit);if(!p)return;el.querySelector('b').textContent=(isGroup(gRows(),p)?'▾ ':p.milestone?'◆ ':'')+label(p)})}
 function persistColumns(){if(mobileColumns())savePref('mobile-activity-width',activityWidth());else savePref('columns',columnWidths())}
 function selected(){return gRows().find(p=>p.id===G2.selected)}
