@@ -57,7 +57,7 @@ const incidentCtx=vm.createContext({
  taskWork:'all',checkWorkId:null,planningWork:null,followWork:null,workDetailId:null,DAILY_REPORTS:[],
  followDraft:null,CONTRACTORS:[],
  selectSection(name){incidentCtx.selectedSection=name},render(){},show(){},sessionViewEnded(){incidentCtx.sessionEpoch++},collectFollowRows:()=>[],renderFollowEditor:()=>{},
- dialogForm:()=>{browserNodes.delete('incForm');browserNode('incForm')},
+ dialogForm:()=>{browserNodes.delete('incForm');browserNode('incForm');return {querySelector:id=>browserNode(id.slice(1)),addEventListener(){}};},
  closeTaskDialog:()=>incidentCloses++,
  fieldOptions:()=>'<option></option>',esc:String,workDateLabel:String,planningToday:()=> '2026-11-24',
  statusMessage:()=>{},
