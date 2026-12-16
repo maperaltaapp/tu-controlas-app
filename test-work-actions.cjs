@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const nodes=new Map(),node=key=>{if(!nodes.has(key))nodes.set(key,{hidden:false,innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null},append(){},setAttribute(){},querySelectorAll(){return[]}});return nodes.get(key)};
+const nodes=new Map(),node=key=>{if(!nodes.has(key))nodes.set(key,{hidden:false,innerHTML:'',textContent:'',classList:{toggle(){}},querySelector(){return null},append(){},setAttribute(){},addEventListener(){},querySelectorAll(){return[]}});return nodes.get(key)};
 const calls=[];let resolveReports;const context=vm.createContext({console,Date,structuredClone,TextEncoder,crypto:{randomUUID:()=> 'new-id'},document:{createElement:()=>node('created'+nodes.size),getElementById:node,querySelector:node,querySelectorAll:()=>[]},session:{access_token:'qa',user:{id:'a'}},sessionEpoch:0,nativeReady:true,selectedSection:'gantts',mode:'gantts',G2:{work:'a'},NATIVE_WORKS:[{id:'a',name:'A'},{id:'b',name:'B'},{id:'archived',archived_at:'yes'}],taskWork:'all',checkWorkId:'b',planningWork:'b',followWork:'b',workDetailId:'b',followDraft:{incidents:[{name:'Anterior',state:'open',severity:'warning'}]},DAILY_REPORTS:[],selectSection(name){context.selectedSection=name},render(){},show(){},sessionViewEnded(){context.sessionEpoch++;context.session=null},collectFollowRows(kind){return kind},renderFollowEditor(){},openTaskForm(id,work){calls.push(['task',id,work])},editDailyReport(id,work){calls.push(['part',id,work])},planningToday:()=> '2026-11-20',statusMessage:(s)=>calls.push(['error',s]),readAll:()=>new Promise(resolve=>resolveReports=resolve),editContractor(){},dialogForm(){}});context.window=context;{
  const source=fs.readFileSync('index.html','utf8');
  vm.runInContext(source.slice(source.indexOf('function portfolioSearchDate('),source.indexOf('function works(){',source.indexOf('function portfolioSearchDate(')))+source.slice(source.indexOf('function workDetails('),source.indexOf('function workMapUrl(')),context);
@@ -123,7 +123,7 @@ assert.deepEqual(calls.pop(),['part',null,'']);
 
 context.CONTRACTORS=[{id:'company-a',name:'Empresa A'}];context.esc=String;
 context.fieldOptions=()=>'';context.workDateLabel=String;
-let dialogs=0;context.dialogForm=()=>{dialogs++;node('incFormWork').value='a';node('incCompany').value='';};
+let dialogs=0;context.dialogForm=()=>{dialogs++;node('incFormWork').value='a';node('incCompany').value='';return {querySelector:id=>node(id.slice(1)),addEventListener(){}};};
 const normalRead=context.readAll;
 context.readAll=async table=>{
  if(table==='elite_daily_reports')throw Error('Partes no disponibles');

@@ -4893,7 +4893,9 @@ const openJournalFilters=async(page,prefix)=>{
    await incidentPage.selectOption('#incFormWork',fixture.withoutPlan);
    await link.waitFor();
    assert(await incidentPage.locator('#incActivityField').isHidden(),'An unplanned work can still be linked');
+   incidentPage.once('dialog',async dialog=>{assert.equal(dialog.message(),'¿Descartar los cambios de la incidencia?');await dialog.accept()});
    await incidentPage.locator('#closeTask').click();
+   await incidentPage.locator('#incForm').waitFor({state:'detached'});
    const row=incidentPage.locator('[data-incident="'+fixture.id+'"]');
    const exactReads=url=>url.pathname.endsWith('/rest/v1/elite_incidents')&&url.searchParams.get('id')==='eq.'+fixture.id;
    let exactIncidentReads=0;
