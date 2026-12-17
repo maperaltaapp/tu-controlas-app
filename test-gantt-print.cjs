@@ -31,7 +31,7 @@ assert.equal(cModel.pages.length,1);
 assert.equal(cModel.lo,Date.parse('2026-11-25')/86400000);
 assert.equal(cModel.hi,Date.parse('2027-01-04')/86400000);
 assert(cPdf.includes('(1.1 '));
-const [,blueX,blueY,blueWidth,blueHeight]=cPdf.match(/0\.36 0\.59 0\.82 rg ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re f/).map(Number);
+const [,blueX,blueY,blueWidth,blueHeight]=cPdf.match(/0\.28 0\.48 0\.68 rg ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re f/).map(Number);
 const dimensions=color=>cPdf.split('\n').filter(l=>l.startsWith(color+' RG')).map(l=>{
  const [,start,y,end,yy]=l.match(/w ([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) l S/).map(Number);return {start,y,end,yy};
 }).filter(p=>p.y===p.yy);
@@ -92,3 +92,18 @@ const dated=new TextDecoder().decode(pdf({name:'Obra de prueba'},rows,planDateOp
 assert(dated.includes('Fecha de Planificaci')&&dated.includes('16/12/2026'));
 assert(!new TextDecoder().decode(pdf({name:'Obra de prueba'},rows,{...planDateOptions,contractual:true})).includes('Fecha de Planificaci'));
 console.log('PASS: planning edit date beside the title only in Updated planning.');
+
+for(const paper of ['A3','A4']){
+ const opts={paper,scale:'fit',planningDate:'2026-12-17',progress:true};
+ const painted=[{...rows[0],progress:0},{...rows[1],progress:100},{...rows[2],progress:45}];
+ const raw=new TextDecoder().decode(pdf({name:'Obra de prueba'},painted,opts));
+ const header=raw.split('\n').filter(line=>line.includes('Obra de prueba'));
+ assert.equal(header.length,1);
+ assert(header[0].includes('Fecha de Planificaci')&&header[0].includes('17/12/2026'));
+ assert.equal(raw.split('\n').filter(line=>line.startsWith('0.15 0.30 0.45 RG')&&line.endsWith('re S')).length,3);
+ assert(raw.includes('0.28 0.48 0.68 rg'));
+ assert(!raw.includes('0.32 0.40 0.48 RG'),'Links remain omitted unless selected');
+ const linked=new TextDecoder().decode(pdf({name:'Obra de prueba'},painted,{...opts,links:true}));
+ assert(linked.includes('0.32 0.40 0.48 RG'),'Links remain available in print');
+}
+console.log('PASS: shared heading text, matching bar contrast and contour, and optional arrows on A3 and A4.');
