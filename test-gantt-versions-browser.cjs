@@ -3815,7 +3815,8 @@ const openJournalFilters=async(page,prefix)=>{
    let fri=null;
    for(let i=0;i<60;i++){
     const d=gDay(anchor)+i;
-    if(TCWorkCalendar.working(gDate(d),calendar)&&!TCWorkCalendar.working(gDate(d+1),calendar)&&TCWorkCalendar.working(gDate(d-1),calendar)){fri=gDate(d);break}
+    const working=offset=>TCWorkCalendar.working(gDate(d+offset),calendar);
+    if(working(-1)&&working(0)&&!working(1)&&!working(2)&&working(3)&&working(4)){fri=gDate(d);break}
    }
    if(!fri)throw Error('QA fixture needs a working day before a break');
    const start=gDate(gDay(fri)-1),id=crypto.randomUUID(),succ=crypto.randomUUID(),after=TCWorkCalendar.next(gDate(gDay(fri)+1),calendar);
