@@ -535,6 +535,51 @@ gRender=function(){
   }
  });
 };
+// Use consecutive saved revisions, not the most recent generic save.
+function planningTimingChanged(previous,next){
+ const leaves=rows=>{const parents=new Set(rows.map(row=>row.parent_id).filter(Boolean));return rows.filter(row=>!row.is_group&&!parents.has(row.id))};
+ const old=new Map(leaves(previous).map(row=>[row.id,row]));
+ return leaves(next).some(row=>{
+  const before=old.get(row.id);
+  if(!before)return !previous.some(previousRow=>previousRow.id===row.id);
+  return before.start!==row.start||before.end!==row.end||
+   (before.duration_days!=null&&row.duration_days!=null&&Number(before.duration_days)!==Number(row.duration_days));
+ });
+}
+root.tcGanttPlanningDate=function(){
+ const s=context(),work=G2.work,owner=uid(),plan=planOf(work);
+ if(!owner||!work||!isUpdated()||!Number.isInteger(plan.revision)||plan.revision<1)return Promise.resolve(null);
+ const key=plan.revision+':'+plan.updated_at;
+ if(s.planningDate?.key===key)return s.planningDate.promise;
+ const live=()=>state===s&&sessionEpoch===s.epoch&&G2.work===work&&uid()===owner;
+ const day=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?madridDay(value):null;
+ const entry={key};
+ s.planningDate=entry;
+ entry.promise=(async()=>{
+  let next={revision:plan.revision,phases:plan.phases,updated_at:plan.updated_at};
+  if(!Array.isArray(next.phases)||!next.phases.length)return null;
+  try{
+   while(next.revision>1&&live()){
+    // Small batches and limited fields: snapshots can also contain all linked tasks.
+    const fields='revision,work_id,user_id,phases:snapshot->phases,updated_at:snapshot->>updated_at';
+    const rows=await eliteRequest('/rest/v1/elite_plan_versions?select='+encodeURIComponent(fields)+
+     '&work_id=eq.'+encodeURIComponent(work)+'&user_id=eq.'+encodeURIComponent(owner)+
+     '&revision=lt.'+next.revision+'&order=revision.desc&limit=12');
+    if(!live()||!Array.isArray(rows)||!rows.length)return null;
+    for(const row of rows){
+     if(row.work_id!==work||row.user_id!==owner||row.revision!==next.revision-1||!Array.isArray(row.phases))return null;
+     if(planningTimingChanged(row.phases,next.phases))return day(next.updated_at);
+     next=row;
+    }
+   }
+   return live()&&next.revision===1&&planningTimingChanged([],next.phases)?day(next.updated_at):null;
+  }catch{
+   if(live()&&s.planningDate===entry)s.planningDate=null;
+   return null;
+  }
+ })();
+ return entry.promise;
+};
 // Presentation only: keep the original controls and event handlers in both views.
 const renderCompactUpdated=gRender;
 gRender=function(){
@@ -545,6 +590,14 @@ gRender=function(){
  if(!workbench||!tools||!heading||!kind||!print||!compare||s.progressMode||!isUpdated())return;
  workbench.classList.add('gv-compact-updated');
  kind.querySelector('option[value="updated"]').textContent='Actualizada';
+ const planningDate=document.createElement('span');
+ planningDate.id='gvPlanningDate';planningDate.className='gv-planning-date';
+ planningDate.textContent='Fecha de Planificación: …';
+ kind.after(planningDate);
+ root.tcGanttPlanningDate().then(date=>{
+  if(planningDate.isConnected)planningDate.textContent='Fecha de Planificación: '+(date?date.split('-').reverse().join('/'):'—');
+ });
+
  const printText=print.querySelector('.g-print-text');
  if(printText)printText.textContent='Imprimir';
  const more=document.createElement('details'),label=document.createElement('summary'),extra=document.createElement('div');

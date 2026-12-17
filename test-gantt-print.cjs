@@ -86,3 +86,9 @@ for(const links of [false,true])for(const compare of [false,true]){
 assert(layout(sampleLinks,{paper:'A3'}).table<374,'Compact columns give time chart more page width');
 assert(layout(sampleLinks,{paper:'A4'}).table<332,'Compact columns on A4 as well');
 console.log('PASS: all four print variants, subtle week divider and calendar shading, compact columns, no percent labels.');
+
+const planDateOptions={paper:'A4',scale:'fit',planningDate:'2026-12-16'};
+const dated=new TextDecoder().decode(pdf({name:'Obra de prueba'},rows,planDateOptions));
+assert(dated.includes('Fecha de Planificaci')&&dated.includes('16/12/2026'));
+assert(!new TextDecoder().decode(pdf({name:'Obra de prueba'},rows,{...planDateOptions,contractual:true})).includes('Fecha de Planificaci'));
+console.log('PASS: planning edit date beside the title only in Updated planning.');
