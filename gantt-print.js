@@ -3,7 +3,7 @@
 'use strict';
 const day=s=>{const n=Date.parse(s+'T00:00:00Z')/86400000;if(!/^\d{4}-\d{2}-\d{2}$/.test(s||'')||!Number.isFinite(n)||date(n)!==s)throw Error('Fecha no válida.');return n},date=n=>new Date(n*86400000).toISOString().slice(0,10);
 const displayDate=s=>String(s).split('-').reverse().join('/');
-const pendingColor='0.80 0.86 0.91',doneColor='0.46 0.65 0.60',grayText='0.36 0.41 0.45',weekColor='0.74 0.80 0.85',closedColor='0.93 0.94 0.95',linkColor='0.32 0.40 0.48';
+const pendingColor='0.28 0.48 0.68',barBorder='0.15 0.30 0.45',doneColor='0.46 0.65 0.60',grayText='0.36 0.41 0.45',weekColor='0.74 0.80 0.85',closedColor='0.93 0.94 0.95',linkColor='0.32 0.40 0.48';
 const esc=s=>'('+String(s??'').replace(/[–—→−]/g,'-').replace(/[^\x20-\xFF]/g,'?').replace(/[\\()\x80-\xFF]/g,c=>c.charCodeAt(0)>127?'\\'+c.charCodeAt(0).toString(8).padStart(3,'0'):'\\'+c)+')';
 function wrap(s,max){const words=String(s||'').split(/\s+/),out=[];let line='';for(let word of words){if(line.length+word.length+1>max&&line){out.push(line);line=''}while(word.length>max){if(line){out.push(line);line=''}out.push(word.slice(0,max));word=word.slice(max)}if(word)line+=(line?' ':'')+word}if(line)out.push(line);return out.length?out:['']}
 function activityNumbers(rows){
@@ -65,10 +65,10 @@ function layout(rows,options={}){
 function pdf(work,rows,options={}){if(options.contractual)options={...options,contractors:false,progress:false,calendar:null};const model=layout(rows,options),{width:W,height:H,margin:M,table:T,timeline:TW}=model,streams=[];const all=new Map(rows.map(p=>[p.id,p]));for(const [pi,page] of model.pages.entries()){const ops=[],{lo,hi}=page.column,px=TW/(hi-lo),x0=M+T,top=H-116,positions=new Map();const text=(value,x,y,size=8,color='0.12 0.2 0.3')=>ops.push(`${color} rg BT /F1 ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td ${esc(value)} Tj ET`),line=(x,y,xx,yy,color='0.84 0.88 0.92')=>ops.push(`${color} RG 0.5 w ${x.toFixed(2)} ${y.toFixed(2)} m ${xx.toFixed(2)} ${yy.toFixed(2)} l S`),rect=(x,y,w,h,color)=>ops.push(`${color} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`),at=n=>x0+(Math.max(lo,Math.min(hi,n))-lo)*px;
 const heading=(options.title?.trim()||work.name)+' · '+(options.planningLabel||(options.contractual?'Planificación Contractual':'Planificación Actualizada'));
 const planningDateLabel=!options.contractual&&options.planningDate!==undefined?'Fecha de Planificación: '+(options.planningDate?displayDate(options.planningDate):'-'):'';
-const dateWidth=planningDateLabel.length*6+14;
-const headingSize=Math.min(19,(W-2*M-dateWidth)/(heading.length*0.68));
-text(heading,M,H-39,headingSize);
-if(planningDateLabel)text(planningDateLabel,Math.min(W-M-dateWidth+7,M+heading.length*headingSize*.68+10),H-39,10,grayText);
+// One text run: the date follows the actual glyph widths, not an estimated x offset.
+const fullHeading=planningDateLabel?heading+' · '+planningDateLabel:heading;
+const headingSize=Math.min(19,(W-2*M)/(fullHeading.length*0.68));
+text(fullHeading,M,H-39,headingSize);
 const fromLabel='Fecha de Inicio: '+displayDate(date(Math.min(...rows.map(p=>day(p.start)))));
 const toLabel='Fecha de Finalización: '+displayDate(date(Math.max(...rows.map(p=>day(p.end)))));
 text(fromLabel,M,H-60,10);text(toLabel,M+fromLabel.length*5.15+11,H-60,10);
@@ -81,12 +81,15 @@ let lastLabel=-Infinity;
 if(!weeks.length||at(weeks[0])-at(lo)>=labelWidth){text(displayDate(date(lo)),at(lo)+2,top+9,7);lastLabel=at(lo)}
 for(const tick of weeks){const x=at(tick);if(x-lastLabel>=labelWidth&&x+labelWidth<=W-M){text(displayDate(date(tick)),x+2,top+9,7);lastLabel=x}}
 let y=top;for(const item of page.rows){const p=item.row,next=y-item.height,cy=(y+next)/2;positions.set(p.id,{cy:options.references?.length?cy+3*item.fontScale:cy,y,next,p,f:item.fontScale});if(item.index%2===0)rect(M,next,T+TW,item.height,'0.97 0.98 0.99');if(options.calendar){for(let n=lo;n<hi;n++){const s=date(n),e=options.calendar.exceptions?.find(e=>e.date===s),working=e?e.working:options.calendar.weekdays.includes(new Date(n*86400000).getUTCDay());if(!working)rect(at(n),next,px,item.height,closedColor)}}for(const monday of weeks)if(monday>lo)line(at(monday),y,at(monday),next,weekColor);const f=item.fontScale,leading=f===1?11:9,barY=positions.get(p.id).cy,barHalf=(options.references?.length?4:5)*f;let ty=y-(f===1?12:9)*f;const indent=Math.min(16,Math.max(0,(Number(p.level||1)-1)*7));for(const s of item.nameLines){text(s,M+6+indent,ty,8*f);ty-=leading*f}for(const s of item.contractorLines){text(s,M+6+indent,ty,7*f,grayText);ty-=leading*f}text(displayDate(p.start),cols[0],cy,7*f);text(displayDate(p.end),cols[1],cy,7*f);text(p.milestone?'Hito':String(p.duration_days??day(p.end)-day(p.start)+1),cols[2],cy,7*f);const start=day(p.start),end=day(p.end)+1;if(start<hi&&end>lo){const bx=at(start),bw=Math.max(1,at(end)-bx);if(p.milestone){const mx=Math.min(W-M-barHalf,Math.max(x0+barHalf,bx));ops.push(`0.15 0.39 0.67 rg ${mx} ${barY+barHalf} m ${mx+barHalf} ${barY} l ${mx} ${barY-barHalf} l ${mx-barHalf} ${barY} l h f`)}else{const progress=options.progress&&Number.isFinite(p.progress)?Math.max(0,Math.min(100,p.progress)):null;
-rect(bx,barY-barHalf,bw,2*barHalf,options.progress?pendingColor:p.is_group?'0.25 0.34 0.45':'0.36 0.59 0.82');
+rect(bx,barY-barHalf,bw,2*barHalf,p.is_group&&!options.progress?'0.25 0.34 0.45':options.contractual?'0.36 0.59 0.82':pendingColor);
 if(progress!==null){
 const progressWidth=at(start+(end-start)*progress/100)-bx;
 if(progressWidth>0)rect(bx,barY-barHalf,progressWidth,2*barHalf,doneColor);
 
-}if(start<lo)text('<',bx+1,cy+8*f,7*f);if(end>hi)text('>',x0+TW-6,cy+8*f,7*f)}}for(const ref of options.references||[]){const match=ref.phases.find(r=>r.id===p.id);if(!match)continue;const color=ref.kind==='contractual'?'0.75 0.18 0.15':'0.83 0.42 0.07',yy=barY-(ref.kind==='contractual'?6:9)*f,from=day(match.start),until=day(match.end)+1;if(from<hi&&until>lo){const x=at(from),xx=at(until);line(x,yy,xx,yy,color);line(x,yy-f,x,yy+f,color);line(xx,yy-f,xx,yy+f,color)}}line(M,next,W-M,next);y=next}
+}
+// Stroke after both fills, so completed and pending bars share the same visible border.
+if(!options.contractual)ops.push(`${barBorder} RG ${Math.min(0.65,0.65*f).toFixed(2)} w ${bx.toFixed(2)} ${(barY-barHalf).toFixed(2)} ${bw.toFixed(2)} ${(2*barHalf).toFixed(2)} re S`);
+if(start<lo)text('<',bx+1,cy+8*f,7*f);if(end>hi)text('>',x0+TW-6,cy+8*f,7*f)}}for(const ref of options.references||[]){const match=ref.phases.find(r=>r.id===p.id);if(!match)continue;const color=ref.kind==='contractual'?'0.75 0.18 0.15':'0.83 0.42 0.07',yy=barY-(ref.kind==='contractual'?6:9)*f,from=day(match.start),until=day(match.end)+1;if(from<hi&&until>lo){const x=at(from),xx=at(until);line(x,yy,xx,yy,color);line(x,yy-f,x,yy+f,color);line(xx,yy-f,xx,yy+f,color)}}line(M,next,W-M,next);y=next}
 line(x0,top,x0,y);for(const x of cols)line(x-5,top,x-5,y);
 // Week separators use the same thin stroke as the rest of the table.
 for(const monday of weeks)if(monday>lo)line(at(monday),top+25,at(monday),top,weekColor);
