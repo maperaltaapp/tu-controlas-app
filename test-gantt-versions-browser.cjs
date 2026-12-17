@@ -1674,7 +1674,8 @@ const openJournalFilters=async(page,prefix)=>{
    const current=planOf(work).phases.find(row=>row.id===activity);
    const overlapping=WORK_PLANS.filter(plan=>plan.work_id!==work).flatMap(plan=>plan.phases).find(row=>row.contractor_id===contractor);
    const calendar=tcCalendarForWork(work);
-   const date=[overlapping.start,overlapping.end].find(day=>day!==current.start&&TCWorkCalendar.working(day,calendar));
+   const start=gDay(overlapping.start),end=gDay(overlapping.end);
+   const date=Array.from({length:end-start+1},(_,i)=>gDate(start+i)).find(day=>day!==current.start&&TCWorkCalendar.working(day,calendar));
    if(!date)throw Error('Falta fecha laboral QA que mantenga el solapamiento');
    await gChange(activity,'start',date);
    return {date,message:G2.message,draft:!!G2.draft,view:tcGanttViewIdentity(),saveState:!!document.querySelector('#gSaveState'),button:!!document.querySelector('#gReviewAvailability')};
