@@ -84,22 +84,48 @@ const openJournalFilters=async(page,prefix)=>{
     await progressPage.goto('http://127.0.0.1:'+port);
     await progressPage.waitForFunction(()=>window.qaState&&nativeReady&&qaState().plans>0);
     await progressPage.evaluate(()=>openPlanningWorks());await progressPage.locator('#gBoard .g-bar').first().waitFor();
+    const fixture=await progressPage.evaluate(()=>{
+     const plan=planOf(G2.work),seed=plan.phases.find(p=>!p.is_group&&!p.milestone&&!plan.phases.some(q=>q.parent_id===p.id));
+     const base={id:seed.id,start:'2026-12-10',end:'2026-12-31',duration_days:15};
+     return {work:G2.work,user:session.user.id,base};
+    });
+    let requests=0;
+    await progressPage.route('**/rest/v1/elite_plan_versions?*',async route=>{
+     const query=new URL(route.request().url()).searchParams;
+     assert.equal(query.get('work_id'),'eq.'+fixture.work);
+     assert.equal(query.get('user_id'),'eq.'+fixture.user);
+     requests++;
+     await route.fulfill({json:[
+      {revision:3,updated_at:'2026-12-15T23:15:00Z',phases:[fixture.base]},
+      {revision:2,updated_at:'2026-12-11T12:00:00Z',phases:[{...fixture.base,end:'2026-12-29',duration_days:13}]}
+     ].map(row=>({...row,work_id:fixture.work,user_id:fixture.user}))});
+    });
+    await progressPage.evaluate(({work,base})=>{
+     const plan=planOf(work);
+     Object.assign(plan,{revision:4,updated_at:'2026-12-17T12:00:00Z',phases:[{...plan.phases.find(p=>p.id===base.id),...base,parent_id:null,depends_on:[],dependency_links:[],name:'Cambio de nombre posterior',observations:[{date:'2026-12-17',percent:40}]}]});
+     gRender();
+    },fixture);
+    await progressPage.waitForFunction(()=>document.querySelector('#gvPlanningDate')?.textContent==='Fecha de Planificación: 16/12/2026');
+    assert.equal(requests,1);
     const ids=await progressPage.evaluate(()=>{
      const item=gRows().find(p=>!p.is_group&&!p.milestone&&!gRows().some(q=>q.parent_id===p.id));
      const values=[40,100,0,null];
-     G2.draft=values.map((percent,i)=>({...item,id:'qa-progress-'+i,name:'Avance QA '+i,parent_id:null,depends_on:[],weight:25,activity_status:percent===100?'done':'pending',observations:percent==null?[]:[{date:planningToday(),percent}]}));
+     G2.draft=values.map((percent,i)=>({...item,id:'qa-progress-'+i,name:['Cimentación','Replanteo','Montaje','Remates'][i],start:gDate(gDay('2026-12-10')+i*3),end:gDate(gDay('2026-12-26')+i*4),parent_id:null,depends_on:[],dependency_links:[],weight:25,activity_status:percent===100?'done':'pending',observations:percent==null?[]:[{date:planningToday(),percent}]}));
      gRender();return G2.draft.map(p=>p.id);
     });
     const check=async()=>{
      const got=await progressPage.evaluate(ids=>ids.map(id=>{
       const bar=document.querySelector('[data-bar="'+id+'"]'),fill=bar?.querySelector('.g-actual-fill');
-      return {fill:fill?.style.width??null,paint:fill?getComputedStyle(fill).backgroundColor:null,bar:bar?getComputedStyle(bar).backgroundColor:null,text:bar?.textContent.trim()};
+      return {fill:fill?.style.width??null,paint:fill?getComputedStyle(fill).backgroundColor:null,bar:bar?getComputedStyle(bar).backgroundColor:null,text:bar?.textContent.trim(),border:bar?getComputedStyle(bar).borderTop:null};
      }),ids);
      assert.deepEqual(got.map(x=>x.fill),['40%','100%',null,null]);
+     for(const x of got){assert.equal(x.bar,'rgb(72, 123, 173)');assert.equal(x.border,'1px solid rgb(38, 77, 115)')}
      for(const x of got.slice(0,2)){assert.notEqual(x.paint,x.bar);assert.equal(x.text,'')}
      assert.match(await progressPage.locator('.g-footer').innerText(),/Verde: avance real · Azul: pendiente/);
     };
-    await check();await progressPage.setViewportSize({width:390,height:850});await check();
+    await check();
+    if(process.env.TC_GANTT_SCREENSHOT)await progressPage.screenshot({path:process.env.TC_GANTT_SCREENSHOT});
+    await progressPage.setViewportSize({width:390,height:850});await check();
     const referenceWithProgress=await progressPage.evaluate(()=>{
      const id=window.tcGanttViewIdentity;window.tcGanttViewIdentity=()=> 'planned:qa';
      try{return gTimeline(gRows(),new Map()).includes('g-actual-fill')}finally{window.tcGanttViewIdentity=id}
